@@ -2,6 +2,7 @@ package com.reiniertutoriales.vireoexplorertv
 
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -19,56 +20,49 @@ import androidx.tv.material3.*
 @Composable
 internal fun FolderWorkspace(
     enabled: Boolean,
+    showDetails: Boolean,
+    onCloseDetails: () -> Unit,
     onNavigate: (ExplorerPage) -> Unit,
     details: @Composable () -> Unit,
     content: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    var showDetails by remember { mutableStateOf(false) }
-    val toolsFocus = remember { FocusRequester() }
     val dismissFocus = remember { FocusRequester() }
-    var restoreToolsFocus by remember { mutableStateOf(false) }
-    fun closeDetails() {
-        restoreToolsFocus = true
-        showDetails = false
-    }
-    BackHandler(enabled = showDetails && enabled) { closeDetails() }
+    BackHandler(enabled = showDetails && enabled) { onCloseDetails() }
     ExplorerNavigation(page = ExplorerPage.FILES, enabled = enabled, onNavigate = onNavigate) {
         Row(
             Modifier.fillMaxSize().padding(start = 24.dp, end = 40.dp, top = 24.dp, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Box(Modifier.weight(1f).fillMaxHeight()) { content() }
             if (showDetails) {
                 Surface(
-                    modifier = Modifier.width(224.dp).fillMaxHeight(),
+                    modifier = Modifier.width(272.dp).fillMaxHeight(),
                     shape = VireoCardShape,
-                    colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface)
+                    colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
+                    border = Border(BorderStroke(1.dp, colors.borderVariant), shape = VireoCardShape)
                 ) {
-                    Column(Modifier.padding(8.dp)) {
+                    Column(Modifier.padding(12.dp)) {
                         LaunchedEffect(Unit) { dismissFocus.requestFocus() }
-                        OutlinedButton(
-                            onClick = ::closeDetails,
-                            modifier = Modifier.fillMaxWidth().focusRequester(dismissFocus)
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(stringResource(android.R.string.cancel))
+                            Text(
+                                stringResource(R.string.properties_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.primary
+                            )
+                            IconButton(
+                                onClick = onCloseDetails,
+                                modifier = Modifier.focusRequester(dismissFocus)
+                            ) {
+                                ExplorerIcon(R.drawable.symbol_close, description = stringResource(R.string.explorer_cancel))
+                            }
                         }
                         Box(Modifier.weight(1f)) { details() }
                     }
-                }
-            } else {
-                LaunchedEffect(restoreToolsFocus) {
-                    if (restoreToolsFocus) {
-                        toolsFocus.requestFocus()
-                        restoreToolsFocus = false
-                    }
-                }
-                IconButton(
-                    enabled = enabled,
-                    onClick = { showDetails = true },
-                    modifier = Modifier.focusRequester(toolsFocus)
-                ) {
-                    ExplorerIcon(R.drawable.symbol_description, description = stringResource(R.string.explorer_folder_tools))
                 }
             }
         }
@@ -84,44 +78,77 @@ internal fun FolderDetails(
     onOpen: () -> Unit,
     onCopy: () -> Unit,
     onMove: () -> Unit,
+    onProperties: () -> Unit,
     onMore: () -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (entry == null) {
             ExplorerIcon(R.drawable.symbol_folder, Modifier.size(64.dp))
-            Text(stringResource(R.string.explorer_preview_empty),
-                style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+            Text(
+                stringResource(R.string.explorer_preview_empty),
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.onSurfaceVariant
+            )
         } else {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f), contentAlignment = Alignment.Center) {
                 if (entry.directory) ExplorerIcon(R.drawable.symbol_folder, Modifier.size(80.dp))
                 else FileThumbnail(entry, revision, Modifier.fillMaxSize(), preview = true)
             }
-            Text(entry.name, style = MaterialTheme.typography.titleLarge,
-                maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(entryTypeSubtitle(entry, stringResource(R.string.explorer_type_folder)),
-                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                entry.name,
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                entryTypeSubtitle(entry, stringResource(R.string.explorer_type_folder)),
+                color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium
+            )
             if (!entry.directory && entry.size >= 0) {
                 Text(Formatter.formatFileSize(context, entry.size), color = colors.primary)
             }
-            Button(enabled = enabled, onClick = onOpen, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(if (!entry.directory &&
-                    mediaMime(entry.name, entry.mime).let { it.startsWith("video/") || it.startsWith("audio/") })
-                    R.string.explorer_preview_play else R.string.explorer_preview_open))
-            }
-            OutlinedButton(enabled = enabled, onClick = onCopy, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.explorer_preview_copy))
-            }
-            OutlinedButton(enabled = enabled && canMove, onClick = onMove, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.explorer_preview_move))
-            }
-            OutlinedButton(enabled = enabled, onClick = onMore, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.explorer_preview_more))
-            }
+            val isPlayable = !entry.directory &&
+                mediaMime(entry.name, entry.mime).let { it.startsWith("video/") || it.startsWith("audio/") }
+            VireoButton(
+                text = stringResource(if (isPlayable) R.string.explorer_preview_play else R.string.explorer_preview_open),
+                icon = if (isPlayable) R.drawable.symbol_play_arrow else null,
+                enabled = enabled,
+                onClick = onOpen,
+                modifier = Modifier.fillMaxWidth()
+            )
+            VireoOutlinedButton(
+                text = stringResource(R.string.explorer_preview_copy),
+                icon = R.drawable.symbol_content_copy,
+                enabled = enabled,
+                onClick = onCopy,
+                modifier = Modifier.fillMaxWidth()
+            )
+            VireoOutlinedButton(
+                text = stringResource(R.string.explorer_preview_move),
+                icon = R.drawable.symbol_drive_file_move,
+                enabled = enabled && canMove,
+                onClick = onMove,
+                modifier = Modifier.fillMaxWidth()
+            )
+            VireoOutlinedButton(
+                text = stringResource(R.string.explorer_action_properties),
+                icon = R.drawable.symbol_info,
+                enabled = enabled,
+                onClick = onProperties,
+                modifier = Modifier.fillMaxWidth()
+            )
+            VireoOutlinedButton(
+                text = stringResource(R.string.explorer_preview_more),
+                enabled = enabled,
+                onClick = onMore,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

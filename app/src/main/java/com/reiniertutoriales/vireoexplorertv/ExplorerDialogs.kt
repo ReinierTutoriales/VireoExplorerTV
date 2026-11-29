@@ -1,0 +1,267 @@
+package com.reiniertutoriales.vireoexplorertv
+
+import android.text.format.DateFormat
+import android.text.format.Formatter
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.tv.material3.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import java.util.Date
+
+@Composable
+internal fun PropertiesDialog(
+    entry: Entry,
+    storage: Storage,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val closeFocus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    var metadata by remember(entry.uri) { mutableStateOf<EntryMetadata?>(null) }
+    var treeSummary by remember(entry.uri) { mutableStateOf<TreeSummary?>(null) }
+    var sha256 by remember(entry.uri) { mutableStateOf<String?>(null) }
+    var hashing by remember(entry.uri) { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { closeFocus.requestFocus() }
+    LaunchedEffect(entry.uri) {
+        try {
+            metadata = storage.inspectMetadata(entry)
+            if (entry.directory) treeSummary = storage.inspectTree(entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = VireoCardShape,
+            colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
+            border = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
+        ) {
+            Column(
+                modifier = Modifier.widthIn(min = 420.dp, max = 580.dp).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    FileTypeIcon(entry, Modifier.size(32.dp))
+                    Text(
+                        entry.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    stringResource(
+                        R.string.properties_type,
+                        if (entry.directory) stringResource(R.string.explorer_type_folder) else entry.mime
+                    ),
+                    color = colors.onSurfaceVariant
+                )
+                if (!entry.directory && entry.size >= 0L) {
+                    Text(
+                        stringResource(
+                            R.string.properties_size,
+                            Formatter.formatFileSize(context, entry.size),
+                            entry.size
+                        ),
+                        color = colors.primary
+                    )
+                }
+                treeSummary?.let { summary ->
+                    Text(
+                        stringResource(
+                            R.string.properties_folder_summary,
+                            summary.files,
+                            summary.folders,
+                            Formatter.formatFileSize(context, summary.totalBytes)
+                        ),
+                        color = colors.primary
+                    )
+                }
+                metadata?.let { meta ->
+                    meta.lastModifiedMs?.let { ts ->
+                        val dateText = DateFormat.getMediumDateFormat(context).format(Date(ts)) + " " +
+                            DateFormat.getTimeFormat(context).format(Date(ts))
+                        Text(stringResource(R.string.properties_modified, dateText), color = colors.onSurfaceVariant)
+                    }
+                    Text(
+                        stringResource(R.string.properties_location, meta.location),
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        stringResource(
+                            R.string.properties_access,
+                            stringResource(if (meta.writable) R.string.properties_access_rw else R.string.properties_access_ro)
+                        ),
+                        color = colors.onSurfaceVariant
+                    )
+                }
+                sha256?.let { digest ->
+                    Text(
+                        stringResource(R.string.properties_sha256_value, digest),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = colors.primary
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
+                ) {
+                    if (!entry.directory && sha256 == null) {
+                        OutlinedButton(
+                            enabled = !hashing,
+                            onClick = {
+                                hashing = true
+                                scope.launch {
+                                    try { sha256 = storage.computeSha256(entry) }
+                                    catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { sha256 = "Unavailable" }
+                                    finally { hashing = false }
+                                }
+                            }
+                        ) {
+                            Text(if (hashing) stringResource(R.string.explorer_working) else stringResource(R.string.properties_sha256_calc))
+                        }
+                    }
+                    Button(
+                        modifier = Modifier.focusRequester(closeFocus),
+                        onClick = onDismiss
+                    ) {
+                        Text(stringResource(R.string.explorer_back))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ZipBrowserDialog(
+    entry: Entry,
+    storage: Storage,
+    canExtract: Boolean,
+    onExtract: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val closeFocus = remember { FocusRequester() }
+    var summary by remember(entry.uri) { mutableStateOf<ZipSummary?>(null) }
+    var error by remember(entry.uri) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) { closeFocus.requestFocus() }
+    LaunchedEffect(entry.uri) {
+        try {
+            summary = storage.inspectZip(entry)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.localizedMessage ?: "Invalid ZIP archive"
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = VireoCardShape,
+            colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
+            border = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
+        ) {
+            Column(
+                modifier = Modifier.widthIn(min = 460.dp, max = 640.dp).heightIn(max = 520.dp).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    stringResource(R.string.zip_browser_title, entry.name),
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                summary?.let { loaded ->
+                    Text(
+                        stringResource(
+                            R.string.zip_browser_summary,
+                            loaded.items.size,
+                            Formatter.formatFileSize(context, loaded.totalBytes)
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.primary
+                    )
+                }
+                error?.let { Text(it, color = colors.error) }
+                if (summary == null && error == null) {
+                    Text(stringResource(R.string.explorer_reading_storage), color = colors.onSurfaceVariant)
+                }
+                summary?.let { loaded ->
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(loaded.items, key = { it.path + ":" + it.directory }) { item ->
+                            ListItem(
+                                selected = false,
+                                onClick = {},
+                                leadingContent = {
+                                    ExplorerIcon(
+                                        if (item.directory) R.drawable.symbol_folder else R.drawable.symbol_description
+                                    )
+                                },
+                                headlineContent = {
+                                    Text(item.path, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                },
+                                trailingContent = if (!item.directory && item.size >= 0L) {
+                                    {
+                                        Text(
+                                            Formatter.formatFileSize(context, item.size),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = colors.primary
+                                        )
+                                    }
+                                } else null,
+                                shape = ListItemDefaults.shape(VireoInputShape)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
+                ) {
+                    OutlinedButton(
+                        modifier = Modifier.focusRequester(closeFocus),
+                        onClick = onDismiss
+                    ) {
+                        Text(stringResource(R.string.explorer_back))
+                    }
+                    if (canExtract && summary != null) {
+                        Button(onClick = { onDismiss(); onExtract() }) {
+                            Text(stringResource(R.string.explorer_action_extract_zip))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

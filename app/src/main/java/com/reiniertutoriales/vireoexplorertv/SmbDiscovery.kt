@@ -1,12 +1,31 @@
 package com.reiniertutoriales.vireoexplorertv
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.net.nsd.DiscoveryRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.net.Inet4Address
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class SmbService(val name: String, val info: NsdServiceInfo)
+
+internal fun hasLocalNetworkAccess(context: Context): Boolean =
+    if (Build.VERSION.SDK_INT >= 37) {
+        ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.ACCESS_LOCAL_NETWORK
+        ) == PackageManager.PERMISSION_GRANTED
+    } else true
+
 internal fun discoverSmb(context: Context) = callbackFlow<List<SmbService>> {
     val manager = context.getSystemService(NsdManager::class.java)
     val services = linkedMapOf<String, SmbService>()
@@ -29,12 +48,49 @@ internal fun discoverSmb(context: Context) = callbackFlow<List<SmbService>> {
     awaitClose { runCatching { manager.stopServiceDiscovery(listener) } }
 }
 
+@RequiresApi(37)
+internal suspend fun pickSmbServerViaSystem(context: Context): String =
+    suspendCancellableCoroutine { continuation ->
+        val manager = context.getSystemService(NsdManager::class.java)
+        val finished = AtomicBoolean(false)
+        val request = DiscoveryRequest.Builder("_smb._tcp")
+            .setFlags(DiscoveryRequest.FLAG_SHOW_PICKER)
+            .build()
+        val callback = object : NsdManager.ServiceInfoCallback {
+            override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
+                if (finished.compareAndSet(false, true)) {
+                    continuation.resumeWith(Result.failure(IllegalStateException("Picker failed: $errorCode")))
+                }
+            }
+            override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
+                val host = serviceInfo.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress
+                    ?: serviceInfo.hostAddresses.firstOrNull()?.hostAddress
+                if (host != null && finished.compareAndSet(false, true)) {
+                    runCatching { manager.unregisterServiceInfoCallback(this) }
+                    continuation.resumeWith(Result.success(host))
+                }
+            }
+            override fun onServiceLost() {
+                if (finished.compareAndSet(false, true)) {
+                    continuation.resumeWith(Result.failure(IllegalStateException("Service lost")))
+                }
+                runCatching { manager.unregisterServiceInfoCallback(this) }
+            }
+            override fun onServiceInfoCallbackUnregistered() {}
+        }
+        manager.registerServiceInfoCallback(request, Executor { it.run() }, callback)
+        continuation.invokeOnCancellation {
+            finished.set(true)
+            runCatching { manager.unregisterServiceInfoCallback(callback) }
+        }
+    }
+
 @Suppress("DEPRECATION")
 internal suspend fun resolveSmb(context: Context, service: SmbService): String =
-    kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+    suspendCancellableCoroutine { continuation ->
         val manager = context.getSystemService(NsdManager::class.java)
         val info = service.info
-        if (android.os.Build.VERSION.SDK_INT >= 34) {
+        if (Build.VERSION.SDK_INT >= 34) {
             resolveModern(manager, info, continuation)
             return@suspendCancellableCoroutine
         }
@@ -44,21 +100,25 @@ internal suspend fun resolveSmb(context: Context, service: SmbService): String =
             }
             override fun onServiceResolved(info: NsdServiceInfo) {
                 val host = info.host?.hostAddress
-                if (continuation.isActive) continuation.resumeWith(if (host != null && info.port == 445) Result.success(host)
-                    else Result.failure(IllegalStateException("Unsupported SMB endpoint")))
+                if (continuation.isActive) continuation.resumeWith(
+                    if (host != null && info.port == 445) Result.success(host)
+                    else Result.failure(IllegalStateException("Unsupported SMB endpoint"))
+                )
             }
         })
     }
 
-@androidx.annotation.RequiresApi(34)
-private fun resolveModern(manager: NsdManager, info: NsdServiceInfo, continuation: kotlinx.coroutines.CancellableContinuation<String>) {
-    val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+@RequiresApi(34)
+private fun resolveModern(manager: NsdManager, info: NsdServiceInfo, continuation: CancellableContinuation<String>) {
+    val finished = AtomicBoolean(false)
     val callback = object : NsdManager.ServiceInfoCallback {
         override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
-            if (finished.compareAndSet(false, true)) continuation.resumeWith(Result.failure(IllegalStateException("Resolution registration failed: $errorCode")))
+            if (finished.compareAndSet(false, true)) {
+                continuation.resumeWith(Result.failure(IllegalStateException("Resolution registration failed: $errorCode")))
+            }
         }
         override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
-            val host = serviceInfo.hostAddresses.firstOrNull { it is java.net.Inet4Address }?.hostAddress
+            val host = serviceInfo.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress
                 ?: serviceInfo.hostAddresses.firstOrNull()?.hostAddress
             if (host != null && serviceInfo.port == 445) {
                 if (finished.compareAndSet(false, true)) {
@@ -68,11 +128,13 @@ private fun resolveModern(manager: NsdManager, info: NsdServiceInfo, continuatio
             }
         }
         override fun onServiceLost() {
-            if (finished.compareAndSet(false, true)) continuation.resumeWith(Result.failure(IllegalStateException("Service lost")))
+            if (finished.compareAndSet(false, true)) {
+                continuation.resumeWith(Result.failure(IllegalStateException("Service lost")))
+            }
             runCatching { manager.unregisterServiceInfoCallback(this) }
         }
         override fun onServiceInfoCallbackUnregistered() {}
     }
-    manager.registerServiceInfoCallback(info, java.util.concurrent.Executor { it.run() }, callback)
+    manager.registerServiceInfoCallback(info, Executor { it.run() }, callback)
     continuation.invokeOnCancellation { finished.set(true); runCatching { manager.unregisterServiceInfoCallback(callback) } }
 }

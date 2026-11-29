@@ -1,72 +1,101 @@
 package com.reiniertutoriales.vireoexplorertv
 
-import android.view.ViewGroup
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.media3.common.MimeTypes
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import android.graphics.BitmapFactory
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.*
-import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.*
-import androidx.compose.runtime.*
-import androidx.lifecycle.compose.LifecycleStartEffect
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.Tracks
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.common.Format
-import androidx.media3.session.MediaSession
-import androidx.media3.ui.PlayerView
-import androidx.media3.ui.CaptionStyleCompat
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.common.MediaMetadata
-import androidx.tv.material3.Button
-import androidx.tv.material3.OutlinedButton
-import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Text
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
+import androidx.media3.ui.PlayerView
+import androidx.tv.material3.Button
+import androidx.tv.material3.Icon
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.OutlinedButton
+import androidx.tv.material3.Text
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun MediaViewer(entry: Entry, sourceFactory: androidx.media3.datasource.DataSource.Factory? = null, sidecars: List<Entry> = emptyList(), onClose: () -> Unit) {
+internal fun MediaViewer(
+    entry: Entry,
+    sourceFactory: androidx.media3.datasource.DataSource.Factory? = null,
+    sidecars: List<Entry> = emptyList(),
+    siblings: List<Entry> = emptyList(),
+    defaultCaptionSize: Int = 1,
+    onClose: () -> Unit
+) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    var error by remember(entry.uri) { mutableStateOf<String?>(null) }
-    var subtitleError by remember(entry.uri) { mutableStateOf<String?>(null) }
+    val playlist = remember(entry.uri, siblings) {
+        val playable = siblings.filter { item ->
+            !item.directory && mediaMime(item.name, item.mime).let { it.startsWith("video/") || it.startsWith("audio/") }
+        }.map { it.copy(mime = mediaMime(it.name, it.mime)) }
+        if (playable.any { it.uri == entry.uri }) playable else listOf(entry)
+    }
+    var currentIndex by remember(entry.uri, playlist) {
+        mutableIntStateOf(playlist.indexOfFirst { it.uri == entry.uri }.coerceAtLeast(0))
+    }
+    val activeEntry = playlist.getOrElse(currentIndex) { entry }
+
+    var error by remember(activeEntry.uri) { mutableStateOf<String?>(null) }
+    var subtitleError by remember(activeEntry.uri) { mutableStateOf<String?>(null) }
     val prefs = remember { context.getSharedPreferences("playback_positions", android.content.Context.MODE_PRIVATE) }
-    val automaticSubtitles = remember(entry.uri, sidecars) {
-        sidecars.filter { !it.directory && matchesSubtitle(entry.name, it.name) }.take(16).mapNotNull { candidate ->
+    val automaticSubtitles = remember(activeEntry.uri, sidecars) {
+        sidecars.filter { !it.directory && matchesSubtitle(activeEntry.name, it.name) }.take(16).mapNotNull { candidate ->
             subtitleMimeForName(candidate.name)?.let { mime ->
                 MediaItem.SubtitleConfiguration.Builder(candidate.uri).setMimeType(mime).setLabel(candidate.name).build()
             }
         }
     }
-    var manualSubtitle by remember(entry.uri) { mutableStateOf<MediaItem.SubtitleConfiguration?>(null) }
+    val folderSubtitleCandidates = remember(activeEntry.uri, sidecars) {
+        sidecars.filter { !it.directory && subtitleMimeForName(it.name) != null }
+    }
+    var showFolderSubPicker by remember(activeEntry.uri) { mutableStateOf(false) }
+    var manualSubtitle by remember(activeEntry.uri) { mutableStateOf<MediaItem.SubtitleConfiguration?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             try {
@@ -80,39 +109,52 @@ internal fun MediaViewer(entry: Entry, sourceFactory: androidx.media3.datasource
                         .setMimeType(mime).setLabel(name ?: uri.lastPathSegment ?: "External subtitle")
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
                     subtitleError = null
-                }
-                else subtitleError = "Unsupported subtitle format"
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { subtitleError = "Cannot read subtitle" }
+                } else subtitleError = "Unsupported subtitle format"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                subtitleError = "Cannot read subtitle"
+            }
         }
     }
-    var player by remember(entry.uri) { mutableStateOf<ExoPlayer?>(null) }
-    var playing by remember(entry.uri) { mutableStateOf(false) }
-    var wantsPlayback by remember(entry.uri) { mutableStateOf(true) }
-    var ended by remember(entry.uri) { mutableStateOf(false) }
-    var savedTrackParameters by remember(entry.uri) { mutableStateOf<androidx.media3.common.TrackSelectionParameters?>(null) }
-    var positionMs by remember(entry.uri) { mutableLongStateOf(0L) }
-    var durationMs by remember(entry.uri) { mutableLongStateOf(C.TIME_UNSET) }
-    var buffering by remember(entry.uri) { mutableStateOf(false) }
-    var seekable by remember(entry.uri) { mutableStateOf(false) }
-    var firstFrame by remember(entry.uri) { mutableStateOf(false) }
-    var captionPresent by remember(entry.uri) { mutableStateOf(false) }
-    var metadata by remember(entry.uri) { mutableStateOf(MediaMetadata.EMPTY) }
-    var captionSize by remember(entry.uri) { mutableIntStateOf(1) }
+
+    var player by remember(activeEntry.uri) { mutableStateOf<ExoPlayer?>(null) }
+    var playing by remember(activeEntry.uri) { mutableStateOf(false) }
+    var wantsPlayback by remember(activeEntry.uri) { mutableStateOf(true) }
+    var ended by remember(activeEntry.uri) { mutableStateOf(false) }
+    var savedTrackParameters by remember(activeEntry.uri) { mutableStateOf<androidx.media3.common.TrackSelectionParameters?>(null) }
+    var positionMs by remember(activeEntry.uri) { mutableLongStateOf(0L) }
+    var durationMs by remember(activeEntry.uri) { mutableLongStateOf(C.TIME_UNSET) }
+    var buffering by remember(activeEntry.uri) { mutableStateOf(false) }
+    var seekable by remember(activeEntry.uri) { mutableStateOf(false) }
+    var firstFrame by remember(activeEntry.uri) { mutableStateOf(false) }
+    var captionPresent by remember(activeEntry.uri) { mutableStateOf(false) }
+    var metadata by remember(activeEntry.uri) { mutableStateOf(MediaMetadata.EMPTY) }
+    var captionSize by remember(defaultCaptionSize) { mutableIntStateOf(defaultCaptionSize.coerceIn(0, 2)) }
     val captionFractions = listOf(0.04f, 0.0533f, 0.07f)
     val cinemaCaptionStyle = remember {
-        CaptionStyleCompat(0xFFFFE600.toInt(), android.graphics.Color.TRANSPARENT,
+        CaptionStyleCompat(
+            0xFFFFE600.toInt(), android.graphics.Color.TRANSPARENT,
             android.graphics.Color.TRANSPARENT, CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-            android.graphics.Color.BLACK, android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL))
+            android.graphics.Color.BLACK, android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        )
     }
-    var showInfo by remember(entry.uri) { mutableStateOf(false) }
-    var aspect by remember(entry.uri) { mutableIntStateOf(0) }
-    var speedIndex by remember(entry.uri) { mutableIntStateOf(1) }
+    var showInfo by remember(activeEntry.uri) { mutableStateOf(false) }
+    var aspect by remember(activeEntry.uri) { mutableIntStateOf(0) }
+    var speedIndex by remember(activeEntry.uri) { mutableIntStateOf(1) }
     val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
-    val aspectModes = listOf(AspectRatioFrameLayout.RESIZE_MODE_FIT, AspectRatioFrameLayout.RESIZE_MODE_ZOOM, AspectRatioFrameLayout.RESIZE_MODE_FILL)
-    val aspectLabels = listOf("Fit", "Zoom", "Stretch")
+    val aspectModes = listOf(
+        AspectRatioFrameLayout.RESIZE_MODE_FIT,
+        AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+        AspectRatioFrameLayout.RESIZE_MODE_FILL
+    )
+    val aspectLabels = listOf(
+        stringResource(R.string.player_fit),
+        stringResource(R.string.player_zoom),
+        stringResource(R.string.player_stretch)
+    )
     LaunchedEffect(player, speedIndex) { player?.setPlaybackSpeed(speeds[speedIndex]) }
-    var controlsVisible by remember(entry.uri) { mutableStateOf(true) }
+    var controlsVisible by remember(activeEntry.uri) { mutableStateOf(true) }
     LaunchedEffect(player, controlsVisible, playing) {
         val active = player ?: return@LaunchedEffect
         if (!controlsVisible) return@LaunchedEffect
@@ -122,13 +164,13 @@ internal fun MediaViewer(entry: Entry, sourceFactory: androidx.media3.datasource
             delay(500L)
         }
     }
-    var tracks by remember(entry.uri) { mutableStateOf(Tracks.EMPTY) }
-    var trackType by remember(entry.uri) { mutableIntStateOf(C.TRACK_TYPE_UNKNOWN) }
+    var tracks by remember(activeEntry.uri) { mutableStateOf(Tracks.EMPTY) }
+    var trackType by remember(activeEntry.uri) { mutableIntStateOf(C.TRACK_TYPE_UNKNOWN) }
     fun buildConfiguredMediaItem(): MediaItem {
         val manual = manualSubtitle
         val subs = if (manual != null) automaticSubtitles.filter { it.uri != manual.uri } + manual
-            else automaticSubtitles
-        return MediaItem.Builder().setUri(entry.uri).setSubtitleConfigurations(subs).build()
+        else automaticSubtitles
+        return MediaItem.Builder().setUri(activeEntry.uri).setSubtitleConfigurations(subs).build()
     }
     LaunchedEffect(manualSubtitle, automaticSubtitles, player) {
         val p = player
@@ -138,22 +180,25 @@ internal fun MediaViewer(entry: Entry, sourceFactory: androidx.media3.datasource
                 val position = p.currentPosition
                 p.setMediaItem(item, position)
                 if (manualSubtitle != null) {
-                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).clearOverridesOfType(C.TRACK_TYPE_TEXT).build()
+                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .build()
                 }
                 p.prepare()
             }
         }
     }
-    var retry by remember(entry.uri) { mutableIntStateOf(0) }
-    var playbackFailure by remember(entry.uri) { mutableStateOf<PlaybackException?>(null) }
-    LifecycleStartEffect(entry.uri, sourceFactory, retry) {
+    var retry by remember(activeEntry.uri) { mutableIntStateOf(0) }
+    var playbackFailure by remember(activeEntry.uri) { mutableStateOf<PlaybackException?>(null) }
+    LifecycleStartEffect(activeEntry.uri, sourceFactory, retry) {
         var session: MediaSession? = null
         var active: ExoPlayer? = null
-        val position = prefs.getLong(entry.uri.toString(), 0L).coerceAtLeast(0L)
+        val position = prefs.getLong(activeEntry.uri.toString(), 0L).coerceAtLeast(0L)
         fun stop() {
             active?.let {
                 val resume = if (it.playbackState == Player.STATE_ENDED) 0L else it.currentPosition.coerceAtLeast(0L)
-                saveBoundedResumePosition(prefs, entry.uri.toString(), resume)
+                saveBoundedResumePosition(prefs, activeEntry.uri.toString(), resume)
                 wantsPlayback = it.playWhenReady && it.playbackState != Player.STATE_ENDED
                 savedTrackParameters = it.trackSelectionParameters
                 session?.release()
@@ -176,7 +221,11 @@ internal fun MediaViewer(entry: Entry, sourceFactory: androidx.media3.datasource
                 .setSeekBackIncrementMs(10000)
                 .setSeekForwardIncrementMs(10000)
                 .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
-            if (sourceFactory != null) builder.setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context).setDataSourceFactory(sourceFactory))
+            if (sourceFactory != null) {
+                builder.setMediaSourceFactory(
+                    androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context).setDataSourceFactory(sourceFactory)
+                )
+            }
             val p = builder.build()
             active = p
             p.setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -221,20 +270,36 @@ internal fun MediaViewer(entry: Entry, sourceFactory: androidx.media3.datasource
         }
         onStopOrDispose { stop() }
     }
-    var interaction by remember(entry.uri) { mutableIntStateOf(0) }
+    var interaction by remember(activeEntry.uri) { mutableIntStateOf(0) }
     fun togglePlayback(p: Player) {
         if (p.playbackState == Player.STATE_ENDED) {
             p.seekToDefaultPosition()
             p.play()
         } else if (p.playWhenReady) p.pause() else p.play()
     }
+    fun stepSeek(p: Player?, forward: Boolean, repeatCount: Int) {
+        if (p == null || !p.isCurrentMediaItemSeekable) return
+        val delta = if (repeatCount >= 4) 30_000L else 10_000L
+        val target = if (forward) {
+            val maxPos = if (p.duration > 0) p.duration else Long.MAX_VALUE
+            (p.currentPosition + delta).coerceAtMost(maxPos)
+        } else {
+            (p.currentPosition - delta).coerceAtLeast(0L)
+        }
+        p.seekTo(target)
+        positionMs = target
+        interaction++
+    }
+
     val controlsFocus = remember { FocusRequester() }
     val tracksFocus = remember { FocusRequester() }
     val closeFocus = remember { FocusRequester() }
     val surfaceFocus = remember { FocusRequester() }
-    val video = entry.mime.startsWith("video/") || tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
-    LaunchedEffect(playing, controlsVisible, interaction, trackType, video, error, subtitleError, buffering, showInfo) {
-        if (video && playing && controlsVisible && trackType == C.TRACK_TYPE_UNKNOWN && error == null && subtitleError == null && !buffering && !showInfo) {
+    val video = activeEntry.mime.startsWith("video/") || tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
+    LaunchedEffect(playing, controlsVisible, interaction, trackType, video, error, subtitleError, buffering, showInfo, showFolderSubPicker) {
+        if (video && playing && controlsVisible && trackType == C.TRACK_TYPE_UNKNOWN &&
+            error == null && subtitleError == null && !buffering && !showInfo && !showFolderSubPicker
+        ) {
             delay(4000)
             controlsVisible = false
         }
@@ -246,83 +311,150 @@ internal fun MediaViewer(entry: Entry, sourceFactory: androidx.media3.datasource
             else -> closeFocus.requestFocus()
         }
     }
-    LaunchedEffect(trackType, player, controlsVisible) {
-        if (trackType != C.TRACK_TYPE_UNKNOWN && player != null && controlsVisible) tracksFocus.requestFocus()
+    LaunchedEffect(trackType, showFolderSubPicker, player, controlsVisible) {
+        if ((trackType != C.TRACK_TYPE_UNKNOWN || showFolderSubPicker) && player != null && controlsVisible) {
+            tracksFocus.requestFocus()
+        }
     }
     LaunchedEffect(error, subtitleError, buffering) {
         if (error != null || subtitleError != null || buffering) controlsVisible = true
     }
     BackHandler {
-        if (subtitleError != null) subtitleError = null
-        else if (trackType != C.TRACK_TYPE_UNKNOWN) { trackType = C.TRACK_TYPE_UNKNOWN; controlsFocus.requestFocus() }
-        else if (showInfo) showInfo = false
-        else if (video && controlsVisible && error == null && playing) controlsVisible = false
-        else onClose()
+        when {
+            subtitleError != null -> subtitleError = null
+            showFolderSubPicker -> { showFolderSubPicker = false; controlsFocus.requestFocus() }
+            trackType != C.TRACK_TYPE_UNKNOWN -> { trackType = C.TRACK_TYPE_UNKNOWN; controlsFocus.requestFocus() }
+            showInfo -> showInfo = false
+            video && controlsVisible && error == null && playing -> controlsVisible = false
+            else -> onClose()
+        }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { event ->
-        val p = player
-        val isFirstDown = event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0
-        when (event.key) {
-            Key.MediaPlayPause -> {
-                if (isFirstDown) {
-                    p?.let(::togglePlayback)
-                    controlsVisible = true
-                    interaction++
+
+    val colors = MaterialTheme.colorScheme
+    val selectedDesc = stringResource(R.string.player_selected)
+    Box(
+        Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { event ->
+            val p = player
+            val isFirstDown = event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0
+            when (event.key) {
+                Key.MediaPlayPause -> {
+                    if (isFirstDown) {
+                        p?.let(::togglePlayback)
+                        controlsVisible = true
+                        interaction++
+                    }
+                    true
                 }
-                true
-            }
-            Key.MediaPlay -> {
-                if (isFirstDown) { p?.play(); controlsVisible = true; interaction++ }
-                true
-            }
-            Key.MediaPause -> {
-                if (isFirstDown) { p?.pause(); controlsVisible = true; interaction++ }
-                true
-            }
-            Key.MediaFastForward -> {
-                if (event.type == KeyEventType.KeyDown) {
-                    if (p?.isCurrentMediaItemSeekable == true) p.seekForward()
-                    controlsVisible = true
-                    interaction++
+                Key.MediaPlay -> {
+                    if (isFirstDown) { p?.play(); controlsVisible = true; interaction++ }
+                    true
                 }
-                true
-            }
-            Key.MediaRewind -> {
-                if (event.type == KeyEventType.KeyDown) {
-                    if (p?.isCurrentMediaItemSeekable == true) p.seekBack()
-                    controlsVisible = true
-                    interaction++
+                Key.MediaPause -> {
+                    if (isFirstDown) { p?.pause(); controlsVisible = true; interaction++ }
+                    true
                 }
-                true
-            }
-            else -> if (!controlsVisible && event.key in listOf(Key.DirectionCenter, Key.Enter, Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight)) {
-                if (event.type == KeyEventType.KeyUp) {
-                    if (event.key == Key.DirectionCenter || event.key == Key.Enter) p?.let(::togglePlayback)
-                    else if (event.key == Key.DirectionLeft && p?.isCurrentMediaItemSeekable == true) p.seekBack()
-                    else if (event.key == Key.DirectionRight && p?.isCurrentMediaItemSeekable == true) p.seekForward()
-                    controlsVisible = true
-                    interaction++
+                Key.MediaFastForward -> {
+                    if (event.type == KeyEventType.KeyDown) {
+                        if (p?.isCurrentMediaItemSeekable == true) p.seekForward()
+                        controlsVisible = true
+                        interaction++
+                    }
+                    true
                 }
-                true
-            } else {
-                if (event.type == KeyEventType.KeyDown) interaction++
-                false
+                Key.MediaRewind -> {
+                    if (event.type == KeyEventType.KeyDown) {
+                        if (p?.isCurrentMediaItemSeekable == true) p.seekBack()
+                        controlsVisible = true
+                        interaction++
+                    }
+                    true
+                }
+                Key.MediaNext -> {
+                    if (isFirstDown && currentIndex < playlist.lastIndex) {
+                        currentIndex++
+                        controlsVisible = true
+                    }
+                    true
+                }
+                Key.MediaPrevious -> {
+                    if (isFirstDown && currentIndex > 0) {
+                        currentIndex--
+                        controlsVisible = true
+                    }
+                    true
+                }
+                Key.Captions -> {
+                    if (isFirstDown && tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) {
+                        controlsVisible = true
+                        showInfo = false
+                        showFolderSubPicker = false
+                        trackType = if (trackType == C.TRACK_TYPE_TEXT) C.TRACK_TYPE_UNKNOWN else C.TRACK_TYPE_TEXT
+                        interaction++
+                    }
+                    true
+                }
+                Key.MediaAudioTrack -> {
+                    if (isFirstDown && tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
+                        controlsVisible = true
+                        showInfo = false
+                        showFolderSubPicker = false
+                        trackType = if (trackType == C.TRACK_TYPE_AUDIO) C.TRACK_TYPE_UNKNOWN else C.TRACK_TYPE_AUDIO
+                        interaction++
+                    }
+                    true
+                }
+                Key.Info -> {
+                    if (isFirstDown) {
+                        controlsVisible = true
+                        trackType = C.TRACK_TYPE_UNKNOWN
+                        showFolderSubPicker = false
+                        showInfo = !showInfo
+                        interaction++
+                    }
+                    true
+                }
+                else -> if (!controlsVisible && event.key in listOf(
+                        Key.DirectionCenter, Key.Enter, Key.DirectionUp, Key.DirectionDown, Key.DirectionLeft, Key.DirectionRight
+                    )
+                ) {
+                    if (event.type == KeyEventType.KeyUp) {
+                        if (event.key == Key.DirectionCenter || event.key == Key.Enter) p?.let(::togglePlayback)
+                        else if (event.key == Key.DirectionLeft && p?.isCurrentMediaItemSeekable == true) p.seekBack()
+                        else if (event.key == Key.DirectionRight && p?.isCurrentMediaItemSeekable == true) p.seekForward()
+                        controlsVisible = true
+                        interaction++
+                    }
+                    true
+                } else {
+                    if (event.type == KeyEventType.KeyDown) interaction++
+                    false
+                }
             }
         }
-    }) {
-        AndroidView(factory = { ctx -> PlayerView(ctx).apply {
-            useController = false
-            isFocusable = false
-            layoutParams = ViewGroup.LayoutParams(-1, -1)
-        } }, update = { it.player = player; it.keepScreenOn = playing; it.resizeMode = aspectModes[aspect]; it.subtitleView?.apply {
-                setStyle(cinemaCaptionStyle)
-                setApplyEmbeddedStyles(false)
-                setApplyEmbeddedFontSizes(false)
-                setFractionalTextSize(captionFractions[captionSize])
-                setBottomPaddingFraction(0.08f)
-            } },
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    isFocusable = false
+                    layoutParams = ViewGroup.LayoutParams(-1, -1)
+                }
+            },
+            update = {
+                it.player = player
+                it.keepScreenOn = playing
+                it.resizeMode = aspectModes[aspect]
+                it.subtitleView?.apply {
+                    setStyle(cinemaCaptionStyle)
+                    setApplyEmbeddedStyles(false)
+                    setApplyEmbeddedFontSizes(false)
+                    setFractionalTextSize(captionFractions[captionSize])
+                    setBottomPaddingFraction(0.08f)
+                }
+            },
             onRelease = { it.player = null; it.keepScreenOn = false },
-            modifier = Modifier.fillMaxSize())
+            modifier = Modifier.fillMaxSize()
+        )
         if (!video) {
             val artwork = metadata.artworkData
             val cover by produceState<android.graphics.Bitmap?>(null, artwork) {
@@ -340,131 +472,320 @@ internal fun MediaViewer(entry: Entry, sourceFactory: androidx.media3.datasource
                     }
                 }
             }
-            Row(Modifier.align(Alignment.Center).fillMaxWidth().padding(start = 48.dp, end = 48.dp, bottom = 140.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                Box(Modifier.weight(1f).aspectRatio(1f).background(MaterialTheme.colorScheme.surface, VireoCardShape), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.align(Alignment.Center).fillMaxWidth().padding(start = 48.dp, end = 48.dp, bottom = 140.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(32.dp)
+            ) {
+                Box(
+                    Modifier.weight(1f).aspectRatio(1f).background(colors.surface, VireoCardShape),
+                    contentAlignment = Alignment.Center
+                ) {
                     val bitmap = cover
-                    if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = "Album artwork", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-                    else androidx.tv.material3.Icon(androidx.compose.ui.res.painterResource(R.drawable.symbol_music_note), null,
-                        modifier = Modifier.size(100.dp), tint = MaterialTheme.colorScheme.primary)
+                    if (bitmap != null) {
+                        Image(bitmap.asImageBitmap(), contentDescription = activeEntry.name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    } else {
+                        Icon(painterResource(R.drawable.symbol_music_note), null, modifier = Modifier.size(100.dp), tint = colors.primary)
+                    }
                 }
                 Column(Modifier.weight(2f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: entry.name, style = MaterialTheme.typography.headlineLarge, maxLines = 2)
+                    Text(
+                        metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: activeEntry.name,
+                        style = MaterialTheme.typography.headlineLarge,
+                        maxLines = 2
+                    )
                     metadata.artist?.toString()?.let { Text(it, style = MaterialTheme.typography.titleLarge, maxLines = 2) }
-                    metadata.albumTitle?.toString()?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2) }
+                    metadata.albumTitle?.toString()?.let {
+                        Text(it, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 2)
+                    }
                 }
             }
         }
         if (!controlsVisible) Box(Modifier.fillMaxSize().focusRequester(surfaceFocus).focusable())
-        if (controlsVisible || buffering || error != null) Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .padding(horizontal = 32.dp, vertical = 16.dp)
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), VireoCardShape)
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-        if (video) Text(metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: entry.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        if (buffering) Text("Buffering…")
-        if (video && !firstFrame && error == null && !buffering && !ended) Text("Waiting for video…")
-        (error ?: subtitleError)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (durationMs > 0) {
-            val fraction = (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat()
-            VireoProgressBar(progress = fraction, modifier = Modifier.padding(vertical = 4.dp))
-            Text(playbackTime(positionMs) + " / " + playbackTime(durationMs), style = MaterialTheme.typography.labelMedium)
-        }
-        val p = player
-        if (showInfo) {
-            if (video) Text(if (firstFrame) "Video rendered" else "Video not rendered")
-            if (video && tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO } && tracks.groups.none { group -> group.type == C.TRACK_TYPE_VIDEO && (0 until group.length).any { group.isTrackSupported(it) } }) {
-                Text("No supported video track", color = MaterialTheme.colorScheme.error)
-            }
-            if (tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) Text(if (captionPresent) "Subtitle cue active" else "No active subtitle cue")
-            LazyColumn(Modifier.heightIn(max = 180.dp)) {
-                items(tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO || it.type == C.TRACK_TYPE_AUDIO || it.type == C.TRACK_TYPE_TEXT }) { group ->
-                    for (i in 0 until group.length) {
-                        Text((if (group.isTrackSelected(i)) "✓ " else "") + describeTrack(group.getTrackFormat(i)) + if (group.isTrackSupported(i)) "" else " (unsupported)")
+        if (controlsVisible || buffering || error != null) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp, vertical = 16.dp)
+                    .background(colors.surface.copy(alpha = 0.94f), VireoCardShape)
+                    .border(BorderStroke(1.dp, colors.borderVariant), VireoCardShape)
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val p = player
+                if (video) {
+                    val title = metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: activeEntry.name
+                    Text(
+                        if (playlist.size > 1) "$title (${currentIndex + 1}/${playlist.size})" else title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (buffering) Text(stringResource(R.string.player_buffering))
+                if (video && !firstFrame && error == null && !buffering && !ended) {
+                    Text(stringResource(R.string.player_waiting_video))
+                }
+                (error ?: subtitleError)?.let { Text(it, color = colors.error) }
+                if (durationMs > 0) {
+                    val fraction = (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat()
+                    VireoSeekBar(
+                        progress = fraction,
+                        enabled = seekable && p != null,
+                        onStepBackward = { repeats -> stepSeek(p, forward = false, repeatCount = repeats) },
+                        onStepForward = { repeats -> stepSeek(p, forward = true, repeatCount = repeats) },
+                        onSelect = { p?.let(::togglePlayback) }
+                    )
+                    Text(playbackTime(positionMs) + " / " + playbackTime(durationMs), style = MaterialTheme.typography.labelMedium)
+                }
+                if (showInfo) {
+                    if (video) {
+                        Text(stringResource(if (firstFrame) R.string.player_video_rendered else R.string.player_video_not_rendered))
                     }
-                }
-            }
-        }
-        if (trackType != C.TRACK_TYPE_UNKNOWN && p != null) {
-            LazyColumn(Modifier.heightIn(max = 200.dp)) {
-                item { OutlinedButton(modifier = Modifier.focusRequester(tracksFocus), onClick = { trackType = C.TRACK_TYPE_UNKNOWN; controlsFocus.requestFocus() }) { Text("Close tracks") } }
-                if (trackType != C.TRACK_TYPE_TEXT) item {
-                    Button(onClick = {
-                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().clearOverridesOfType(trackType).setTrackTypeDisabled(trackType, false).build()
-                        trackType = C.TRACK_TYPE_UNKNOWN
-                        controlsFocus.requestFocus()
-                    }) { Text("Automatic") }
-                }
-                if (trackType == C.TRACK_TYPE_TEXT) item {
-                    Button(onClick = {
-                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                        trackType = C.TRACK_TYPE_UNKNOWN
-                        controlsFocus.requestFocus()
-                    }) { Text("Subtitles off") }
-                }
-                items(tracks.groups.filter { it.type == trackType }) { group ->
-                    for (i in 0 until group.length) {
-                        if (group.isTrackSupported(i)) {
-                            val format = group.getTrackFormat(i)
-                            Button(onClick = {
-                                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setTrackTypeDisabled(group.type, false).setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)).build()
-                                trackType = C.TRACK_TYPE_UNKNOWN
-                                controlsFocus.requestFocus()
-                            }) { Text((if (group.isTrackSelected(i)) "✓ " else "") + (format.label ?: format.language ?: "Track ${i + 1}")) }
+                    if (video && tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO } &&
+                        tracks.groups.none { group -> group.type == C.TRACK_TYPE_VIDEO && (0 until group.length).any { group.isTrackSupported(it) } }
+                    ) {
+                        Text(stringResource(R.string.player_no_supported_video), color = colors.error)
+                    }
+                    if (tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) {
+                        Text(stringResource(if (captionPresent) R.string.player_subtitle_active else R.string.player_subtitle_inactive))
+                    }
+                    LazyColumn(Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        items(tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO || it.type == C.TRACK_TYPE_AUDIO || it.type == C.TRACK_TYPE_TEXT }) { group ->
+                            for (i in 0 until group.length) {
+                                val selected = group.isTrackSelected(i)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            painterResource(R.drawable.symbol_check),
+                                            contentDescription = selectedDesc,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = colors.primary
+                                        )
+                                    }
+                                    Text(
+                                        describeTrack(group.getTrackFormat(i)) + if (group.isTrackSupported(i)) "" else " (unsupported)",
+                                        color = if (selected) colors.primary else colors.onSurface
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+                if (showFolderSubPicker) {
+                    LazyColumn(Modifier.heightIn(max = 200.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item {
+                            OutlinedButton(
+                                modifier = Modifier.focusRequester(tracksFocus),
+                                onClick = { showFolderSubPicker = false; controlsFocus.requestFocus() }
+                            ) { Text(stringResource(R.string.player_close_tracks)) }
+                        }
+                        items(folderSubtitleCandidates, key = { it.uri.toString() }) { candidate ->
+                            Button(onClick = {
+                                subtitleMimeForName(candidate.name)?.let { mime ->
+                                    manualSubtitle = MediaItem.SubtitleConfiguration.Builder(candidate.uri)
+                                        .setMimeType(mime).setLabel(candidate.name)
+                                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
+                                    subtitleError = null
+                                }
+                                showFolderSubPicker = false
+                                controlsFocus.requestFocus()
+                            }) { Text(candidate.name) }
+                        }
+                        item {
+                            OutlinedButton(onClick = {
+                                showFolderSubPicker = false
+                                try { picker.launch(arrayOf("*/*")) }
+                                catch (_: Exception) { subtitleError = "Subtitle picker unavailable" }
+                            }) { Text(stringResource(R.string.explorer_action_open_external)) }
+                        }
+                    }
+                }
+                if (trackType != C.TRACK_TYPE_UNKNOWN && p != null) {
+                    LazyColumn(Modifier.heightIn(max = 200.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        item {
+                            OutlinedButton(
+                                modifier = Modifier.focusRequester(tracksFocus),
+                                onClick = { trackType = C.TRACK_TYPE_UNKNOWN; controlsFocus.requestFocus() }
+                            ) { Text(stringResource(R.string.player_close_tracks)) }
+                        }
+                        if (trackType != C.TRACK_TYPE_TEXT) {
+                            item {
+                                Button(onClick = {
+                                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                                        .clearOverridesOfType(trackType)
+                                        .setTrackTypeDisabled(trackType, false).build()
+                                    trackType = C.TRACK_TYPE_UNKNOWN
+                                    controlsFocus.requestFocus()
+                                }) { Text(stringResource(R.string.player_automatic)) }
+                            }
+                        }
+                        if (trackType == C.TRACK_TYPE_TEXT) {
+                            item {
+                                Button(onClick = {
+                                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                    trackType = C.TRACK_TYPE_UNKNOWN
+                                    controlsFocus.requestFocus()
+                                }) { Text(stringResource(R.string.player_subtitles_off)) }
+                            }
+                        }
+                        items(tracks.groups.filter { it.type == trackType }) { group ->
+                            for (i in 0 until group.length) {
+                                if (group.isTrackSupported(i)) {
+                                    val format = group.getTrackFormat(i)
+                                    val isSelected = group.isTrackSelected(i)
+                                    Button(onClick = {
+                                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                                            .setTrackTypeDisabled(group.type, false)
+                                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)).build()
+                                        trackType = C.TRACK_TYPE_UNKNOWN
+                                        controlsFocus.requestFocus()
+                                    }) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (isSelected) {
+                                                Icon(painterResource(R.drawable.symbol_check), contentDescription = null, modifier = Modifier.size(18.dp))
+                                            }
+                                            Text(format.label ?: format.language ?: "Track ${i + 1}")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    VireoOutlinedButton(
+                        text = stringResource(R.string.explorer_back),
+                        icon = R.drawable.symbol_arrow_back,
+                        modifier = Modifier.focusRequester(closeFocus),
+                        onClick = onClose
+                    )
+                    if (error != null) {
+                        VireoButton(
+                            text = stringResource(R.string.player_retry),
+                            icon = R.drawable.symbol_refresh,
+                            onClick = {
+                                if (p != null && playbackFailure != null) {
+                                    error = null
+                                    playbackFailure = null
+                                    p.prepare()
+                                } else retry++
+                            }
+                        )
+                    }
+                    if (playlist.size > 1) {
+                        VireoOutlinedButton(
+                            text = stringResource(R.string.player_previous),
+                            icon = R.drawable.symbol_skip_previous,
+                            enabled = currentIndex > 0,
+                            onClick = { currentIndex = (currentIndex - 1).coerceAtLeast(0) }
+                        )
+                    }
+                    VireoOutlinedButton(
+                        text = stringResource(R.string.player_seek_back),
+                        icon = R.drawable.symbol_replay_10,
+                        enabled = seekable,
+                        onClick = { p?.seekBack() }
+                    )
+                    val showPause = wantsPlayback && !ended
+                    VireoButton(
+                        text = stringResource(if (showPause) R.string.player_pause else R.string.player_play),
+                        icon = if (showPause) R.drawable.symbol_pause else R.drawable.symbol_play_arrow,
+                        modifier = Modifier.focusRequester(controlsFocus),
+                        enabled = p != null,
+                        onClick = { p?.let(::togglePlayback) }
+                    )
+                    VireoOutlinedButton(
+                        text = stringResource(R.string.player_seek_forward),
+                        icon = R.drawable.symbol_forward_10,
+                        enabled = seekable,
+                        onClick = { p?.seekForward() }
+                    )
+                    if (playlist.size > 1) {
+                        VireoOutlinedButton(
+                            text = stringResource(R.string.player_next),
+                            icon = R.drawable.symbol_skip_next,
+                            enabled = currentIndex < playlist.lastIndex,
+                            onClick = { currentIndex = (currentIndex + 1).coerceAtMost(playlist.lastIndex) }
+                        )
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (video) {
+                        VireoOutlinedButton(
+                            text = aspectLabels[aspect],
+                            icon = R.drawable.symbol_aspect_ratio,
+                            onClick = { aspect = (aspect + 1) % aspectModes.size }
+                        )
+                    }
+                    VireoOutlinedButton(
+                        text = speeds[speedIndex].toString() + "×",
+                        icon = R.drawable.symbol_speed,
+                        enabled = p != null,
+                        onClick = { speedIndex = (speedIndex + 1) % speeds.size }
+                    )
+                    VireoOutlinedButton(
+                        text = stringResource(R.string.player_audio),
+                        icon = R.drawable.symbol_volume_up,
+                        enabled = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO },
+                        onClick = { showInfo = false; showFolderSubPicker = false; trackType = C.TRACK_TYPE_AUDIO }
+                    )
+                    if (video && tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }) {
+                        VireoOutlinedButton(
+                            text = stringResource(R.string.player_video_tracks),
+                            icon = R.drawable.symbol_movie,
+                            onClick = { showInfo = false; showFolderSubPicker = false; trackType = C.TRACK_TYPE_VIDEO }
+                        )
+                    }
+                    VireoOutlinedButton(
+                        text = stringResource(R.string.player_subtitles),
+                        icon = R.drawable.symbol_subtitles,
+                        enabled = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT },
+                        onClick = { showInfo = false; showFolderSubPicker = false; trackType = C.TRACK_TYPE_TEXT }
+                    )
+                    VireoOutlinedButton(
+                        text = "CC " + listOf("S", "M", "L")[captionSize],
+                        enabled = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT },
+                        onClick = { captionSize = (captionSize + 1) % captionFractions.size }
+                    )
+                    VireoOutlinedButton(
+                        text = stringResource(R.string.player_info),
+                        icon = R.drawable.symbol_info,
+                        onClick = { trackType = C.TRACK_TYPE_UNKNOWN; showFolderSubPicker = false; showInfo = !showInfo }
+                    )
+                    VireoOutlinedButton(
+                        text = stringResource(R.string.player_external_subtitle),
+                        enabled = p != null,
+                        onClick = {
+                            trackType = C.TRACK_TYPE_UNKNOWN
+                            showInfo = false
+                            if (folderSubtitleCandidates.isNotEmpty()) {
+                                showFolderSubPicker = !showFolderSubPicker
+                            } else {
+                                try { picker.launch(arrayOf("*/*")) }
+                                catch (_: Exception) { subtitleError = "Subtitle picker unavailable" }
+                            }
+                        }
+                    )
+                }
             }
-        }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            OutlinedButton(modifier = Modifier.focusRequester(closeFocus), onClick = onClose) { Text("Back") }
-            if (error != null) Button(onClick = {
-                if (p != null && playbackFailure != null) {
-                    error = null
-                    playbackFailure = null
-                    p.prepare()
-                } else retry++
-            }) { Text("Retry") }
-            OutlinedButton(enabled = seekable, onClick = { p?.seekBack() }) { Text("−10s") }
-            Button(modifier = Modifier.focusRequester(controlsFocus), enabled = p != null, onClick = {
-                p?.let(::togglePlayback)
-            }) { Text(if (wantsPlayback && !ended) "Pause" else "Play") }
-            OutlinedButton(enabled = seekable, onClick = { p?.seekForward() }) { Text("+10s") }
-        }
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            if (video) OutlinedButton(onClick = { aspect = (aspect + 1) % aspectModes.size }) { Text(aspectLabels[aspect]) }
-            OutlinedButton(enabled = p != null, onClick = { speedIndex = (speedIndex + 1) % speeds.size }) {
-                Text(speeds[speedIndex].toString() + "×")
-            }
-            OutlinedButton(enabled = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO },
-                onClick = { showInfo = false; trackType = C.TRACK_TYPE_AUDIO }) { Text("Audio") }
-            if (video && tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }) OutlinedButton(
-                onClick = { showInfo = false; trackType = C.TRACK_TYPE_VIDEO }) { Text("Video tracks") }
-            OutlinedButton(enabled = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT },
-                onClick = { showInfo = false; trackType = C.TRACK_TYPE_TEXT }) { Text("Subtitles") }
-            OutlinedButton(enabled = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT },
-                onClick = { captionSize = (captionSize + 1) % captionFractions.size }) {
-                Text("CC " + listOf("S", "M", "L")[captionSize])
-            }
-            OutlinedButton(onClick = { trackType = C.TRACK_TYPE_UNKNOWN; showInfo = !showInfo }) { Text("Info") }
-            OutlinedButton(enabled = p != null, onClick = {
-                try { picker.launch(arrayOf("*/*")) }
-                catch (_: Exception) { subtitleError = "Subtitle picker unavailable" }
-            }) { Text("External subtitle") }
-        }
         }
     }
 }
 
-internal fun subtitleMimeForName(name: String): String? = when (name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) {
+internal fun subtitleMimeForName(name: String): String? = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
     "srt" -> MimeTypes.APPLICATION_SUBRIP
     "ass", "ssa" -> MimeTypes.TEXT_SSA
     "vtt" -> MimeTypes.TEXT_VTT
@@ -474,8 +795,8 @@ internal fun subtitleMimeForName(name: String): String? = when (name.substringAf
 
 private fun playbackTime(ms: Long): String {
     val seconds = ms.coerceAtLeast(0) / 1000
-    return if (seconds >= 3600) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-    else String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
+    return if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    else String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
 }
 
 internal fun describeTrack(format: Format): String = buildList {
@@ -493,7 +814,7 @@ internal fun matchesSubtitle(mediaName: String, subtitleName: String): Boolean {
     val media = mediaName.substringBeforeLast('.')
     val caption = subtitleName.substringBeforeLast('.')
     return media.isNotBlank() && (caption.equals(media, ignoreCase = true) ||
-        caption.startsWith(media + ".", ignoreCase = true))
+        caption.startsWith("$media.", ignoreCase = true))
 }
 
 private const val RESUME_LRU_ORDER_KEY = "_lru_order"
@@ -526,6 +847,19 @@ internal fun trimResumePositions(entries: Map<String, Long>, updatedKey: String,
         result.remove(oldest)
     }
     return result
+}
+
+internal fun loadRecentResumeUris(context: android.content.Context, limit: Int = 6): List<Pair<Uri, Long>> {
+    val prefs = context.getSharedPreferences("playback_positions", android.content.Context.MODE_PRIVATE)
+    val raw = prefs.all.mapNotNull { (k, v) -> (v as? Long)?.let { k to it } }.toMap()
+    val ordered = reconstructOrderedResumeMap(raw, prefs.getString(RESUME_LRU_ORDER_KEY, null))
+    return ordered.entries.toList().asReversed().take(limit).mapNotNull { (uriStr, pos) ->
+        runCatching { Uri.parse(uriStr) to pos }.getOrNull()
+    }
+}
+
+internal fun clearAllResumePositions(context: android.content.Context) {
+    context.getSharedPreferences("playback_positions", android.content.Context.MODE_PRIVATE).edit().clear().apply()
 }
 
 private fun saveBoundedResumePosition(prefs: android.content.SharedPreferences, uriKey: String, position: Long) {

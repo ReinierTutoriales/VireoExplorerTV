@@ -4,53 +4,170 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.KeyStore
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import org.json.JSONObject
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+
+internal data class SavedSmbSummary(
+    val id: String,
+    val host: String,
+    val share: String,
+    val user: String,
+    val domain: String
+)
 
 internal class SmbCredentials(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("smb_credentials", Context.MODE_PRIVATE)
     private val alias = "vireo.smb.credentials.v1"
+
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
         check(create) { "Credential key unavailable" }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
-            init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256).build())
+            init(
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            )
         }.generateKey()
     }
-    suspend fun save(endpoint: SmbEndpoint) = withContext(Dispatchers.IO) {
-        val data = JSONObject().put("host", endpoint.host).put("share", endpoint.share)
-            .put("user", endpoint.user).put("domain", endpoint.domain).put("password", String(endpoint.password))
-            .toString().toByteArray(Charsets.UTF_8)
+
+    private fun serverId(host: String, share: String, user: String): String =
+        "${host.lowercase(Locale.ROOT)}/${share.lowercase(Locale.ROOT)}@${user.lowercase(Locale.ROOT)}"
+
+    private fun readDecryptedArray(): JSONArray {
+        val encodedList = prefs.getString("servers_data", null)
+        val encodedListIv = prefs.getString("servers_iv", null)
+        if (encodedList != null && encodedListIv != null) {
+            val iv = Base64.decode(encodedListIv, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, iv))
+            val bytes = cipher.doFinal(Base64.decode(encodedList, Base64.NO_WRAP))
+            return try {
+                JSONArray(String(bytes, Charsets.UTF_8))
+            } finally {
+                bytes.fill(0)
+            }
+        }
+        // Backward compatibility with legacy single saved entry
+        val legacyData = prefs.getString("data", null) ?: return JSONArray()
+        val legacyIv = prefs.getString("iv", null) ?: return JSONArray()
+        val iv = Base64.decode(legacyIv, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, iv))
+        val bytes = cipher.doFinal(Base64.decode(legacyData, Base64.NO_WRAP))
+        return try {
+            val obj = JSONObject(String(bytes, Charsets.UTF_8))
+            JSONArray().put(obj)
+        } finally {
+            bytes.fill(0)
+        }
+    }
+
+    private fun writeEncryptedArray(array: JSONArray) {
+        if (array.length() == 0) {
+            check(prefs.edit().clear().commit())
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
+            return
+        }
+        val bytes = array.toString().toByteArray(Charsets.UTF_8)
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key(true))
-            val encrypted = cipher.doFinal(data)
-            check(prefs.edit().putString("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-                .putString("data", Base64.encodeToString(encrypted, Base64.NO_WRAP)).commit())
-        } finally { data.fill(0) }
+            val encrypted = cipher.doFinal(bytes)
+            check(
+                prefs.edit()
+                    .remove("data")
+                    .remove("iv")
+                    .putString("servers_iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+                    .putString("servers_data", Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                    .commit()
+            )
+        } finally {
+            bytes.fill(0)
+        }
     }
-    suspend fun load(): SmbEndpoint? = withContext(Dispatchers.IO) {
-        val encoded = prefs.getString("data", null) ?: return@withContext null
-        val iv = Base64.decode(checkNotNull(prefs.getString("iv", null)), Base64.NO_WRAP)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, iv))
-        val data = cipher.doFinal(Base64.decode(encoded, Base64.NO_WRAP))
+
+    suspend fun listSaved(): List<SavedSmbSummary> = withContext(Dispatchers.IO) {
         try {
-            val json = JSONObject(String(data, Charsets.UTF_8))
-            SmbEndpoint(json.getString("host"), json.getString("share"), json.getString("user"),
-                json.getString("domain"), json.getString("password").toCharArray())
-        } finally { data.fill(0) }
+            val array = readDecryptedArray()
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    val host = obj.getString("host")
+                    val share = obj.getString("share")
+                    val user = obj.optString("user", "")
+                    val domain = obj.optString("domain", "")
+                    add(SavedSmbSummary(serverId(host, share, user), host, share, user, domain))
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
+
+    suspend fun save(endpoint: SmbEndpoint) = withContext(Dispatchers.IO) {
+        val existing = runCatching { readDecryptedArray() }.getOrElse { JSONArray() }
+        val targetId = serverId(endpoint.host, endpoint.share, endpoint.user)
+        val updated = JSONArray()
+        updated.put(
+            JSONObject()
+                .put("host", endpoint.host)
+                .put("share", endpoint.share)
+                .put("user", endpoint.user)
+                .put("domain", endpoint.domain)
+                .put("password", String(endpoint.password))
+        )
+        for (i in 0 until existing.length()) {
+            if (updated.length() >= 20) break
+            val item = existing.getJSONObject(i)
+            val id = serverId(item.getString("host"), item.getString("share"), item.optString("user", ""))
+            if (id != targetId) updated.put(item)
+        }
+        writeEncryptedArray(updated)
+    }
+
+    suspend fun load(id: String? = null): SmbEndpoint? = withContext(Dispatchers.IO) {
+        val array = readDecryptedArray()
+        if (array.length() == 0) return@withContext null
+        val chosen = if (id == null) {
+            array.getJSONObject(0)
+        } else {
+            (0 until array.length()).map { array.getJSONObject(it) }.firstOrNull {
+                serverId(it.getString("host"), it.getString("share"), it.optString("user", "")) == id
+            } ?: return@withContext null
+        }
+        SmbEndpoint(
+            chosen.getString("host"),
+            chosen.getString("share"),
+            chosen.optString("user", ""),
+            chosen.optString("domain", ""),
+            chosen.optString("password", "").toCharArray()
+        )
+    }
+
+    suspend fun remove(id: String) = withContext(Dispatchers.IO) {
+        val array = runCatching { readDecryptedArray() }.getOrElse { return@withContext }
+        val updated = JSONArray()
+        for (i in 0 until array.length()) {
+            val item = array.getJSONObject(i)
+            if (serverId(item.getString("host"), item.getString("share"), item.optString("user", "")) != id) {
+                updated.put(item)
+            }
+        }
+        writeEncryptedArray(updated)
+    }
+
     suspend fun forget() = withContext(Dispatchers.IO) {
         check(prefs.edit().clear().commit())
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }

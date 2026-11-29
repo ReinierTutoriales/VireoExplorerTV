@@ -453,7 +453,8 @@ def video_playback(tv, label, output):
     tv.key("DPAD_CENTER")
     tv.text("Play", focused=True)
     tv.select("Info", strict=True)
-    tv.find(lambda n: (n.get("text") or "").startswith("✓ application/x-media3-cues"),
+    tv.find(lambda n: n.get("content-desc") == "Selected", "selected track icon")
+    tv.find(lambda n: (n.get("text") or "").startswith("application/x-media3-cues"),
             "selected subtitle track")
     tv.key("MEDIA_PLAY")
     tv.text("Subtitle cue active")
@@ -496,10 +497,12 @@ def multitrack_playback(tv, label, output):
     tv.select("Info", strict=True)
     deadline = time.monotonic() + 30
     while True:
-        labels = [n.get("text") for n in tv.tree().iter("node") if n.get("text")]
+        tree = tv.tree()
+        labels = [n.get("text") for n in tree.iter("node") if n.get("text")]
+        descs = [n.get("content-desc") for n in tree.iter("node") if n.get("content-desc")]
         if any(text.startswith("ERROR_CODE_") for text in labels):
             raise AssertionError(f"{label} MKV decode error: {labels}")
-        if "Video rendered" in labels and any(text.startswith("✓ audio/mp4a-latm") for text in labels):
+        if "Video rendered" in labels and "Selected" in descs and any(text.startswith("audio/mp4a-latm") for text in labels):
             break
         if time.monotonic() >= deadline:
             raise AssertionError(f"{label} MKV H264/AAC not ready: {labels}")
@@ -567,6 +570,9 @@ def local_media(tv, fixture, output):
 def smb(tv, fixture, variant, user, password, output):
     tv.install(fixture)
     tv.adb("shell", "pm", "clear", PACKAGE)
+    api = int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip())
+    if api >= 37:
+        tv.adb("shell", "pm", "grant", PACKAGE, "android.permission.ACCESS_LOCAL_NETWORK")
     tv.launch()
     tv.select("Local network")
     tv.select("Manual SMB connection")
@@ -577,6 +583,11 @@ def smb(tv, fixture, variant, user, password, output):
     tv.text("vireo-smb-fixture.txt")
     print(f"PASS {variant} authenticated SMB directory listing", flush=True)
     tv.screenshot(output / f"{variant}-smb-grid.png")
+    tv.select("vireo-smb-fixture.txt")
+    tv.text("Vireo SMB fixture")
+    tv.key("BACK")
+    tv.text("vireo-smb-fixture.txt")
+    print(f"PASS {variant} SMB text viewer streaming", flush=True)
     media_playback(tv, f"{variant} SMB", output)
     video_playback(tv, f"{variant} SMB", output)
     multitrack_playback(tv, f"{variant} SMB", output)

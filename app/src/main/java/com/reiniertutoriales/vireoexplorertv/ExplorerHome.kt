@@ -14,12 +14,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
+import java.util.Locale
 
 internal enum class ExplorerPage(val label: Int, val icon: Int) {
     HOME(R.string.explorer_home, R.drawable.symbol_home),
@@ -51,17 +51,20 @@ internal enum class FileCategory(val label: Int, val icon: Int) {
             ZIP -> name.endsWith(".zip", ignoreCase = true) || mime == "application/zip"
             APK -> name.endsWith(".apk", ignoreCase = true) || mime == "application/vnd.android.package-archive"
             DOCUMENT -> mime.startsWith("text/") || mime == "application/pdf" ||
-                name.substringAfterLast('.').lowercase(java.util.Locale.ROOT) in documentExtensions
+                name.substringAfterLast('.').lowercase(Locale.ROOT) in documentExtensions
         }
     }
 }
 
-private val documentExtensions = setOf("doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "rtf", "txt", "md", "csv", "pdf")
+private val documentExtensions = setOf("doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "rtf", "txt", "md", "csv", "pdf", "json", "xml", "log", "nfo")
 
 @Composable
 internal fun ExplorerHome(
     page: ExplorerPage,
     notice: String?,
+    internalSummary: String? = null,
+    internalFraction: Float? = null,
+    usbSummary: String? = null,
     onPage: (ExplorerPage) -> Unit,
     onSearch: () -> Unit,
     onInternal: () -> Unit,
@@ -70,6 +73,7 @@ internal fun ExplorerHome(
     onCategory: (FileCategory) -> Unit,
     searchPage: Int? = null,
     searchHeader: (@Composable () -> Unit)? = null,
+    homeExtra: (LazyListScope.() -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val initialFocus = remember { FocusRequester() }
@@ -118,14 +122,15 @@ internal fun ExplorerHome(
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 ExplorerTile(
                                     label = R.string.explorer_internal,
-                                    subtitle = R.string.explorer_internal_subtitle,
+                                    subtitleText = internalSummary ?: stringResource(R.string.explorer_internal_subtitle),
+                                    progress = internalFraction,
                                     icon = R.drawable.symbol_hard_drive,
                                     modifier = Modifier.weight(1f).focusRequester(initialFocus),
                                     onClick = onInternal
                                 )
                                 ExplorerTile(
                                     label = R.string.explorer_usb,
-                                    subtitle = R.string.explorer_usb_subtitle,
+                                    subtitleText = usbSummary ?: stringResource(R.string.explorer_usb_subtitle),
                                     icon = R.drawable.symbol_usb,
                                     modifier = Modifier.weight(1f),
                                     onClick = onUsb
@@ -136,14 +141,14 @@ internal fun ExplorerHome(
                             Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 ExplorerTile(
                                     label = R.string.explorer_local_network,
-                                    subtitle = R.string.explorer_local_network_subtitle,
+                                    subtitleText = stringResource(R.string.explorer_local_network_subtitle),
                                     icon = R.drawable.symbol_lan,
                                     modifier = Modifier.weight(1f),
                                     onClick = { onPage(ExplorerPage.NETWORK) }
                                 )
                                 ExplorerTile(
                                     label = R.string.explorer_folders,
-                                    subtitle = R.string.explorer_folders_subtitle,
+                                    subtitleText = stringResource(R.string.explorer_folders_subtitle),
                                     icon = R.drawable.symbol_folder,
                                     modifier = Modifier.weight(1f),
                                     onClick = onFolders
@@ -158,7 +163,7 @@ internal fun ExplorerHome(
                                     row.forEach { category ->
                                         ExplorerTile(
                                             label = category.label,
-                                            subtitle = null,
+                                            subtitleText = null,
                                             icon = category.icon,
                                             modifier = Modifier.weight(1f),
                                             compact = true
@@ -169,6 +174,7 @@ internal fun ExplorerHome(
                                 }
                             }
                         }
+                        homeExtra?.invoke(this)
                     } else {
                         if (notice != null) item { Text(notice, color = colors.primary) }
                         content()
@@ -187,9 +193,10 @@ internal fun ExplorerIcon(icon: Int, modifier: Modifier = Modifier, description:
 @Composable
 private fun ExplorerTile(
     label: Int,
-    subtitle: Int?,
+    subtitleText: String?,
     icon: Int,
     modifier: Modifier,
+    progress: Float? = null,
     compact: Boolean = false,
     onClick: () -> Unit
 ) {
@@ -207,23 +214,22 @@ private fun ExplorerTile(
             pressedContainerColor = colors.primary,
             pressedContentColor = colors.onPrimary
         ),
-        scale = CardDefaults.scale(focusedScale = 1.05f),
+        scale = CardDefaults.scale(focusedScale = 1.04f),
         border = CardDefaults.border(
-            border = Border.None,
+            border = Border(BorderStroke(1.dp, colors.borderVariant), shape = shape),
             focusedBorder = Border(BorderStroke(3.dp, colors.primary), shape = shape)
         )
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (compact) 64.dp else 80.dp)
+                .heightIn(min = if (compact) 64.dp else 84.dp)
                 .padding(horizontal = 18.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                Modifier
-                    .size(if (compact) 34.dp else 44.dp),
+                Modifier.size(if (compact) 34.dp else 44.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -233,21 +239,24 @@ private fun ExplorerTile(
                     tint = colors.primary
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     stringResource(label),
                     style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (subtitle != null) {
+                if (subtitleText != null) {
                     Text(
-                        stringResource(subtitle),
+                        subtitleText,
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (progress != null) {
+                    VireoProgressBar(progress = progress, modifier = Modifier.padding(top = 2.dp))
                 }
             }
         }
@@ -298,7 +307,12 @@ internal fun ExplorerOption(
                     Modifier.size(26.dp).background(colors.primary, VireoPillShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("✓", color = colors.onPrimary, style = MaterialTheme.typography.labelLarge)
+                    Icon(
+                        painterResource(R.drawable.symbol_check),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = colors.onPrimary
+                    )
                 }
             } else {
                 leadingIcon?.invoke()
