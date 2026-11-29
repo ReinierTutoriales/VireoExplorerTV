@@ -1,10 +1,11 @@
 # Permissions and storage access
 
-Verified against the app manifest and Android platform documentation on 2026-11-25.
+Verified against the app manifest and Android platform documentation on 2026-11-29.
 
 | Manifest entry | Platform and purpose |
 | --- | --- |
-| `INTERNET` | SMB discovery and connections. Local network permission must be migrated with target API 37. The app currently targets API 36. |
+| `INTERNET` | SMB connections and streaming across APIs 24–37+. |
+| `ACCESS_LOCAL_NETWORK` | API 37 and newer (`targetSdk = 37`). Contextual runtime permission requested only when discovering or connecting to LAN SMB shares on Android 17+, paired with privacy-preserving `NsdManager` `DiscoveryRequest.FLAG_SHOW_PICKER` (`_smb._tcp`) system device selection. Below API 37, LAN access is governed by `INTERNET`. |
 | `MANAGE_EXTERNAL_STORAGE` | API 30 and newer. Optional direct access to shared internal storage and mounted USB. Other apps' private directories remain restricted. |
 | `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` | APIs 24–29. Legacy runtime permissions for direct shared storage. The manifest caps both at API 29 and requests legacy storage for Android 10. |
 | `PACKAGE_USAGE_STATS` | Optional access granted in system settings for app usage and available storage statistics. |

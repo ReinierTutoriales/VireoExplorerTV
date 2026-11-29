@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -23,7 +24,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun StorageAnalysis(storage: Storage, root: Uri, writable: Boolean, onClose: () -> Unit) {
+internal fun StorageAnalysis(
+    storage: Storage,
+    root: Uri,
+    writable: Boolean,
+    onNavigate: (ExplorerPage) -> Unit,
+    onClose: () -> Unit
+) {
     var result by remember(root) { mutableStateOf<ScanResult?>(null) }
     var error by remember(root) { mutableStateOf<String?>(null) }
     var mode by remember { mutableIntStateOf(2) }
@@ -74,13 +81,13 @@ internal fun StorageAnalysis(storage: Storage, root: Uri, writable: Boolean, onC
 
     if (confirmBatchDelete && targets.isNotEmpty()) {
         TvConfirmDialog(
-            title = "Delete selected items?",
+            title = stringResource(R.string.analysis_confirm_selected_title),
             message = stringResource(
                 R.string.analysis_confirm_selected,
                 targets.size,
                 Formatter.formatFileSize(context, targets.sumOf { it.size.coerceAtLeast(0L) })
             ),
-            confirmLabel = "Delete",
+            confirmLabel = stringResource(R.string.explorer_action_delete),
             onConfirm = {
                 deleting = true
                 scope.launch {
@@ -112,9 +119,9 @@ internal fun StorageAnalysis(storage: Storage, root: Uri, writable: Boolean, onC
     if (duplicatePair != null) {
         val (entry, keep) = duplicatePair
         TvConfirmDialog(
-            title = "Delete duplicate copy?",
-            message = "Delete ${entry.name} and keep ${keep.name}?",
-            confirmLabel = "Delete",
+            title = stringResource(R.string.analysis_confirm_duplicate_title),
+            message = stringResource(R.string.analysis_confirm_duplicate_msg, entry.name, keep.name),
+            confirmLabel = stringResource(R.string.explorer_action_delete),
             onConfirm = {
                 deleting = true
                 scope.launch {
@@ -140,9 +147,9 @@ internal fun StorageAnalysis(storage: Storage, root: Uri, writable: Boolean, onC
     val singleLargest = confirmLargestDelete
     if (singleLargest != null) {
         TvConfirmDialog(
-            title = "Delete large file?",
+            title = stringResource(R.string.analysis_confirm_large_title),
             message = "${singleLargest.name} (${Formatter.formatFileSize(context, singleLargest.size.coerceAtLeast(0L))})",
-            confirmLabel = "Delete",
+            confirmLabel = stringResource(R.string.explorer_action_delete),
             onConfirm = {
                 deleting = true
                 scope.launch {
@@ -169,298 +176,318 @@ internal fun StorageAnalysis(storage: Storage, root: Uri, writable: Boolean, onC
     val selectedBorder = Border(BorderStroke(1.dp, colors.primary), shape = VireoCardShape)
     val focusBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
 
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            OutlinedButton(
-                modifier = Modifier.focusRequester(backFocus),
-                enabled = !deleting,
-                onClick = onClose
-            ) {
-                Text(stringResource(R.string.explorer_back))
+    ExplorerNavigation(
+        page = ExplorerPage.CLEANER,
+        enabled = !deleting,
+        onNavigate = { dest ->
+            if (!deleting && dest != ExplorerPage.CLEANER) {
+                onClose()
+                onNavigate(dest)
             }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    stringResource(R.string.analysis_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = colors.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+        }
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(start = 24.dp, end = 40.dp, top = 24.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                VireoOutlinedButton(
+                    text = stringResource(R.string.explorer_back),
+                    icon = R.drawable.symbol_arrow_back,
+                    modifier = Modifier.focusRequester(backFocus),
+                    enabled = !deleting,
+                    onClick = onClose
                 )
-                if (report != null) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        stringResource(
-                            R.string.analysis_summary,
-                            report.count,
-                            Formatter.formatFileSize(context, report.bytes)
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant
+                        stringResource(R.string.analysis_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = colors.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (report != null) {
+                        Text(
+                            stringResource(
+                                R.string.analysis_summary,
+                                report.count,
+                                Formatter.formatFileSize(context, report.bytes)
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+                if (report != null) {
+                    ExplorerOption(
+                        selected = mode == 2,
+                        enabled = !deleting,
+                        onClick = { mode = 2 }
+                    ) {
+                        Text(stringResource(R.string.analysis_tab_candidates, report.candidates.size))
+                    }
+                    ExplorerOption(
+                        selected = mode == 0,
+                        enabled = !deleting,
+                        onClick = { mode = 0 }
+                    ) {
+                        Text(stringResource(R.string.analysis_tab_largest, report.largest.size))
+                    }
+                    ExplorerOption(
+                        selected = mode == 1,
+                        enabled = !deleting,
+                        onClick = { mode = 1 }
+                    ) {
+                        Text(stringResource(R.string.analysis_tab_duplicates, report.possibleDuplicates.size))
+                    }
+                }
+            }
+
+            if (removed > 0 || failed > 0) {
+                Text(
+                    if (failed > 0) {
+                        stringResource(R.string.analysis_freed_with_failures, Formatter.formatFileSize(context, removedBytes), removed, failed)
+                    } else {
+                        stringResource(R.string.analysis_freed_summary, Formatter.formatFileSize(context, removedBytes), removed)
+                    },
+                    color = colors.primary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            error?.let { Text(it, color = colors.error) }
+            if (deleting) Text(stringResource(R.string.explorer_working), color = colors.primary)
+            if (report == null && error == null) {
+                Surface(
+                    shape = VireoCardShape,
+                    colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
+                    border = restingBorder,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        stringResource(R.string.analysis_scanning),
+                        Modifier.padding(24.dp),
+                        style = MaterialTheme.typography.titleMedium
                     )
                 }
             }
+
             if (report != null) {
-                ExplorerOption(
-                    selected = mode == 2,
-                    enabled = !deleting,
-                    onClick = { mode = 2 }
-                ) {
-                    Text(stringResource(R.string.analysis_tab_candidates, report.candidates.size))
-                }
-                ExplorerOption(
-                    selected = mode == 0,
-                    enabled = !deleting,
-                    onClick = { mode = 0 }
-                ) {
-                    Text(stringResource(R.string.analysis_tab_largest, report.largest.size))
-                }
-                ExplorerOption(
-                    selected = mode == 1,
-                    enabled = !deleting,
-                    onClick = { mode = 1 }
-                ) {
-                    Text(stringResource(R.string.analysis_tab_duplicates, report.possibleDuplicates.size))
-                }
-            }
-        }
-
-        if (removed > 0 || failed > 0) {
-            Text(
-                "Freed: ${Formatter.formatFileSize(context, removedBytes)} ($removed deleted" +
-                    (if (failed > 0) ", $failed failed)" else ")"),
-                color = colors.primary,
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-        error?.let { Text(it, color = colors.error) }
-        if (deleting) Text(stringResource(R.string.explorer_working), color = colors.primary)
-        if (report == null && error == null) {
-            Surface(
-                shape = VireoCardShape,
-                colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
-                border = restingBorder,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    stringResource(R.string.analysis_scanning),
-                    Modifier.padding(24.dp),
-                    style = MaterialTheme.typography.titleMedium
-                )
-            }
-        }
-
-        if (report != null) {
-            when (mode) {
-                2 -> {
-                    if (report.candidates.isNotEmpty() && writable) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ExplorerOption(
-                                selected = selected.size == report.candidates.size,
-                                enabled = !deleting,
-                                onClick = {
-                                    selected = if (selected.size == report.candidates.size) emptySet()
-                                    else report.candidates.map { it.uri }.toSet()
-                                }
-                            ) {
-                                Text(
-                                    if (selected.size == report.candidates.size) stringResource(R.string.analysis_clear_all)
-                                    else stringResource(R.string.analysis_select_all, report.candidates.size)
-                                )
-                            }
-                            if (targets.isNotEmpty()) {
-                                Button(
+                when (mode) {
+                    2 -> {
+                        if (report.candidates.isNotEmpty() && writable) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ExplorerOption(
+                                    selected = selected.size == report.candidates.size,
                                     enabled = !deleting,
-                                    onClick = { confirmBatchDelete = true }
+                                    onClick = {
+                                        selected = if (selected.size == report.candidates.size) emptySet()
+                                        else report.candidates.map { it.uri }.toSet()
+                                    },
+                                    leadingIcon = { ExplorerIcon(R.drawable.symbol_checklist) }
                                 ) {
-                                    Text(stringResource(R.string.analysis_delete_selected, targets.size))
-                                }
-                            }
-                        }
-                    }
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (report.candidates.isEmpty()) {
-                            item {
-                                Text(
-                                    stringResource(R.string.analysis_no_candidates),
-                                    color = colors.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 12.dp)
-                                )
-                            }
-                        }
-                        items(report.candidates, key = { it.uri.toString() }) { entry ->
-                            val isSelected = entry.uri in selected
-                            val canDelete = writable && !deleting &&
-                                (entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0)
-                            ListItem(
-                                selected = isSelected,
-                                enabled = canDelete,
-                                onClick = {
-                                    selected = if (isSelected) selected - entry.uri else selected + entry.uri
-                                },
-                                leadingContent = {
-                                    Box(
-                                        Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        FileTypeIcon(entry)
-                                    }
-                                },
-                                headlineContent = {
-                                    Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
-                                supportingContent = {
                                     Text(
-                                        if (entry.directory) stringResource(R.string.analysis_empty_folder)
-                                        else cleanupReason(entry.name).orEmpty(),
-                                        color = colors.onSurfaceVariant
+                                        if (selected.size == report.candidates.size) stringResource(R.string.analysis_clear_all)
+                                        else stringResource(R.string.analysis_select_all, report.candidates.size)
                                     )
-                                },
-                                trailingContent = {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (!entry.directory && entry.size >= 0) {
-                                            Text(
-                                                Formatter.formatFileSize(context, entry.size),
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = colors.primary
-                                            )
-                                        }
-                                        if (isSelected) {
-                                            Box(
-                                                Modifier.size(26.dp).background(colors.primary, VireoPillShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text("✓", color = colors.onPrimary, style = MaterialTheme.typography.labelLarge)
-                                            }
-                                        }
-                                    }
-                                },
-                                shape = ListItemDefaults.shape(VireoCardShape),
-                                border = ListItemDefaults.border(
-                                    border = restingBorder,
-                                    selectedBorder = selectedBorder,
-                                    focusedBorder = focusBorder,
-                                    focusedSelectedBorder = focusBorder
-                                )
-                            )
-                        }
-                    }
-                }
-                1 -> {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        if (report.possibleDuplicates.isEmpty()) {
-                            item {
-                                Text(
-                                    stringResource(R.string.analysis_no_duplicates),
-                                    color = colors.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 12.dp)
-                                )
-                            }
-                        }
-                        items(report.possibleDuplicates) { group ->
-                            val keep = group.first()
-                            val eachSize = Formatter.formatFileSize(context, keep.size.coerceAtLeast(0L))
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    "${group.size} identical copies · $eachSize each (keeping ${keep.name})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.primary
-                                )
-                                group.drop(1).forEach { entry ->
-                                    ListItem(
-                                        selected = false,
-                                        enabled = writable && !deleting &&
-                                            (entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0),
-                                        onClick = { confirmDuplicateDelete = entry to keep },
-                                        leadingContent = {
-                                            Box(
-                                                Modifier.size(40.dp).background(colors.surfaceVariant, VireoPillShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                FileTypeIcon(entry)
-                                            }
-                                        },
-                                        headlineContent = {
-                                            Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        },
-                                        supportingContent = {
-                                            Text(entry.uri.path ?: entry.uri.toString(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        },
-                                        trailingContent = {
-                                            Text(eachSize, color = colors.primary, style = MaterialTheme.typography.labelLarge)
-                                        },
-                                        shape = ListItemDefaults.shape(VireoCardShape),
-                                        border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                                }
+                                if (targets.isNotEmpty()) {
+                                    VireoButton(
+                                        text = stringResource(R.string.analysis_delete_selected, targets.size),
+                                        icon = R.drawable.symbol_delete,
+                                        enabled = !deleting,
+                                        onClick = { confirmBatchDelete = true }
                                     )
                                 }
                             }
                         }
-                    }
-                }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (report.largest.isEmpty()) {
-                            item {
-                                Text(
-                                    stringResource(R.string.analysis_no_files),
-                                    color = colors.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 12.dp)
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (report.candidates.isEmpty()) {
+                                item {
+                                    Text(
+                                        stringResource(R.string.analysis_no_candidates),
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 12.dp)
+                                    )
+                                }
+                            }
+                            items(report.candidates, key = { it.uri.toString() }) { entry ->
+                                val isSelected = entry.uri in selected
+                                val canDelete = writable && !deleting &&
+                                    (entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0)
+                                ListItem(
+                                    selected = isSelected,
+                                    enabled = canDelete,
+                                    onClick = {
+                                        selected = if (isSelected) selected - entry.uri else selected + entry.uri
+                                    },
+                                    leadingContent = {
+                                        Box(
+                                            Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            FileTypeIcon(entry)
+                                        }
+                                    },
+                                    headlineContent = {
+                                        Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    supportingContent = {
+                                        Text(
+                                            if (entry.directory) stringResource(R.string.analysis_empty_folder)
+                                            else cleanupReason(entry.name).orEmpty(),
+                                            color = colors.onSurfaceVariant
+                                        )
+                                    },
+                                    trailingContent = {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            if (!entry.directory && entry.size >= 0) {
+                                                Text(
+                                                    Formatter.formatFileSize(context, entry.size),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = colors.primary
+                                                )
+                                            }
+                                            if (isSelected) {
+                                                Box(
+                                                    Modifier.size(26.dp).background(colors.primary, VireoPillShape),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        painterResource(R.drawable.symbol_check),
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp),
+                                                        tint = colors.onPrimary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    shape = ListItemDefaults.shape(VireoCardShape),
+                                    border = ListItemDefaults.border(
+                                        border = restingBorder,
+                                        selectedBorder = selectedBorder,
+                                        focusedBorder = focusBorder,
+                                        focusedSelectedBorder = focusBorder
+                                    )
                                 )
                             }
                         }
-                        items(report.largest, key = { it.uri.toString() }) { entry ->
-                            val canDelete = writable && !deleting &&
-                                (entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0)
-                            ListItem(
-                                selected = false,
-                                enabled = canDelete,
-                                onClick = { if (canDelete) confirmLargestDelete = entry },
-                                leadingContent = {
-                                    Box(
-                                        Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        FileTypeIcon(entry)
-                                    }
-                                },
-                                headlineContent = {
-                                    Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                },
-                                supportingContent = {
+                    }
+                    1 -> {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (report.possibleDuplicates.isEmpty()) {
+                                item {
                                     Text(
-                                        entry.uri.path ?: entry.mime,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        color = colors.onSurfaceVariant
+                                        stringResource(R.string.analysis_no_duplicates),
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 12.dp)
                                     )
-                                },
-                                trailingContent = {
+                                }
+                            }
+                            items(report.possibleDuplicates) { group ->
+                                val keep = group.first()
+                                val eachSize = Formatter.formatFileSize(context, keep.size.coerceAtLeast(0L))
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        Formatter.formatFileSize(context, entry.size.coerceAtLeast(0L)),
-                                        style = MaterialTheme.typography.labelLarge,
+                                        stringResource(R.string.analysis_duplicate_group_header, group.size, eachSize, keep.name),
+                                        style = MaterialTheme.typography.titleSmall,
                                         color = colors.primary
                                     )
-                                },
-                                shape = ListItemDefaults.shape(VireoCardShape),
-                                border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
-                            )
+                                    group.drop(1).forEach { entry ->
+                                        ListItem(
+                                            selected = false,
+                                            enabled = writable && !deleting &&
+                                                (entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0),
+                                            onClick = { confirmDuplicateDelete = entry to keep },
+                                            leadingContent = {
+                                                Box(
+                                                    Modifier.size(40.dp).background(colors.surfaceVariant, VireoPillShape),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    FileTypeIcon(entry)
+                                                }
+                                            },
+                                            headlineContent = {
+                                                Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            },
+                                            supportingContent = {
+                                                Text(entry.uri.path ?: entry.uri.toString(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            },
+                                            trailingContent = {
+                                                Text(eachSize, color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                                            },
+                                            shape = ListItemDefaults.shape(VireoCardShape),
+                                            border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (report.largest.isEmpty()) {
+                                item {
+                                    Text(
+                                        stringResource(R.string.analysis_no_files),
+                                        color = colors.onSurfaceVariant,
+                                        modifier = Modifier.padding(vertical = 12.dp)
+                                    )
+                                }
+                            }
+                            items(report.largest, key = { it.uri.toString() }) { entry ->
+                                val canDelete = writable && !deleting &&
+                                    (entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0)
+                                ListItem(
+                                    selected = false,
+                                    enabled = canDelete,
+                                    onClick = { if (canDelete) confirmLargestDelete = entry },
+                                    leadingContent = {
+                                        Box(
+                                            Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            FileTypeIcon(entry)
+                                        }
+                                    },
+                                    headlineContent = {
+                                        Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    supportingContent = {
+                                        Text(
+                                            entry.uri.path ?: entry.mime,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            color = colors.onSurfaceVariant
+                                        )
+                                    },
+                                    trailingContent = {
+                                        Text(
+                                            Formatter.formatFileSize(context, entry.size.coerceAtLeast(0L)),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = colors.primary
+                                        )
+                                    },
+                                    shape = ListItemDefaults.shape(VireoCardShape),
+                                    border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                                )
+                            }
                         }
                     }
                 }

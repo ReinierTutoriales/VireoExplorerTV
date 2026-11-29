@@ -35,3 +35,21 @@ Before each implementation batch, verify current official Android platform behav
 Android TV interaction references: [D-pad and Back](https://developer.android.com/training/tv/get-started/navigation), [Compose focus](https://developer.android.com/develop/ui/compose/touch-input/focus), and [Media3 on TV](https://developer.android.com/media/media3/ui/androidtv). The app targets API 36. [Android 17 LAN permission](https://developer.android.com/privacy-and-security/local-network-permission) applies to apps targeting API 37 or higher. The app uses foreground-only playback without ExoPlayer [wake mode](https://developer.android.com/reference/androidx/media3/exoplayer/ExoPlayer#setWakeMode(int)).
 
 2026-11-24 optimization pass: verified `androidx.exifinterface:exifinterface:1.4.2` stable against official AndroidX ExifInterface release notes (https://developer.android.com/jetpack/androidx/releases/exifinterface) and added it to the version catalog along with `junit:junit:4.13.2`. Migrated Compose text inputs in TV dialogs to state-based `BasicTextField(state)` and `BasicSecureTextField(state)` from `androidx.compose.foundation:foundation:1.13.0` (https://developer.android.com/develop/ui/compose/text/migrate-state-based). Replaced `@TargetApi(34)` with `@RequiresApi(34)` in `SmbDiscovery.kt`.
+
+## 2026-11-29 Android 17 (`targetSdk = 37`), Baseline Profile, and Stable Catalog Verification
+
+Verified directly against Google Maven (`dl.google.com/dl/android/maven2/`), Maven Central metadata, Android SDK `platforms;android-37.2` (`android.jar` inspected via `javap`), and Gradle release distribution index on `2026-11-29`:
+
+| Artifact / Platform | Installed / Selected | Latest Upstream Stable | Notes & Official Sources |
+| --- | --- | --- | --- |
+| `compileSdk` / `targetSdk` | `37.2` / `37` | `platforms;android-37.2`, `build-tools;37.0.0` | Upgraded `targetSdk` from `36` to `37` (Android 17). Verified `Manifest.permission.ACCESS_LOCAL_NETWORK` and `NsdManager` `DiscoveryRequest.FLAG_SHOW_PICKER` (`@RequiresApi(37)`): https://developer.android.com/privacy-and-security/local-network-permission |
+| Gradle | `9.9.3` | `9.9.3` (2026-11-27) | Updated from `9.9.1`: https://docs.gradle.org/9.9.3/release-notes.html |
+| Android Gradle Plugin | `9.5.3` | `9.5.3` | `9.6.0-alpha07` excluded per stable-only policy: https://developer.android.com/build/releases/gradle-plugin |
+| Kotlin / Coroutines | `2.4.21` / `1.11.0` | `2.4.21` / `1.11.0` | Latest stable: https://kotlinlang.org/docs/releases.html |
+| Compose Foundation | `1.13.0` | `1.13.0` | `1.14.0-alpha01` excluded: https://developer.android.com/jetpack/androidx/releases/compose-foundation |
+| AndroidX TV Material | `1.1.0` | `1.1.0` | Latest stable (`tv-foundation` deprecated in favor of Compose Foundation + `tv-material`): https://developer.android.com/jetpack/androidx/releases/tv |
+| Media3 (`exoplayer`, `ui`, `session`) | `1.11.1` | `1.11.1` | `1.12.0-rc01` excluded per stable-only policy: https://developer.android.com/jetpack/androidx/releases/media3 |
+| Core / Activity / Lifecycle | `1.19.1` / `1.13.0` / `2.11.1` | `1.19.1` / `1.13.0` / `2.11.1` | Latest stable releases on Google Maven |
+| DataStore / ExifInterface | `1.3.0` / `1.4.2` | `1.3.0` / `1.4.2` | Latest stable releases on Google Maven |
+| ProfileInstaller | `1.4.1` | `1.4.1` | Added `androidx.profileinstaller:profileinstaller:1.4.1` with `app/src/main/baseline-prof.txt` for AOT compilation of startup/TV focus classes: https://developer.android.com/jetpack/androidx/releases/profileinstaller |
+| SMBJ | `0.15.0` | `0.15.0` | Audited runtime transitives (`asn-one 0.6.0`, `mbassy 1.3.0`, `bcprov-jdk18on 1.78.1`, `slf4j-api 1.7.36`) recorded in `NOTICE.md`: https://github.com/hierynomus/smbj |

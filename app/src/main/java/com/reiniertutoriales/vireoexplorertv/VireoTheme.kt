@@ -1,23 +1,48 @@
 package com.reiniertutoriales.vireoexplorertv
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Button
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
+import androidx.tv.material3.Text
 import androidx.tv.material3.darkColorScheme
 
 internal val VireoCardShape = RoundedCornerShape(24.dp)
@@ -81,6 +106,121 @@ internal fun VireoProgressBar(progress: Float, modifier: Modifier = Modifier) {
                 size = Size(fillWidth, size.height),
                 cornerRadius = radius
             )
+        }
+    }
+}
+
+@Composable
+internal fun VireoSeekBar(
+    progress: Float,
+    enabled: Boolean,
+    onStepBackward: (repeatCount: Int) -> Unit,
+    onStepForward: (repeatCount: Int) -> Unit,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    val colors = MaterialTheme.colorScheme
+    var focused by remember { mutableStateOf(false) }
+    Canvas(
+        modifier
+            .fillMaxWidth()
+            .height(22.dp)
+            .then(
+                if (focused) Modifier.border(2.dp, colors.primary, VireoPillShape) else Modifier
+            )
+            .padding(horizontal = 8.dp)
+            .semantics {
+                progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+            }
+            .onFocusChanged { focused = it.isFocused }
+            .onPreviewKeyEvent { event ->
+                if (!enabled || !focused) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionLeft -> {
+                        if (event.type == KeyEventType.KeyDown) {
+                            onStepBackward(event.nativeKeyEvent.repeatCount)
+                        }
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        if (event.type == KeyEventType.KeyDown) {
+                            onStepForward(event.nativeKeyEvent.repeatCount)
+                        }
+                        true
+                    }
+                    Key.DirectionCenter, Key.Enter -> {
+                        if (event.type == KeyEventType.KeyUp) onSelect()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusable(enabled = enabled)
+    ) {
+        val trackHeight = if (focused) 8.dp.toPx() else 6.dp.toPx()
+        val top = (size.height - trackHeight) / 2f
+        val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+        drawRoundRect(
+            color = colors.surfaceVariant,
+            topLeft = Offset(0f, top),
+            size = Size(size.width, trackHeight),
+            cornerRadius = radius
+        )
+        val fillWidth = (size.width * clamped).coerceIn(0f, size.width)
+        if (fillWidth > 0f) {
+            drawRoundRect(
+                color = colors.primary,
+                topLeft = Offset(0f, top),
+                size = Size(fillWidth.coerceAtLeast(trackHeight.coerceAtMost(size.width)), trackHeight),
+                cornerRadius = radius
+            )
+        }
+        if (enabled) {
+            val thumbRadius = if (focused) 7.dp.toPx() else 4.5.dp.toPx()
+            drawCircle(
+                color = if (focused) colors.onSurface else colors.primary,
+                radius = thumbRadius,
+                center = Offset(fillWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius)), size.height / 2f)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun VireoButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: Int? = null
+) {
+    Button(onClick = onClick, modifier = modifier, enabled = enabled) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            if (icon != null) {
+                Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(text)
+        }
+    }
+}
+
+@Composable
+internal fun VireoOutlinedButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: Int? = null
+) {
+    OutlinedButton(onClick = onClick, modifier = modifier, enabled = enabled) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            if (icon != null) {
+                Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(text)
         }
     }
 }

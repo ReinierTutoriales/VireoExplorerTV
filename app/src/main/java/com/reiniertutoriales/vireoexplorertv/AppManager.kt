@@ -45,6 +45,7 @@ private data class InstalledApp(val name: String, val pkg: String, val system: B
 
 @Composable
 internal fun AppManager(
+    onNavigate: (ExplorerPage) -> Unit,
     onClose: () -> Unit,
     onAnalyze: (Uri) -> Unit,
     onRequestStorageAccess: () -> Unit
@@ -53,7 +54,10 @@ internal fun AppManager(
     val colors = MaterialTheme.colorScheme
     var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     var capacity by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    var ownCacheBytes by remember { mutableLongStateOf(0L) }
+    var cleaningOwnCache by remember { mutableStateOf(false) }
     var applicationsPage by rememberSaveable { mutableStateOf(true) }
     var chosenApp by remember { mutableStateOf<InstalledApp?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -122,6 +126,7 @@ internal fun AppManager(
                 val fs = StatFs(targetPath)
                 fs.totalBytes to fs.availableBytes
             }
+            ownCacheBytes = measureOwnInactiveCache(context)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -147,350 +152,384 @@ internal fun AppManager(
     }
     val restingBorder = Border(BorderStroke(1.dp, colors.borderVariant), shape = VireoCardShape)
     val focusBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
+    val freedOwnCacheTemplate = stringResource(R.string.cleaner_own_cache_freed)
 
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 40.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ExplorerNavigation(
+        page = ExplorerPage.CLEANER,
+        onNavigate = { dest ->
+            if (dest != ExplorerPage.CLEANER) {
+                onClose()
+                onNavigate(dest)
+            }
+        }
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Column(
+            Modifier.fillMaxSize().padding(start = 24.dp, end = 40.dp, top = 24.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            ExplorerOption(
-                selected = false,
-                onClick = onClose
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(stringResource(R.string.explorer_back))
+                ExplorerOption(
+                    selected = false,
+                    onClick = onClose,
+                    leadingIcon = { ExplorerIcon(R.drawable.symbol_arrow_back) }
+                ) {
+                    Text(stringResource(R.string.explorer_back))
+                }
+                Text(
+                    stringResource(R.string.cleaner_title),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = colors.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                ExplorerOption(
+                    selected = false,
+                    onClick = { open(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) },
+                    leadingIcon = { ExplorerIcon(R.drawable.symbol_hard_drive) }
+                ) {
+                    Text(stringResource(R.string.cleaner_system_storage))
+                }
+                ExplorerOption(
+                    selected = false,
+                    onClick = { open(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)) },
+                    leadingIcon = { ExplorerIcon(R.drawable.symbol_android) }
+                ) {
+                    Text(stringResource(R.string.cleaner_manage_apps))
+                }
             }
-            Text(
-                stringResource(R.string.cleaner_title),
-                Modifier.weight(1f),
-                style = MaterialTheme.typography.headlineMedium,
-                color = colors.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            ExplorerOption(
-                selected = false,
-                onClick = { open(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) },
-                leadingIcon = { ExplorerIcon(R.drawable.symbol_hard_drive) }
-            ) {
-                Text(stringResource(R.string.cleaner_system_storage))
-            }
-            ExplorerOption(
-                selected = false,
-                onClick = { open(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)) },
-                leadingIcon = { ExplorerIcon(R.drawable.symbol_android) }
-            ) {
-                Text(stringResource(R.string.cleaner_manage_apps))
-            }
-        }
 
-        error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
+            notice?.let { Text(it, color = colors.primary, style = MaterialTheme.typography.bodyMedium) }
+            error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            ExplorerOption(selected = applicationsPage, onClick = { applicationsPage = true },
-                leadingIcon = { ExplorerIcon(R.drawable.symbol_android) }) {
-                Text(stringResource(R.string.manager_applications))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ExplorerOption(
+                    selected = applicationsPage,
+                    onClick = { applicationsPage = true },
+                    leadingIcon = { ExplorerIcon(R.drawable.symbol_android) }
+                ) {
+                    Text(stringResource(R.string.manager_applications))
+                }
+                ExplorerOption(
+                    selected = !applicationsPage,
+                    onClick = { applicationsPage = false },
+                    leadingIcon = { ExplorerIcon(R.drawable.symbol_cleaning_services) }
+                ) {
+                    Text(stringResource(R.string.manager_cleanup))
+                }
             }
-            ExplorerOption(selected = !applicationsPage, onClick = { applicationsPage = false },
-                leadingIcon = { ExplorerIcon(R.drawable.symbol_cleaning_services) }) {
-                Text(stringResource(R.string.manager_cleanup))
+            val launchUnavailable = stringResource(R.string.manager_launch_unavailable)
+            chosenApp?.let { app ->
+                AppActionsDialog(
+                    name = app.name,
+                    packageName = app.pkg,
+                    onOpen = {
+                        val pm = context.packageManager
+                        val intent = pm.getLeanbackLaunchIntentForPackage(app.pkg)
+                            ?: pm.getLaunchIntentForPackage(app.pkg)
+                        if (intent == null) error = launchUnavailable
+                        else open(intent)
+                        chosenApp = null
+                    },
+                    onSettings = {
+                        open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", app.pkg, null)))
+                        chosenApp = null
+                    },
+                    onDismiss = { chosenApp = null }
+                )
             }
-        }
-        val launchUnavailable = stringResource(R.string.manager_launch_unavailable)
-        chosenApp?.let { app ->
-            AppActionsDialog(
-                name = app.name,
-                packageName = app.pkg,
-                onOpen = {
-                    val pm = context.packageManager
-                    val intent = pm.getLeanbackLaunchIntentForPackage(app.pkg)
-                        ?: pm.getLaunchIntentForPackage(app.pkg)
-                    if (intent == null) error = launchUnavailable
-                    else open(intent)
-                    chosenApp = null
-                },
-                onSettings = {
-                    open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", app.pkg, null)))
-                    chosenApp = null
-                },
-                onDismiss = { chosenApp = null }
-            )
-        }
 
-        key(applicationsPage) {
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(bottom = 20.dp)
-            ) {
-                if (!applicationsPage) {
-                    item {
-                        capacity?.let { (total, free) ->
-                            val used = (total - free).coerceAtLeast(0L)
-                            val fraction = if (total > 0L) (used.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
-                            Surface(
-                                shape = VireoCardShape,
-                                colors = SurfaceDefaults.colors(
-                                    containerColor = colors.surface,
-                                    contentColor = colors.onSurface
-                                ),
-                                border = restingBorder,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    Modifier.fillMaxWidth().padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+            key(applicationsPage) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 20.dp)
+                ) {
+                    if (!applicationsPage) {
+                        item {
+                            capacity?.let { (total, free) ->
+                                val used = (total - free).coerceAtLeast(0L)
+                                val fraction = if (total > 0L) (used.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
+                                Surface(
+                                    shape = VireoCardShape,
+                                    colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
+                                    border = restingBorder,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(20.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(stringResource(R.string.cleaner_internal_card_title), style = MaterialTheme.typography.titleMedium)
+                                            Text("${(fraction * 100).toInt()}%", style = MaterialTheme.typography.titleMedium, color = colors.primary)
+                                        }
+                                        VireoProgressBar(progress = fraction)
                                         Text(
-                                            stringResource(R.string.cleaner_internal_card_title),
-                                            style = MaterialTheme.typography.titleMedium
-                                        )
-                                        Text(
-                                            "${(fraction * 100).toInt()}%",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = colors.primary
+                                            stringResource(
+                                                R.string.cleaner_storage_summary,
+                                                Formatter.formatFileSize(context, used),
+                                                Formatter.formatFileSize(context, total),
+                                                Formatter.formatFileSize(context, free)
+                                            ),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.onSurfaceVariant
                                         )
                                     }
-                                    VireoProgressBar(progress = fraction)
-                                    Text(
-                                        stringResource(
-                                            R.string.cleaner_storage_summary,
-                                            Formatter.formatFileSize(context, used),
-                                            Formatter.formatFileSize(context, total),
-                                            Formatter.formatFileSize(context, free)
-                                        ),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = colors.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
-                    }
 
-                    item {
-                        Card(
-                            onClick = {
-                                if (directInternalUri != null) {
-                                    onAnalyze(directInternalUri)
-                                } else {
-                                    onRequestStorageAccess()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
-                            shape = CardDefaults.shape(VireoCardShape),
-                            colors = CardDefaults.colors(
-                                containerColor = colors.surface,
-                                contentColor = colors.onSurface,
-                                focusedContainerColor = colors.primaryContainer,
-                                focusedContentColor = colors.onPrimaryContainer
-                            ),
-                            border = CardDefaults.border(border = restingBorder, focusedBorder = focusBorder),
-                            scale = CardDefaults.scale(focusedScale = 1.02f)
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(18.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                        item {
+                            Card(
+                                onClick = {
+                                    if (directInternalUri != null) onAnalyze(directInternalUri)
+                                    else onRequestStorageAccess()
+                                },
+                                modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
+                                shape = CardDefaults.shape(VireoCardShape),
+                                colors = CardDefaults.colors(
+                                    containerColor = colors.surface,
+                                    contentColor = colors.onSurface,
+                                    focusedContainerColor = colors.primaryContainer,
+                                    focusedContentColor = colors.onPrimaryContainer
+                                ),
+                                border = CardDefaults.border(border = restingBorder, focusedBorder = focusBorder),
+                                scale = CardDefaults.scale(focusedScale = 1.02f)
                             ) {
-                                Box(
-                                    Modifier.size(48.dp).background(colors.surfaceVariant, VireoPillShape),
-                                    contentAlignment = Alignment.Center
+                                Row(
+                                    Modifier.fillMaxWidth().padding(18.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    ExplorerIcon(R.drawable.symbol_hard_drive)
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(
-                                        stringResource(R.string.cleaner_scan_internal),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        stringResource(R.string.cleaner_scan_internal_subtitle),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Box(Modifier.size(48.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
+                                        ExplorerIcon(R.drawable.symbol_hard_drive)
+                                    }
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(stringResource(R.string.cleaner_scan_internal), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(stringResource(R.string.cleaner_scan_internal_subtitle), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    if (safRoots.isNotEmpty()) {
-                        items(safRoots, key = { "cleanup:$it" }) { root ->
+                        item {
                             ListItem(
                                 selected = false,
-                                onClick = { onAnalyze(root) },
-                                leadingContent = {
-                                    Box(
-                                        Modifier.size(40.dp).background(colors.surfaceVariant, VireoPillShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        ExplorerIcon(R.drawable.symbol_folder)
+                                enabled = !cleaningOwnCache && ownCacheBytes > 0L,
+                                onClick = {
+                                    cleaningOwnCache = true
+                                    scope.launch {
+                                        try {
+                                            val freed = cleanOwnInactiveCache(context)
+                                            ownCacheBytes = measureOwnInactiveCache(context)
+                                            notice = String.format(freedOwnCacheTemplate, Formatter.formatFileSize(context, freed))
+                                        } finally {
+                                            cleaningOwnCache = false
+                                        }
                                     }
                                 },
-                                headlineContent = {
-                                    Text(DocumentsContract.getTreeDocumentId(root), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                leadingContent = {
+                                    Box(Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
+                                        ExplorerIcon(R.drawable.symbol_cleaning_services)
+                                    }
                                 },
+                                headlineContent = { Text(stringResource(R.string.cleaner_own_cache_title)) },
                                 supportingContent = {
-                                    Text(stringResource(R.string.explorer_analyze_folder), color = colors.onSurfaceVariant)
+                                    Text(
+                                        stringResource(R.string.cleaner_own_cache_subtitle, Formatter.formatFileSize(context, ownCacheBytes)),
+                                        color = colors.onSurfaceVariant
+                                    )
                                 },
+                                trailingContent = if (ownCacheBytes > 0L) {{
+                                    Text(stringResource(R.string.cleaner_own_cache_clean), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                                }} else null,
                                 shape = ListItemDefaults.shape(VireoCardShape),
+                                colors = ListItemDefaults.colors(
+                                    containerColor = colors.surface,
+                                    contentColor = colors.onSurface,
+                                    focusedContainerColor = colors.surfaceVariant,
+                                    focusedContentColor = colors.onSurface
+                                ),
                                 border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
                             )
                         }
+
+                        if (safRoots.isNotEmpty()) {
+                            items(safRoots, key = { "cleanup:$it" }) { root ->
+                                ListItem(
+                                    selected = false,
+                                    onClick = { onAnalyze(root) },
+                                    leadingContent = {
+                                        Box(Modifier.size(40.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
+                                            ExplorerIcon(R.drawable.symbol_folder)
+                                        }
+                                    },
+                                    headlineContent = {
+                                        Text(DocumentsContract.getTreeDocumentId(root), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    },
+                                    supportingContent = {
+                                        Text(stringResource(R.string.explorer_analyze_folder), color = colors.onSurfaceVariant)
+                                    },
+                                    shape = ListItemDefaults.shape(VireoCardShape),
+                                    border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                                )
+                            }
+                        }
                     }
 
-                }
-                if (applicationsPage) {
-                    item {
-                        Row(
-                            Modifier.fillMaxWidth().padding(top = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                stringResource(R.string.cleaner_apps_section, visibleApps.size),
-                                Modifier.weight(1f),
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            ExplorerOption(
-                                selected = showSystem,
-                                onClick = { showSystem = !showSystem }
+                    if (applicationsPage) {
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().padding(top = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text(stringResource(R.string.cleaner_show_system))
-                            }
-                            ExplorerOption(
-                                selected = false,
-                                onClick = { sort = (sort + 1) % 4 }
-                            ) {
-                                Text(sortLabels[sort])
-                            }
-                            if (Build.VERSION.SDK_INT >= 26) {
+                                Text(
+                                    stringResource(R.string.cleaner_apps_section, visibleApps.size),
+                                    Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleLarge
+                                )
                                 ExplorerOption(
-                                    selected = measuring,
-                                    enabled = !loading && !measuring,
-                                    onClick = {
-                                        statsJob?.cancel()
-                                        measuring = true
-                                        sizes = emptyMap()
-                                        lastUsed = emptyMap()
-                                        val snapshot = apps
-                                        statsJob = scope.launch {
-                                            try {
-                                                sizes = withContext(Dispatchers.IO) {
-                                                    buildMap {
-                                                        for (app in snapshot) {
-                                                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                                                            try {
-                                                                put(app.pkg, applicationStorage(context, app.pkg))
-                                                            } catch (e: CancellationException) {
-                                                                throw e
-                                                            } catch (_: Exception) {
+                                    selected = showSystem,
+                                    onClick = { showSystem = !showSystem }
+                                ) {
+                                    Text(stringResource(R.string.cleaner_show_system))
+                                }
+                                ExplorerOption(
+                                    selected = false,
+                                    onClick = { sort = (sort + 1) % 4 },
+                                    leadingIcon = { ExplorerIcon(R.drawable.symbol_sort) }
+                                ) {
+                                    Text(sortLabels[sort])
+                                }
+                                if (Build.VERSION.SDK_INT >= 26) {
+                                    ExplorerOption(
+                                        selected = measuring,
+                                        enabled = !loading && !measuring,
+                                        onClick = {
+                                            statsJob?.cancel()
+                                            measuring = true
+                                            sizes = emptyMap()
+                                            lastUsed = emptyMap()
+                                            val snapshot = apps
+                                            statsJob = scope.launch {
+                                                try {
+                                                    sizes = withContext(Dispatchers.IO) {
+                                                        buildMap {
+                                                            for (app in snapshot) {
+                                                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                                                                try {
+                                                                    put(app.pkg, applicationStorage(context, app.pkg))
+                                                                } catch (e: CancellationException) {
+                                                                    throw e
+                                                                } catch (_: Exception) {
+                                                                }
                                                             }
                                                         }
                                                     }
-                                                }
-                                                lastUsed = withContext(Dispatchers.IO) {
-                                                    try {
-                                                        val manager = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
-                                                        val now = System.currentTimeMillis()
-                                                        manager?.queryAndAggregateUsageStats(now - 30L * 24 * 60 * 60 * 1000, now)
-                                                            .orEmpty().mapValues { it.value.lastTimeUsed }.filterValues { it > 0L }
-                                                    } catch (_: SecurityException) {
-                                                        emptyMap()
+                                                    lastUsed = withContext(Dispatchers.IO) {
+                                                        try {
+                                                            val manager = context.getSystemService(android.app.usage.UsageStatsManager::class.java)
+                                                            val now = System.currentTimeMillis()
+                                                            manager?.queryAndAggregateUsageStats(now - 30L * 24 * 60 * 60 * 1000, now)
+                                                                .orEmpty().mapValues { it.value.lastTimeUsed }.filterValues { it > 0L }
+                                                        } catch (_: SecurityException) {
+                                                            emptyMap()
+                                                        }
                                                     }
-                                                }
-                                                if (sizes.isEmpty()) {
+                                                    if (sizes.isEmpty()) {
+                                                        error = "Enable usage access to calculate app & cache sizes"
+                                                    }
+                                                } catch (e: CancellationException) {
+                                                    throw e
+                                                } catch (_: Exception) {
                                                     error = "Enable usage access to calculate app & cache sizes"
+                                                } finally {
+                                                    measuring = false
                                                 }
-                                            } catch (e: CancellationException) {
-                                                throw e
-                                            } catch (_: Exception) {
-                                                error = "Enable usage access to calculate app & cache sizes"
-                                            } finally {
-                                                measuring = false
+                                            }
+                                        }
+                                    ) {
+                                        Text(stringResource(R.string.cleaner_measure_apps))
+                                    }
+                                }
+                                ExplorerOption(
+                                    selected = false,
+                                    onClick = { open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                                ) {
+                                    Text(stringResource(R.string.cleaner_usage_access))
+                                }
+                            }
+                        }
+
+                        if (loading) item { Text(stringResource(R.string.manager_loading)) }
+                        if (!loading && visibleApps.isEmpty()) {
+                            item {
+                                OutlinedButton(
+                                    modifier = Modifier.focusRequester(primaryFocus),
+                                    onClick = { showSystem = !showSystem }
+                                ) {
+                                    Text(stringResource(R.string.cleaner_show_system))
+                                }
+                            }
+                        }
+                        items(visibleApps, key = { it.pkg }) { app ->
+                            val appSize = sizes[app.pkg]
+                            val usedDate = lastUsed[app.pkg]?.let {
+                                DateFormat.getDateFormat(context).format(Date(it))
+                            }
+                            ListItem(
+                                selected = false,
+                                onClick = { chosenApp = app },
+                                modifier = Modifier.then(
+                                    if (app == visibleApps.firstOrNull()) Modifier.focusRequester(primaryFocus) else Modifier
+                                ),
+                                leadingContent = { InstalledAppIcon(app.pkg, revision) },
+                                headlineContent = {
+                                    Text(app.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                                },
+                                supportingContent = {
+                                    val sub = if (usedDate != null) "${app.pkg} · $usedDate" else app.pkg
+                                    Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
+                                },
+                                trailingContent = if (appSize != null) {
+                                    {
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text(
+                                                Formatter.formatFileSize(context, appSize.total),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = colors.primary
+                                            )
+                                            if (appSize.cache > 0L) {
+                                                Text(
+                                                    stringResource(R.string.cleaner_cache_label, Formatter.formatFileSize(context, appSize.cache)),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colors.onSurfaceVariant
+                                                )
                                             }
                                         }
                                     }
-                                ) {
-                                    Text(stringResource(R.string.cleaner_measure_apps))
-                                }
-                            }
-                            ExplorerOption(
-                                selected = false,
-                                onClick = { open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
-                            ) {
-                                Text(stringResource(R.string.cleaner_usage_access))
-                            }
+                                } else null,
+                                shape = ListItemDefaults.shape(VireoCardShape),
+                                colors = ListItemDefaults.colors(
+                                    containerColor = colors.surface,
+                                    contentColor = colors.onSurface,
+                                    focusedContainerColor = colors.surfaceVariant,
+                                    focusedContentColor = colors.onSurface
+                                ),
+                                border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder),
+                                scale = ListItemDefaults.scale(focusedScale = 1.01f)
+                            )
                         }
-                    }
-
-                    if (loading) item { Text(stringResource(R.string.manager_loading)) }
-                    if (!loading && visibleApps.isEmpty()) item {
-                        OutlinedButton(modifier = Modifier.focusRequester(primaryFocus),
-                            onClick = { showSystem = !showSystem }) {
-                            Text(stringResource(R.string.cleaner_show_system))
-                        }
-                    }
-                    items(visibleApps, key = { it.pkg }) { app ->
-                        val appSize = sizes[app.pkg]
-                        val usedDate = lastUsed[app.pkg]?.let {
-                            DateFormat.getDateFormat(context).format(Date(it))
-                        }
-                        ListItem(
-                            selected = false,
-                            onClick = {
-                                chosenApp = app
-                            },
-                            modifier = Modifier.then(
-                                if (app == visibleApps.firstOrNull()) Modifier.focusRequester(primaryFocus) else Modifier
-                            ),
-                            leadingContent = { InstalledAppIcon(app.pkg, revision) },
-                            headlineContent = {
-                                Text(app.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                            },
-                            supportingContent = {
-                                val sub = if (usedDate != null) "${app.pkg} · $usedDate" else app.pkg
-                                Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
-                            },
-                            trailingContent = if (appSize != null) {
-                                {
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            Formatter.formatFileSize(context, appSize.total),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = colors.primary
-                                        )
-                                        if (appSize.cache > 0L) {
-                                            Text(
-                                                "Cache: " + Formatter.formatFileSize(context, appSize.cache),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = colors.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            } else null,
-                            shape = ListItemDefaults.shape(VireoCardShape),
-                            colors = ListItemDefaults.colors(
-                                containerColor = colors.surface,
-                                contentColor = colors.onSurface,
-                                focusedContainerColor = colors.surfaceVariant,
-                                focusedContentColor = colors.onSurface
-                            ),
-                            border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder),
-                            scale = ListItemDefaults.scale(focusedScale = 1.01f)
-                        )
                     }
                 }
             }

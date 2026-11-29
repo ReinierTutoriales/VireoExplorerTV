@@ -65,5 +65,125 @@ class StorageTest {
                 }
             }.isFailure
         )
+
+        // Hidden files filter hides leading-dot entries when showHidden is false
+        val withHidden = listOf(
+            Item(".hidden_dir", true, "vnd.android.document/directory", -1L),
+            Item("Visible", true, "vnd.android.document/directory", -1L),
+            Item(".nomedia", false, "application/octet-stream", 0L),
+            Item("video.mp4", false, "video/mp4", 100L)
+        )
+        val visibleOnly = filterAndSortItems(
+            items = withHidden,
+            directoryOf = Item::dir,
+            nameOf = Item::name,
+            mimeOf = Item::mime,
+            sizeOf = Item::size,
+            category = null,
+            homeSearch = "",
+            folderSearch = "",
+            sortIndex = 0,
+            showHidden = false,
+            alreadyDefaultSorted = false
+        )
+        assertEquals(listOf("Visible", "video.mp4"), visibleOnly.map { it.name })
+    }
+
+    @Test fun inspectZipStreamReadsEntriesEnforcesTruncationAndRejectsTraversal() {
+        val validBytes = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("Movies/"))
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("Movies/trailer.mp4"))
+                zip.write(ByteArray(25))
+                zip.closeEntry()
+                zip.putNextEntry(java.util.zip.ZipEntry("notes.txt"))
+                zip.write("hello".toByteArray())
+                zip.closeEntry()
+            }
+        }.toByteArray()
+
+        val full = inspectZipStream(validBytes.inputStream(), maxEntries = 10)
+        assertEquals(3, full.items.size)
+        assertFalse(full.truncated)
+        assertEquals(listOf("Movies", "Movies/trailer.mp4", "notes.txt"), full.items.map { it.path })
+        assertTrue(full.items[0].directory)
+        assertFalse(full.items[1].directory)
+
+        val truncated = inspectZipStream(validBytes.inputStream(), maxEntries = 2)
+        assertEquals(2, truncated.items.size)
+        assertTrue(truncated.truncated)
+
+        val traversalBytes = java.io.ByteArrayOutputStream().also { out ->
+            java.util.zip.ZipOutputStream(out).use { zip ->
+                zip.putNextEntry(java.util.zip.ZipEntry("../outside.txt"))
+                zip.write(1)
+                zip.closeEntry()
+            }
+        }.toByteArray()
+        assertTrue(runCatching { inspectZipStream(traversalBytes.inputStream()) }.isFailure)
+        assertTrue(runCatching { inspectZipStream(ByteArray(0).inputStream()) }.isFailure)
+    }
+
+    @Test fun deleteFileTreeBoundedRemovesTreeWithoutFollowingDirectorySymlinks() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("vireo_delete_test").toFile()
+        try {
+            val externalTarget = java.io.File(tempRoot, "external_keep").apply { mkdirs() }
+            val protectedFile = java.io.File(externalTarget, "important.mkv").apply { writeText("do-not-delete") }
+
+            val realRoot = java.io.File(tempRoot, "real_parent").apply { mkdirs() }
+            val symlinkedParent = java.nio.file.Files.createSymbolicLink(
+                java.io.File(tempRoot, "parent_alias").toPath(),
+                realRoot.toPath()
+            ).toFile()
+
+            val victimDir = java.io.File(symlinkedParent, "victim").apply { mkdirs() }
+            java.io.File(victimDir, "nested").apply { mkdirs() }.let {
+                java.io.File(it, "child.txt").writeText("remove-me")
+            }
+            java.nio.file.Files.createSymbolicLink(
+                java.io.File(victimDir, "linked_external").toPath(),
+                externalTarget.toPath()
+            )
+
+            deleteFileTreeBounded(victimDir, depth = 0)
+            assertFalse(victimDir.exists())
+            assertTrue(externalTarget.exists())
+            assertTrue(protectedFile.exists())
+            assertEquals("do-not-delete", protectedFile.readText())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test fun inactiveCacheCleanupPreservesRecentExternalFilesAndRemovesExpiredItems() {
+        val cacheRoot = java.nio.file.Files.createTempDirectory("vireo_cache_test").toFile()
+        try {
+            val now = 1_700_000_000_000L
+            val cutoff = now - 5L * 60 * 1000
+            val thumb = java.io.File(cacheRoot, "thumb.bin").apply {
+                writeBytes(ByteArray(120))
+                setLastModified(now)
+            }
+            val externalDir = java.io.File(cacheRoot, "external-files").apply { mkdirs() }
+            val activeStaged = java.io.File(externalDir, "active.apk").apply {
+                writeBytes(ByteArray(300))
+                setLastModified(cutoff + 10_000L)
+            }
+            val expiredStaged = java.io.File(externalDir, "expired.apk").apply {
+                writeBytes(ByteArray(200))
+                setLastModified(cutoff - 10_000L)
+            }
+
+            assertEquals(320L, measureInactiveCacheDir(cacheRoot, cutoff))
+            val freed = cleanInactiveCacheDir(cacheRoot, cutoff)
+            assertEquals(320L, freed)
+            assertFalse(thumb.exists())
+            assertFalse(expiredStaged.exists())
+            assertTrue(activeStaged.exists())
+            assertTrue(cacheRoot.exists())
+        } finally {
+            cacheRoot.deleteRecursively()
+        }
     }
 }

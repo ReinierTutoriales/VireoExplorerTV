@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.text.format.Formatter
@@ -32,9 +33,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,28 +51,34 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
 class MainActivity : ComponentActivity() {
     private val model by lazy { ViewModelProvider(this)[ExplorerModel::class.java] }
+    private val smbModel by lazy { ViewModelProvider(this)[SmbModel::class.java] }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         addOnTrimMemoryListener { level -> trimThumbnailCache(level) }
         setContent { VireoTheme { Explorer() } }
     }
 
-    @Composable private fun Explorer() {
+    @Composable
+    private fun Explorer() {
         val storage = model.storage
+        val preferences = model.preferences
         val colors = MaterialTheme.colorScheme
-        val preferences = remember { ExplorerPreferences(applicationContext) }
         val settings by preferences.settings.collectAsStateWithLifecycle(initialValue = ExplorerSettings())
         val gridView = settings.grid
         val sortIndex = settings.sort
+        val showHidden = settings.showHidden
         val settingsScope = rememberCoroutineScope()
+
         fun updateSettings(change: suspend () -> Unit) {
             settingsScope.launch {
                 try { change() }
@@ -74,6 +86,7 @@ class MainActivity : ComponentActivity() {
                 catch (_: Exception) { model.error = "Cannot save explorer preferences" }
             }
         }
+
         val sortLabels = listOf(
             stringResource(R.string.explorer_sort_name_ascending),
             stringResource(R.string.explorer_sort_name_descending),
@@ -85,6 +98,8 @@ class MainActivity : ComponentActivity() {
         var homeSearch by rememberSaveable { mutableStateOf("") }
         var usbOnly by rememberSaveable { mutableStateOf(false) }
         var folderPickerNotice by remember { mutableStateOf<String?>(null) }
+        var resumeRevision by remember { mutableIntStateOf(0) }
+
         fun readDirectStorageState(previous: StorageAccessState = StorageAccessState.NEEDS_CONSENT) =
             StorageAccessState.fromPermissions(
                 hasDirectStorageAccess(this@MainActivity), hasDirectStorageWriteAccess(this@MainActivity), previous
@@ -100,9 +115,13 @@ class MainActivity : ComponentActivity() {
         var showFolderSearchDialog by remember { mutableStateOf(false) }
         var showNewFolderDialog by remember { mutableStateOf(false) }
         var renameItemDialog by remember { mutableStateOf<Entry?>(null) }
-        var deleteItemDialog by remember { mutableStateOf<Entry?>(null) }
+        var deleteItemDialog by remember { mutableStateOf<Pair<Entry, TreeSummary?>?>(null) }
+        var confirmBatchDeleteDialog by remember { mutableStateOf<List<Entry>?>(null) }
         var createZipItemDialog by remember { mutableStateOf<Entry?>(null) }
+        var createZipBatchDialog by remember { mutableStateOf<List<Entry>?>(null) }
         var extractZipItemDialog by remember { mutableStateOf<Entry?>(null) }
+        var browseZipItemDialog by remember { mutableStateOf<Entry?>(null) }
+        var propertiesItemDialog by remember { mutableStateOf<Entry?>(null) }
         var installApkConsentDialog by remember { mutableStateOf<Entry?>(null) }
         var apkAwaitingSettings by remember { mutableStateOf<Entry?>(null) }
 
@@ -194,6 +213,7 @@ class MainActivity : ComponentActivity() {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
             directAccess = readDirectStorageState(directAccess)
             refreshFolderGrants()
+            resumeRevision++
             if (model.path.isNotEmpty()) {
                 val rootUri = model.path.first().first
                 val valid = if (rootUri.scheme == "file") {
@@ -205,6 +225,7 @@ class MainActivity : ComponentActivity() {
                     model.path = emptyList()
                     model.selected = null
                     model.viewing = null
+                    model.textViewing = null
                     model.scanOpen = false
                     model.error = getString(R.string.explorer_storage_access_lost)
                 }
@@ -213,6 +234,43 @@ class MainActivity : ComponentActivity() {
 
         val volumeFlow = remember { observeVolumes(applicationContext) }
         val volumes by volumeFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+
+        val internalCapacity by produceState<Pair<Long, Long>?>(null, directStorageGranted, model.revision, resumeRevision) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    val target = if (directStorageGranted) primaryDirectStorageDir()?.absolutePath ?: filesDir.absolutePath
+                    else filesDir.absolutePath
+                    val stat = StatFs(target)
+                    stat.totalBytes to stat.availableBytes
+                }.getOrNull()
+            }
+        }
+
+        val resumeEntries by produceState<List<Entry>>(emptyList(), directStorageGranted, model.roots, model.viewing, resumeRevision) {
+            value = withContext(Dispatchers.IO) {
+                loadRecentResumeUris(this@MainActivity, limit = 4).mapNotNull { (uri, _) ->
+                    when (uri.scheme) {
+                        "file" -> if (directStorageGranted) {
+                            val f = File(uri.path ?: return@mapNotNull null)
+                            if (f.isFile && f.canRead()) storage.entryFromFile(f) else null
+                        } else null
+                        "content" -> if (model.roots.any { grant -> uri.authority == grant.authority }) {
+                            runCatching {
+                                contentResolver.query(
+                                    uri,
+                                    arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE),
+                                    null, null, null
+                                )?.use { c ->
+                                    if (c.moveToFirst()) Entry(uri, c.getString(0) ?: "Media", c.getString(1) ?: "video/*", if (c.isNull(2)) -1L else c.getLong(2), 0)
+                                    else null
+                                }
+                            }.getOrNull()
+                        } else null
+                        else -> null
+                    }
+                }
+            }
+        }
 
         fun openDirectDirectory(dir: File, label: String) {
             folderPickerNotice = null
@@ -329,58 +387,97 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(parent, model.revision) { model.load(parent) }
         val activeParentEntries = if (parent != null) model.entriesFor(parent) else emptyList()
-        LaunchedEffect(parent, activeParentEntries, model.search, category, homeSearch, sortIndex) {
-            model.syncListing(parent, category, homeSearch, sortIndex)
+        LaunchedEffect(parent, activeParentEntries, model.search, category, homeSearch, sortIndex, showHidden) {
+            model.syncListing(parent, category, homeSearch, sortIndex, showHidden)
         }
 
         var cleanupRoot by remember { mutableStateOf<Uri?>(null) }
         val listState = rememberLazyListState()
         val gridState = rememberLazyGridState()
         val returnEntries = remember { mutableMapOf<Uri, Uri>() }
-        val selectedCleanupRoot = cleanupRoot
 
+        var externalOpenJob by remember { mutableStateOf<Job?>(null) }
+        val openingExternalFile = externalOpenJob != null
+
+        fun navigate(destination: ExplorerPage) {
+            if (model.mutating || openingExternalFile) return
+            category = null
+            homeSearch = ""
+            usbOnly = false
+            folderPickerNotice = null
+            model.error = null
+            model.networkOpen = destination == ExplorerPage.NETWORK
+            model.appsOpen = destination == ExplorerPage.CLEANER
+            if (destination != ExplorerPage.CLEANER) cleanupRoot = null
+            if (destination != ExplorerPage.NETWORK && destination != ExplorerPage.CLEANER) {
+                page = destination
+            }
+        }
+
+        fun navigateFromDrawer(destination: ExplorerPage) {
+            if (model.mutating || openingExternalFile) return
+            if (destination == ExplorerPage.FILES && parent != null && !model.networkOpen && !model.appsOpen) return
+            if (parent != null && destination != ExplorerPage.FILES) {
+                lastDrawerFolder = model.path
+                model.path = emptyList()
+            }
+            navigate(destination)
+            if (destination == ExplorerPage.FILES && model.path.isEmpty()) {
+                model.path = lastDrawerFolder
+            }
+        }
+
+        val selectedCleanupRoot = cleanupRoot
         if (model.appsOpen && selectedCleanupRoot != null) {
             val isFileCleanup = selectedCleanupRoot.scheme == "file"
             val canAnalyze = if (isFileCleanup) directStorageGranted else selectedCleanupRoot in model.roots
             if (canAnalyze) {
                 val targetUri = if (isFileCleanup) selectedCleanupRoot else storage.root(selectedCleanupRoot)
                 val canWriteCleanup = if (isFileCleanup) directStorageWritable else folderGrants[selectedCleanupRoot]?.canWrite == true
-                StorageAnalysis(storage, targetUri, canWriteCleanup, onClose = { cleanupRoot = null })
+                StorageAnalysis(
+                    storage = storage,
+                    root = targetUri,
+                    writable = canWriteCleanup,
+                    onNavigate = ::navigateFromDrawer,
+                    onClose = { cleanupRoot = null }
+                )
                 return
             }
         }
         if (model.scanOpen && parent != null) {
-            StorageAnalysis(storage, parent, writable, onClose = { model.scanOpen = false })
+            StorageAnalysis(
+                storage = storage,
+                root = parent,
+                writable = writable,
+                onNavigate = { dest ->
+                    model.scanOpen = false
+                    navigateFromDrawer(dest)
+                },
+                onClose = { model.scanOpen = false }
+            )
             return
         }
         if (model.networkOpen) {
-            SmbBrowser { model.networkOpen = false }
+            SmbBrowser(
+                smbModel = smbModel,
+                explorerModel = model,
+                settings = settings,
+                onToggleGrid = { updateSettings { preferences.toggleGrid() } },
+                onNextSort = { updateSettings { preferences.nextSort() } },
+                onNavigate = ::navigateFromDrawer,
+                onClose = { model.networkOpen = false }
+            )
             return
         }
         if (model.appsOpen) {
             AppManager(
+                onNavigate = ::navigateFromDrawer,
                 onClose = { cleanupRoot = null; model.appsOpen = false },
                 onAnalyze = { cleanupRoot = it },
                 onRequestStorageAccess = { requestDirectStoragePermission(requireWrite = true) }
             )
             return
         }
-
-        val video = model.viewing?.let { it.copy(mime = mediaMime(it.name, it.mime)) }
-            ?.takeIf { it.mime.startsWith("video/") || it.mime.startsWith("audio/") }
-        if (video != null) {
-            MediaViewer(video, sidecars = activeParentEntries, onClose = { model.viewing = null })
-            return
-        }
-        val image = model.viewing
-        if (image != null) {
-            val orderedSiblings = if (parent != null) model.visibleFor(parent).ifEmpty { activeParentEntries } else model.entries
-            ImageViewer(image, contentResolver, siblings = orderedSiblings, onClose = { model.viewing = null })
-            return
-        }
-
-        var externalOpenJob by remember { mutableStateOf<Job?>(null) }
-        val openingExternalFile = externalOpenJob != null
 
         fun openExternally(entry: Entry, apk: Boolean) {
             if (externalOpenJob?.isActive == true) return
@@ -397,8 +494,10 @@ class MainActivity : ComponentActivity() {
                     prepared = file
                     startActivity(
                         Intent(Intent.ACTION_VIEW)
-                            .setDataAndType(file.uri, if (apk) "application/vnd.android.package-archive" else
-                                mediaMime(entry.name, entry.mime))
+                            .setDataAndType(
+                                file.uri,
+                                if (apk) "application/vnd.android.package-archive" else mediaMime(entry.name, entry.mime)
+                            )
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     )
                     launched = true
@@ -411,10 +510,49 @@ class MainActivity : ComponentActivity() {
                 } catch (e: Exception) {
                     model.error = e.localizedMessage ?: getString(R.string.explorer_export_failed)
                 } finally {
-                    if (!launched) withContext(kotlinx.coroutines.NonCancellable) { prepared?.discard() }
+                    if (!launched) withContext(NonCancellable) { prepared?.discard() }
                     externalOpenJob = null
                 }
             }.also { it.start() }
+        }
+
+        val orderedSiblings = if (parent != null) model.visibleFor(parent).ifEmpty { activeParentEntries } else model.entries
+
+        val video = model.viewing?.let { it.copy(mime = mediaMime(it.name, it.mime)) }
+            ?.takeIf { it.mime.startsWith("video/") || it.mime.startsWith("audio/") }
+        if (video != null) {
+            MediaViewer(
+                entry = video,
+                sidecars = activeParentEntries,
+                siblings = orderedSiblings,
+                defaultCaptionSize = settings.captionSize,
+                onClose = { model.viewing = null; resumeRevision++ }
+            )
+            return
+        }
+        val image = model.viewing
+        if (image != null) {
+            ImageViewer(
+                entry = image,
+                resolver = contentResolver,
+                siblings = orderedSiblings,
+                slideshowSeconds = settings.slideshowSeconds,
+                onClose = { model.viewing = null }
+            )
+            return
+        }
+        val textEntry = model.textViewing
+        if (textEntry != null) {
+            TextViewer(
+                entry = textEntry,
+                openStream = { storage.openInput(textEntry.uri) },
+                onOpenExternal = {
+                    model.textViewing = null
+                    openExternally(textEntry, apk = false)
+                },
+                onClose = { model.textViewing = null }
+            )
+            return
         }
 
         val apkSettingsLauncher = rememberLauncherForActivityResult(
@@ -430,8 +568,10 @@ class MainActivity : ComponentActivity() {
         fun openEntry(entry: Entry, searchParents: List<Entry>? = null) {
             val mime = mediaMime(entry.name, entry.mime)
             val isApk = FileCategory.APK.matches(entry) && !entry.directory
-            val internalViewer = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")
-            if (parent != null && (entry.directory || internalViewer)) returnEntries[parent] = entry.uri
+            val isZip = !entry.directory && entry.name.endsWith(".zip", ignoreCase = true)
+            val internalMedia = mime.startsWith("image/") || mime.startsWith("video/") || mime.startsWith("audio/")
+            val internalText = !entry.directory && !internalMedia && !isApk && !isZip && isTextViewable(entry.name, entry.mime)
+            if (parent != null && (entry.directory || internalMedia || internalText)) returnEntries[parent] = entry.uri
             model.selected = null
             model.error = null
             when {
@@ -439,37 +579,40 @@ class MainActivity : ComponentActivity() {
                     val base = searchParents?.map { it.uri to it.name } ?: model.path
                     model.path = base + (entry.uri to entry.name)
                 }
-                internalViewer -> model.viewing = entry
+                internalMedia -> model.viewing = entry
+                internalText -> model.textViewing = entry
+                isZip -> browseZipItemDialog = entry
                 else -> openExternally(entry, isApk)
             }
         }
 
-        fun navigate(destination: ExplorerPage) {
-            if (model.mutating || openingExternalFile) return
-            category = null
-            homeSearch = ""
-            usbOnly = false
-            folderPickerNotice = null
-            model.error = null
-            when (destination) {
-                ExplorerPage.NETWORK -> model.networkOpen = true
-                ExplorerPage.CLEANER -> model.appsOpen = true
-                else -> page = destination
+        fun requestDeleteEntry(target: Entry) {
+            if (!target.directory) {
+                deleteItemDialog = target to null
+            } else {
+                settingsScope.launch {
+                    val tree = runCatching { storage.inspectTree(target) }.getOrNull()
+                    deleteItemDialog = target to tree
+                }
             }
         }
 
-        fun navigateFromDrawer(destination: ExplorerPage) {
-            if (model.mutating || openingExternalFile) return
-            if (destination == ExplorerPage.FILES && parent != null) return
-            navigate(destination)
-            when (destination) {
-                ExplorerPage.NETWORK, ExplorerPage.CLEANER -> Unit
-                ExplorerPage.FILES -> model.path = lastDrawerFolder
-                else -> if (parent != null) {
-                    lastDrawerFolder = model.path
-                    model.path = emptyList()
-                }
-            }
+        propertiesItemDialog?.let { propEntry ->
+            PropertiesDialog(
+                entry = propEntry,
+                storage = storage,
+                onDismiss = { propertiesItemDialog = null }
+            )
+        }
+
+        browseZipItemDialog?.let { zipEntry ->
+            ZipBrowserDialog(
+                entry = zipEntry,
+                storage = storage,
+                canExtract = canCreateChildren,
+                onExtract = { extractZipItemDialog = zipEntry },
+                onDismiss = { browseZipItemDialog = null }
+            )
         }
 
         if (showHomeSearchDialog) {
@@ -477,7 +620,7 @@ class MainActivity : ComponentActivity() {
                 title = stringResource(R.string.explorer_search),
                 label = stringResource(R.string.explorer_search),
                 initial = homeSearch,
-                confirmLabel = "OK",
+                confirmLabel = stringResource(R.string.explorer_ok),
                 onConfirm = { value ->
                     val clean = value.trim()
                     if (clean.isNotEmpty()) {
@@ -507,9 +650,9 @@ class MainActivity : ComponentActivity() {
         val apkCandidate = installApkConsentDialog
         if (apkCandidate != null) {
             TvConfirmDialog(
-                title = "Allow APK installation?",
-                message = "To install ${apkCandidate.name}, authorize VireoExplorerTV in Android unknown app sources settings.",
-                confirmLabel = "Open settings",
+                title = stringResource(R.string.explorer_apk_consent_title),
+                message = stringResource(R.string.explorer_apk_consent_msg, apkCandidate.name),
+                confirmLabel = stringResource(R.string.explorer_open_settings),
                 onConfirm = {
                     if (Build.VERSION.SDK_INT >= 26) {
                         try {
@@ -535,8 +678,8 @@ class MainActivity : ComponentActivity() {
                 if (openingExternalFile) externalOpenJob?.cancel() else navigate(ExplorerPage.HOME)
             }
             val usbUnavailable = stringResource(R.string.explorer_usb_unavailable)
-            val categoryLabel = category?.let { stringResource(it.label) }
             val visibleVolumes = volumes.filter { !usbOnly || it.removable }
+            val mountedUsb = volumes.filter { it.removable && it.isMounted }
             val authorizedFolders = model.roots.filter { uri ->
                 !usbOnly || visibleVolumes.any { volume ->
                     volume.volume.uuid?.equals(DocumentsContract.getTreeDocumentId(uri).substringBefore(':'), true) == true
@@ -548,23 +691,47 @@ class MainActivity : ComponentActivity() {
                 rememberExplorerSearch(storage, category, homeSearch, volumes, directStorageGranted, model.roots, model.revision)
             } else null
 
+            val internalSummaryText = internalCapacity?.let { (total, free) ->
+                if (total > 0L) {
+                    val used = (total - free).coerceAtLeast(0L)
+                    stringResource(
+                        R.string.cleaner_storage_summary,
+                        Formatter.formatFileSize(this@MainActivity, used),
+                        Formatter.formatFileSize(this@MainActivity, total),
+                        Formatter.formatFileSize(this@MainActivity, free)
+                    )
+                } else null
+            }
+            val internalUsedFraction = internalCapacity?.let { (total, free) ->
+                if (total > 0L) ((total - free).coerceAtLeast(0L).toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+                else null
+            }
+            val usbSummaryText = when {
+                mountedUsb.size == 1 -> mountedUsb.first().label
+                mountedUsb.size > 1 -> stringResource(R.string.explorer_usb_connected_count, mountedUsb.size)
+                else -> null
+            }
+            val resumeClearedMsg = stringResource(R.string.settings_resume_cleared)
+
             ExplorerHome(
                 page = page,
                 notice = when {
                     openingExternalFile -> stringResource(R.string.explorer_exporting)
                     else -> model.error ?: folderPickerNotice
                 },
+                internalSummary = internalSummaryText,
+                internalFraction = internalUsedFraction,
+                usbSummary = usbSummaryText,
                 onPage = ::navigateFromDrawer,
                 onSearch = { showHomeSearchDialog = true },
                 onInternal = { openInternalStorageDirectly() },
                 onUsb = {
-                    val removable = volumes.filter { it.removable && it.isMounted }
-                    if (removable.isEmpty()) {
+                    if (mountedUsb.isEmpty()) {
                         navigate(ExplorerPage.FILES)
                         usbOnly = true
                         folderPickerNotice = usbUnavailable
-                    } else if (directStorageGranted && removable.size == 1 && removable.first().directory != null) {
-                        openDirectDirectory(removable.first().directory!!, removable.first().label)
+                    } else if (directStorageGranted && mountedUsb.size == 1 && mountedUsb.first().directory != null) {
+                        openDirectDirectory(mountedUsb.first().directory!!, mountedUsb.first().label)
                     } else {
                         navigate(ExplorerPage.FILES)
                         usbOnly = true
@@ -578,14 +745,36 @@ class MainActivity : ComponentActivity() {
                 searchPage = search?.pageNumber,
                 searchHeader = search?.let { searchState ->
                     { ExplorerSearchHeader(searchState, enabled = !openingExternalFile) }
-                }
+                },
+                homeExtra = if (resumeEntries.isNotEmpty()) {
+                    {
+                        item {
+                            Text(stringResource(R.string.explorer_continue_watching), style = MaterialTheme.typography.titleLarge)
+                        }
+                        items(resumeEntries, key = { "resume:" + it.uri }) { mediaEntry ->
+                            FolderEntry(
+                                entry = mediaEntry,
+                                revision = model.revision,
+                                grid = false,
+                                selected = false,
+                                enabled = !openingExternalFile,
+                                onClick = { model.viewing = mediaEntry },
+                                onLongClick = null,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                } else null
             ) {
                 when (page) {
                     ExplorerPage.FILES -> {
                         item(key = "add-folder") {
-                            OutlinedButton(onClick = { pickFolder() }, enabled = !openingExternalFile) {
-                                Text(stringResource(R.string.explorer_add_folder))
-                            }
+                            VireoOutlinedButton(
+                                text = stringResource(R.string.explorer_add_folder),
+                                icon = R.drawable.symbol_create_new_folder,
+                                enabled = !openingExternalFile,
+                                onClick = { pickFolder() }
+                            )
                         }
                         if (!directStorageWritable) {
                             item {
@@ -600,7 +789,7 @@ class MainActivity : ComponentActivity() {
                                         focusedContentColor = colors.onPrimaryContainer
                                     ),
                                     border = CardDefaults.border(border = restingBorder, focusedBorder = focusBorder),
-                                    scale = CardDefaults.scale(focusedScale = 1.05f)
+                                    scale = CardDefaults.scale(focusedScale = 1.04f)
                                 ) {
                                     Row(
                                         Modifier.fillMaxWidth().padding(20.dp),
@@ -682,12 +871,8 @@ class MainActivity : ComponentActivity() {
                                                 ExplorerIcon(if (volume.removable) R.drawable.symbol_usb else R.drawable.symbol_hard_drive)
                                             }
                                         },
-                                        headlineContent = {
-                                            Text(volume.label, style = MaterialTheme.typography.titleMedium)
-                                        },
-                                        supportingContent = {
-                                            Text(volume.directory?.absolutePath.orEmpty(), color = colors.onSurfaceVariant)
-                                        },
+                                        headlineContent = { Text(volume.label, style = MaterialTheme.typography.titleMedium) },
+                                        supportingContent = { Text(volume.directory?.absolutePath.orEmpty(), color = colors.onSurfaceVariant) },
                                         shape = ListItemDefaults.shape(VireoCardShape),
                                         border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
                                     )
@@ -746,7 +931,8 @@ class MainActivity : ComponentActivity() {
                                         Text(stringResource(R.string.explorer_recent), style = MaterialTheme.typography.titleMedium)
                                         ExplorerOption(
                                             selected = false,
-                                            onClick = { updateSettings { preferences.clearRecent() } }
+                                            onClick = { updateSettings { preferences.clearRecent() } },
+                                            leadingIcon = { ExplorerIcon(R.drawable.symbol_delete) }
                                         ) {
                                             Text(stringResource(R.string.explorer_clear_recent))
                                         }
@@ -811,7 +997,8 @@ class MainActivity : ComponentActivity() {
                                 )
                                 ExplorerOption(
                                     selected = false,
-                                    onClick = { updateSettings { preferences.toggleFavorite(value) } }
+                                    onClick = { updateSettings { preferences.toggleFavorite(value) } },
+                                    leadingIcon = { ExplorerIcon(R.drawable.symbol_delete) }
                                 ) {
                                     Text(stringResource(R.string.explorer_remove_favorite))
                                 }
@@ -820,7 +1007,8 @@ class MainActivity : ComponentActivity() {
                     }
                     ExplorerPage.TRANSFERS -> {
                         val pending = model.clipboard
-                        if (pending == null && model.transferJob == null) {
+                        val smbJob = smbModel.transferJob
+                        if (pending == null && model.transferJob == null && smbJob == null) {
                             item {
                                 Text(stringResource(R.string.explorer_no_transfer), color = colors.onSurfaceVariant)
                             }
@@ -869,10 +1057,7 @@ class MainActivity : ComponentActivity() {
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            stringResource(
-                                                R.string.explorer_transfer_progress,
-                                                Formatter.formatFileSize(this@MainActivity, bytes)
-                                            ),
+                                            stringResource(R.string.explorer_transfer_progress, Formatter.formatFileSize(this@MainActivity, bytes)),
                                             style = MaterialTheme.typography.titleMedium,
                                             color = colors.primary
                                         )
@@ -886,17 +1071,60 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        if (smbJob != null) {
+                            item {
+                                val smbBytes by smbModel.progress.collectAsStateWithLifecycle()
+                                Surface(
+                                    shape = VireoCardShape,
+                                    colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
+                                    border = restingBorder,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(20.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "SMB · " + stringResource(R.string.explorer_transfer_progress, Formatter.formatFileSize(this@MainActivity, smbBytes)),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = colors.primary
+                                        )
+                                        ExplorerOption(
+                                            selected = false,
+                                            onClick = { smbJob.cancel() }
+                                        ) {
+                                            Text(stringResource(R.string.explorer_cancel_transfer))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                     ExplorerPage.SETTINGS -> {
                         item {
                             ListItem(
                                 selected = gridView,
                                 onClick = { updateSettings { preferences.setGrid(!gridView) } },
+                                leadingContent = { ExplorerIcon(if (gridView) R.drawable.symbol_grid_view else R.drawable.symbol_view_list) },
                                 headlineContent = { Text(stringResource(R.string.explorer_grid)) },
                                 supportingContent = {
                                     Text(stringResource(if (gridView) R.string.explorer_grid_active else R.string.explorer_list_active))
                                 },
                                 trailingContent = { Switch(checked = gridView, onCheckedChange = null) },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = ListItemDefaults.shape(VireoCardShape),
+                                border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                            )
+                        }
+                        item {
+                            ListItem(
+                                selected = showHidden,
+                                onClick = { updateSettings { preferences.setShowHidden(!showHidden) } },
+                                leadingContent = { ExplorerIcon(R.drawable.symbol_visibility) },
+                                headlineContent = { Text(stringResource(R.string.explorer_show_hidden)) },
+                                supportingContent = { Text(stringResource(R.string.explorer_show_hidden_subtitle)) },
+                                trailingContent = { Switch(checked = showHidden, onCheckedChange = null) },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = ListItemDefaults.shape(VireoCardShape),
                                 border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
@@ -918,6 +1146,62 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                        item {
+                            Text(stringResource(R.string.settings_subtitle_size), style = MaterialTheme.typography.titleMedium)
+                        }
+                        item {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                listOf("S", "M", "L").forEachIndexed { idx, label ->
+                                    ExplorerOption(
+                                        selected = settings.captionSize == idx,
+                                        onClick = { updateSettings { preferences.setCaptionSize(idx) } }
+                                    ) { Text("CC $label") }
+                                }
+                            }
+                        }
+                        item {
+                            Text(stringResource(R.string.settings_slideshow_interval), style = MaterialTheme.typography.titleMedium)
+                        }
+                        item {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                listOf(3, 5, 10).forEach { seconds ->
+                                    ExplorerOption(
+                                        selected = settings.slideshowSeconds == seconds,
+                                        onClick = { updateSettings { preferences.setSlideshowSeconds(seconds) } }
+                                    ) { Text("${seconds}s") }
+                                }
+                            }
+                        }
+                        item {
+                            ExplorerOption(
+                                selected = false,
+                                onClick = {
+                                    clearAllResumePositions(this@MainActivity)
+                                    resumeRevision++
+                                    folderPickerNotice = resumeClearedMsg
+                                },
+                                leadingIcon = { ExplorerIcon(R.drawable.symbol_delete) }
+                            ) {
+                                Text(stringResource(R.string.settings_clear_resume))
+                            }
+                        }
+                        item {
+                            Surface(
+                                shape = VireoCardShape,
+                                colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
+                                border = restingBorder,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(stringResource(R.string.settings_about_title), style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        stringResource(R.string.settings_about_subtitle, "0.1.0"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
                     }
                     else -> Unit
                 }
@@ -928,13 +1212,14 @@ class MainActivity : ComponentActivity() {
         val folderEntries = model.entriesFor(parent)
         val visible = model.visibleFor(parent)
         val listingPending = model.listingPending
+        val invalidNameMsg = stringResource(R.string.explorer_invalid_name)
 
         if (showFolderSearchDialog) {
             TvInputDialog(
                 title = stringResource(R.string.explorer_search),
                 label = stringResource(R.string.explorer_search),
                 initial = model.search,
-                confirmLabel = "OK",
+                confirmLabel = stringResource(R.string.explorer_ok),
                 onConfirm = { model.search = it.trim() },
                 onDismiss = { showFolderSearchDialog = false }
             )
@@ -943,10 +1228,10 @@ class MainActivity : ComponentActivity() {
         if (showNewFolderDialog) {
             TvInputDialog(
                 title = stringResource(R.string.explorer_new_folder),
-                label = "Folder name",
+                label = stringResource(R.string.explorer_folder_name_label),
                 initial = "",
-                confirmLabel = "OK",
-                validate = { if (!validName(it)) "Invalid name" else null },
+                confirmLabel = stringResource(R.string.explorer_ok),
+                validate = { if (!validName(it)) invalidNameMsg else null },
                 onConfirm = { name -> model.mutate { storage.create(parent, name) } },
                 onDismiss = { showNewFolderDialog = false }
             )
@@ -955,50 +1240,100 @@ class MainActivity : ComponentActivity() {
         val renaming = renameItemDialog
         if (renaming != null) {
             TvInputDialog(
-                title = "Rename",
-                label = "New name",
+                title = stringResource(R.string.explorer_action_rename),
+                label = stringResource(R.string.explorer_new_name_label),
                 initial = renaming.name,
-                confirmLabel = "OK",
-                validate = { if (!validName(it)) "Invalid name" else null },
+                confirmLabel = stringResource(R.string.explorer_ok),
+                validate = { if (!validName(it)) invalidNameMsg else null },
                 onConfirm = { name -> model.mutate { storage.rename(renaming, name) } },
                 onDismiss = { renameItemDialog = null }
             )
         }
 
         val primaryFocus = remember { FocusRequester() }
-        val deleting = deleteItemDialog
-        if (deleting != null) {
+        val deletingPair = deleteItemDialog
+        if (deletingPair != null) {
+            val (deleting, tree) = deletingPair
+            val nonEmptyDir = deleting.directory && tree != null && (tree.files + tree.folders) > 0
+            val title = when {
+                !deleting.directory -> stringResource(R.string.explorer_confirm_delete_file)
+                nonEmptyDir -> stringResource(R.string.explorer_confirm_delete_folder_recursive)
+                else -> stringResource(R.string.explorer_confirm_delete_empty_folder)
+            }
+            val message = if (nonEmptyDir) {
+                stringResource(
+                    R.string.explorer_confirm_delete_folder_recursive_msg,
+                    deleting.name,
+                    tree.files + tree.folders,
+                    Formatter.formatFileSize(this@MainActivity, tree.totalBytes)
+                )
+            } else deleting.name
             TvConfirmDialog(
-                title = if (deleting.directory) "Delete empty folder?" else "Delete file?",
-                message = deleting.name,
-                confirmLabel = "Delete",
+                title = title,
+                message = message,
+                confirmLabel = stringResource(R.string.explorer_action_delete),
                 onConfirm = {
                     returnEntries.remove(parent)
-                    model.mutate {
-                        storage.delete(deleting)
-                    }
+                    model.mutate { storage.delete(deleting, recursive = nonEmptyDir) }
                 },
                 onDismiss = { deleteItemDialog = null }
+            )
+        }
+
+        val batchDeleting = confirmBatchDeleteDialog
+        if (batchDeleting != null && batchDeleting.isNotEmpty()) {
+            TvConfirmDialog(
+                title = stringResource(R.string.explorer_confirm_delete_batch, batchDeleting.size),
+                message = stringResource(R.string.explorer_confirm_delete_batch_msg),
+                confirmLabel = stringResource(R.string.explorer_action_delete),
+                onConfirm = {
+                    returnEntries.remove(parent)
+                    model.multi = false
+                    model.marked = emptySet()
+                    model.mutate {
+                        for (item in batchDeleting) {
+                            storage.delete(item, recursive = item.directory)
+                        }
+                    }
+                },
+                onDismiss = { confirmBatchDeleteDialog = null }
             )
         }
 
         val creatingZip = createZipItemDialog
         if (creatingZip != null) {
             TvConfirmDialog(
-                title = "Create ZIP?",
+                title = stringResource(R.string.explorer_confirm_create_zip),
                 message = creatingZip.name + ".zip",
-                confirmLabel = "Create",
+                confirmLabel = stringResource(R.string.explorer_confirm_create_Action),
                 onConfirm = { model.archive { progress -> storage.createZip(creatingZip, parent, progress) } },
                 onDismiss = { createZipItemDialog = null }
+            )
+        }
+
+        val creatingBatchZip = createZipBatchDialog
+        if (creatingBatchZip != null && creatingBatchZip.isNotEmpty()) {
+            TvInputDialog(
+                title = stringResource(R.string.explorer_action_create_zip),
+                label = stringResource(R.string.explorer_new_name_label),
+                initial = model.path.last().second,
+                confirmLabel = stringResource(R.string.explorer_confirm_create_Action),
+                validate = { if (!validName(it)) invalidNameMsg else null },
+                onConfirm = { baseName ->
+                    model.multi = false
+                    model.marked = emptySet()
+                    model.archive { progress -> storage.createZipBatch(creatingBatchZip, parent, baseName, progress) }
+                },
+                onDismiss = { createZipBatchDialog = null }
             )
         }
 
         val extractingZip = extractZipItemDialog
         if (extractingZip != null) {
             TvConfirmDialog(
-                title = "Extract ZIP?",
-                message = "Extract into a new folder.",
-                confirmLabel = "Extract",
+                title = stringResource(R.string.explorer_confirm_extract_zip),
+                message = stringResource(R.string.explorer_confirm_extract_msg),
+                confirmLabel = stringResource(R.string.explorer_confirm_extract_action),
                 onConfirm = { model.archive { progress -> storage.extractZip(extractingZip, parent, progress) } },
                 onDismiss = { extractZipItemDialog = null }
             )
@@ -1008,6 +1343,7 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(parent, model.revision) {
             model.loadAvailableSpace(parent)
         }
+
         fun backFromFolder() {
             if (model.mutating) return
             when {
@@ -1017,12 +1353,17 @@ class MainActivity : ComponentActivity() {
                 else -> model.path = model.path.dropLast(1)
             }
         }
-        LaunchedEffect(parent) { primaryFocus.requestFocus() }
+        LaunchedEffect(parent, model.busy, listingPending, visible.isEmpty()) {
+            if (!model.busy && !listingPending && visible.isEmpty()) {
+                primaryFocus.requestFocus()
+            }
+        }
         BackHandler { backFromFolder() }
 
         val item = model.selected
         if (item != null) {
             val actionFocus = remember { FocusRequester() }
+            val isZip = !item.directory && item.name.endsWith(".zip", ignoreCase = true)
             androidx.compose.ui.window.Dialog(onDismissRequest = { model.selected = null }) {
                 LaunchedEffect(item.uri) { actionFocus.requestFocus() }
                 var confirmedKeyDown by remember { mutableStateOf(false) }
@@ -1045,14 +1386,11 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     shape = VireoCardShape,
-                    colors = SurfaceDefaults.colors(
-                        containerColor = colors.surface,
-                        contentColor = colors.onSurface
-                    ),
+                    colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
                     border = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
                 ) {
                     Column(
-                        modifier = Modifier.widthIn(min = 420.dp, max = 560.dp).padding(24.dp),
+                        modifier = Modifier.widthIn(min = 420.dp, max = 580.dp).padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(item.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -1064,33 +1402,76 @@ class MainActivity : ComponentActivity() {
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            OutlinedButton(
+                            VireoOutlinedButton(
+                                text = stringResource(R.string.explorer_back),
+                                icon = R.drawable.symbol_arrow_back,
                                 modifier = Modifier.focusRequester(actionFocus),
                                 enabled = !model.mutating,
                                 onClick = { model.selected = null }
-                            ) { Text(stringResource(R.string.explorer_back)) }
-                            Button(enabled = !model.mutating, onClick = { model.selected = null; openEntry(item) }) {
-                                Text(if (!item.directory && FileCategory.APK.matches(item)) "Install APK" else "Open")
-                            }
+                            )
+                            VireoButton(
+                                text = stringResource(
+                                    when {
+                                        !item.directory && FileCategory.APK.matches(item) -> R.string.explorer_action_install_apk
+                                        isZip -> R.string.explorer_action_browse_zip
+                                        else -> R.string.explorer_action_open
+                                    }
+                                ),
+                                enabled = !model.mutating,
+                                onClick = { model.selected = null; openEntry(item) }
+                            )
                             if (writable && item.flags and DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0) {
-                                Button(enabled = !model.mutating, onClick = { model.selected = null; renameItemDialog = item }) { Text("Rename") }
+                                VireoButton(
+                                    text = stringResource(R.string.explorer_action_rename),
+                                    icon = R.drawable.symbol_edit,
+                                    enabled = !model.mutating,
+                                    onClick = { model.selected = null; renameItemDialog = item }
+                                )
                             }
                             if (writable && item.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0) {
-                                Button(enabled = !model.mutating, onClick = { model.selected = null; deleteItemDialog = item }) { Text("Delete") }
+                                VireoButton(
+                                    text = stringResource(R.string.explorer_action_delete),
+                                    icon = R.drawable.symbol_delete,
+                                    enabled = !model.mutating,
+                                    onClick = { model.selected = null; requestDeleteEntry(item) }
+                                )
                             }
                             if (canCreateChildren) {
-                                Button(enabled = !model.mutating, onClick = { model.selected = null; createZipItemDialog = item }) { Text("Create ZIP") }
+                                VireoButton(
+                                    text = stringResource(R.string.explorer_action_create_zip),
+                                    icon = R.drawable.symbol_folder_zip,
+                                    enabled = !model.mutating,
+                                    onClick = { model.selected = null; createZipItemDialog = item }
+                                )
                             }
-                            if (canCreateChildren && !item.directory && item.name.endsWith(".zip", true)) {
-                                Button(enabled = !model.mutating, onClick = { model.selected = null; extractZipItemDialog = item }) { Text("Extract ZIP") }
+                            if (canCreateChildren && isZip) {
+                                VireoButton(
+                                    text = stringResource(R.string.explorer_action_extract_zip),
+                                    icon = R.drawable.symbol_folder_zip,
+                                    enabled = !model.mutating,
+                                    onClick = { model.selected = null; extractZipItemDialog = item }
+                                )
                             }
-                            Button(enabled = !model.mutating, onClick = { model.clipboard = listOf(item) to false; model.selected = null }) { Text("Copy") }
+                            VireoButton(
+                                text = stringResource(R.string.explorer_action_copy),
+                                icon = R.drawable.symbol_content_copy,
+                                enabled = !model.mutating,
+                                onClick = { model.clipboard = listOf(item) to false; model.selected = null }
+                            )
                             if (writable && (if (item.directory) item.flags and DocumentsContract.Document.FLAG_SUPPORTS_MOVE != 0 else item.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0)) {
-                                Button(
+                                VireoButton(
+                                    text = stringResource(R.string.explorer_action_move),
+                                    icon = R.drawable.symbol_drive_file_move,
                                     enabled = !model.mutating && (!item.directory || item.flags and DocumentsContract.Document.FLAG_SUPPORTS_MOVE != 0),
                                     onClick = { model.clipboardParent = parent; model.clipboard = listOf(item) to true; model.selected = null }
-                                ) { Text("Move") }
+                                )
                             }
+                            VireoOutlinedButton(
+                                text = stringResource(R.string.explorer_action_properties),
+                                icon = R.drawable.symbol_info,
+                                enabled = !model.mutating,
+                                onClick = { model.selected = null; propertiesItemDialog = item }
+                            )
                         }
                     }
                 }
@@ -1100,9 +1481,14 @@ class MainActivity : ComponentActivity() {
         val isFavorite = parent.toString() in settings.favorites
         var focusedUri by remember(parent) { mutableStateOf<Uri?>(null) }
         var showFolderTools by remember(parent) { mutableStateOf(false) }
+        var showDetailsPanel by remember(parent) { mutableStateOf(false) }
         val detailsReady = !model.mutating && !model.busy && !listingPending && !model.multi && !openingExternalFile
+        val focusedEntry = visible.firstOrNull { it.uri == focusedUri } ?: visible.firstOrNull()
+
         FolderWorkspace(
             enabled = !model.mutating,
+            showDetails = showDetailsPanel,
+            onCloseDetails = { showDetailsPanel = false },
             onNavigate = { destination ->
                 if (destination != ExplorerPage.FILES && !model.mutating && !openingExternalFile) {
                     model.selected = null
@@ -1112,7 +1498,6 @@ class MainActivity : ComponentActivity() {
                 }
             },
             details = {
-                val focusedEntry = visible.firstOrNull { it.uri == focusedUri } ?: visible.firstOrNull()
                 val moveSupported = focusedEntry?.let {
                     writable && it.flags and (if (it.directory) DocumentsContract.Document.FLAG_SUPPORTS_MOVE
                     else DocumentsContract.Document.FLAG_SUPPORTS_DELETE) != 0
@@ -1130,12 +1515,47 @@ class MainActivity : ComponentActivity() {
                             model.clipboard = listOf(it) to true
                         }
                     },
+                    onProperties = { focusedEntry?.let { propertiesItemDialog = it } },
                     onMore = { focusedEntry?.let { model.selected = it } }
                 )
             }
         ) {
             Column(
-                Modifier.fillMaxSize(),
+                Modifier
+                    .fillMaxSize()
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.Menu -> {
+                                if (detailsReady && focusedEntry != null) {
+                                    returnEntries[parent] = focusedEntry.uri
+                                    model.selected = focusedEntry
+                                    true
+                                } else false
+                            }
+                            Key.Info -> {
+                                if (detailsReady && focusedEntry != null) {
+                                    propertiesItemDialog = focusedEntry
+                                    true
+                                } else false
+                            }
+                            Key.PageDown, Key.ChannelDown -> {
+                                settingsScope.launch {
+                                    if (gridView) gridState.scrollToItem((gridState.firstVisibleItemIndex + 12).coerceAtLeast(0))
+                                    else listState.scrollToItem((listState.firstVisibleItemIndex + 10).coerceAtLeast(0))
+                                }
+                                true
+                            }
+                            Key.PageUp, Key.ChannelUp -> {
+                                settingsScope.launch {
+                                    if (gridView) gridState.scrollToItem((gridState.firstVisibleItemIndex - 12).coerceAtLeast(0))
+                                    else listState.scrollToItem((listState.firstVisibleItemIndex - 10).coerceAtLeast(0))
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    },
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
@@ -1143,13 +1563,13 @@ class MainActivity : ComponentActivity() {
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    OutlinedButton(
+                    VireoOutlinedButton(
+                        text = stringResource(R.string.explorer_back),
+                        icon = R.drawable.symbol_arrow_back,
                         modifier = Modifier.focusRequester(primaryFocus),
                         enabled = !model.mutating,
                         onClick = ::backFromFolder
-                    ) {
-                        Text(stringResource(R.string.explorer_back))
-                    }
+                    )
                     Column(Modifier.weight(1f)) {
                         Text(
                             model.path.last().second,
@@ -1158,14 +1578,16 @@ class MainActivity : ComponentActivity() {
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val freeFormatted = model.freeBytes?.let { free ->
+                            stringResource(R.string.explorer_free_space, Formatter.formatFileSize(this@MainActivity, free))
+                        }
                         val breadcrumb = buildString {
                             if (model.path.size > 1) {
                                 append(model.path.dropLast(1).joinToString(" / ") { it.second })
                             }
-                            model.freeBytes?.let { free ->
+                            if (freeFormatted != null) {
                                 if (isNotEmpty()) append(" · ")
-                                append(Formatter.formatFileSize(this@MainActivity, free))
-                                append(" free")
+                                append(freeFormatted)
                             }
                         }
                         if (breadcrumb.isNotEmpty()) {
@@ -1185,87 +1607,112 @@ class MainActivity : ComponentActivity() {
                         ExplorerIcon(R.drawable.symbol_search, description = stringResource(R.string.explorer_search))
                     }
                     IconButton(enabled = !model.mutating, onClick = { showFolderTools = !showFolderTools }) {
-                        ExplorerIcon(R.drawable.symbol_settings, description = stringResource(R.string.explorer_folder_tools))
+                        ExplorerIcon(R.drawable.symbol_tune, description = stringResource(R.string.explorer_folder_tools))
+                    }
+                    IconButton(enabled = !model.mutating, onClick = { showDetailsPanel = !showDetailsPanel }) {
+                        ExplorerIcon(R.drawable.symbol_info, description = stringResource(R.string.properties_title))
                     }
                 }
 
-                if (showFolderTools) Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ExplorerOption(
-                        selected = false,
-                        enabled = !model.mutating,
-                        onClick = { updateSettings { preferences.nextSort() } }
+                if (showFolderTools) {
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(sortLabels[sortIndex])
-                    }
-                    ExplorerOption(
-                        selected = gridView,
-                        enabled = !model.mutating,
-                        onClick = { updateSettings { preferences.toggleGrid() } }
-                    ) {
-                        Text(stringResource(if (gridView) R.string.explorer_grid else R.string.explorer_list))
-                    }
-                    if (canCreateChildren) {
+                        ExplorerOption(
+                            selected = false,
+                            enabled = !model.mutating,
+                            onClick = { updateSettings { preferences.nextSort() } },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_sort) }
+                        ) {
+                            Text(sortLabels[sortIndex])
+                        }
+                        ExplorerOption(
+                            selected = gridView,
+                            enabled = !model.mutating,
+                            onClick = { updateSettings { preferences.toggleGrid() } },
+                            leadingIcon = { ExplorerIcon(if (gridView) R.drawable.symbol_grid_view else R.drawable.symbol_view_list) }
+                        ) {
+                            Text(stringResource(if (gridView) R.string.explorer_grid else R.string.explorer_list))
+                        }
+                        ExplorerOption(
+                            selected = showHidden,
+                            enabled = !model.mutating,
+                            onClick = { updateSettings { preferences.toggleShowHidden() } },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_visibility) }
+                        ) {
+                            Text(stringResource(R.string.explorer_show_hidden))
+                        }
+                        if (canCreateChildren) {
+                            ExplorerOption(
+                                selected = false,
+                                enabled = !model.mutating && !model.busy,
+                                onClick = { showNewFolderDialog = true },
+                                leadingIcon = { ExplorerIcon(R.drawable.symbol_create_new_folder) }
+                            ) {
+                                Text(stringResource(R.string.explorer_new_folder))
+                            }
+                        }
+                        ExplorerOption(
+                            selected = model.multi,
+                            enabled = !model.mutating && !model.busy,
+                            onClick = {
+                                model.multi = !model.multi
+                                model.marked = emptySet()
+                            },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_checklist) }
+                        ) {
+                            Text(stringResource(if (model.multi) R.string.explorer_cancel_selection else R.string.explorer_select_multiple))
+                        }
+                        ExplorerOption(
+                            selected = isFavorite,
+                            enabled = !model.mutating,
+                            onClick = { updateSettings { preferences.toggleFavorite(parent.toString()) } },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_star) }
+                        ) {
+                            Text(stringResource(R.string.explorer_favorites))
+                        }
                         ExplorerOption(
                             selected = false,
                             enabled = !model.mutating && !model.busy,
-                            onClick = { showNewFolderDialog = true },
-                            leadingIcon = { ExplorerIcon(R.drawable.symbol_folder) }
+                            onClick = { model.scanOpen = true },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_cleaning_services) }
                         ) {
-                            Text(stringResource(R.string.explorer_new_folder))
+                            Text(stringResource(R.string.explorer_analyze_folder))
+                        }
+                        ExplorerOption(
+                            selected = false,
+                            enabled = !model.mutating,
+                            onClick = { model.error = null; model.revision++ },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_refresh) }
+                        ) {
+                            Text(stringResource(R.string.explorer_refresh))
                         }
                     }
-                    ExplorerOption(
-                        selected = model.multi,
-                        enabled = !model.mutating && !model.busy,
-                        onClick = {
-                            model.multi = !model.multi
-                            model.marked = emptySet()
+
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ExplorerOption(
+                            selected = category == null,
+                            enabled = !model.mutating,
+                            onClick = { category = null }
+                        ) { Text(stringResource(R.string.explorer_filter_all)) }
+                        listOf(FileCategory.VIDEO, FileCategory.AUDIO, FileCategory.IMAGE, FileCategory.DOCUMENT, FileCategory.ZIP, FileCategory.APK).forEach { filter ->
+                            ExplorerOption(
+                                selected = category == filter,
+                                enabled = !model.mutating,
+                                onClick = { category = if (category == filter) null else filter },
+                                leadingIcon = { ExplorerIcon(filter.icon) }
+                            ) {
+                                Text(stringResource(filter.label))
+                            }
                         }
-                    ) {
-                        Text(stringResource(if (model.multi) R.string.explorer_cancel_selection else R.string.explorer_select_multiple))
-                    }
-                    ExplorerOption(
-                        selected = isFavorite,
-                        enabled = !model.mutating,
-                        onClick = { updateSettings { preferences.toggleFavorite(parent.toString()) } },
-                        leadingIcon = { ExplorerIcon(R.drawable.symbol_star) }
-                    ) {
-                        Text(stringResource(R.string.explorer_favorites))
-                    }
-                    ExplorerOption(
-                        selected = false,
-                        enabled = !model.mutating && !model.busy,
-                        onClick = { model.scanOpen = true },
-                        leadingIcon = { ExplorerIcon(R.drawable.symbol_cleaning_services) }
-                    ) {
-                        Text(stringResource(R.string.explorer_analyze_folder))
-                    }
-                    ExplorerOption(
-                        selected = false,
-                        enabled = !model.mutating,
-                        onClick = { model.error = null; model.revision++ }
-                    ) {
-                        Text(stringResource(R.string.explorer_refresh))
                     }
                 }
 
-                if (showFolderTools) Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ExplorerOption(selected = category == null, enabled = !model.mutating,
-                        onClick = { category = null }) { Text(stringResource(R.string.explorer_filter_all)) }
-                    listOf(FileCategory.VIDEO, FileCategory.AUDIO, FileCategory.IMAGE).forEach { filter ->
-                        ExplorerOption(selected = category == filter, enabled = !model.mutating,
-                            onClick = { category = if (category == filter) null else filter }) {
-                            Text(stringResource(filter.label))
-                        }
-                    }
-                }
                 if (category != null || homeSearch.isNotEmpty() || model.search.isNotEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1307,12 +1754,21 @@ class MainActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val namesSummary = pending.first.joinToString(limit = 2) { it.name }
                         Text(
-                            (if (pending.second) "Move: " else "Copy: ") + pending.first.joinToString(limit = 2) { it.name },
+                            stringResource(
+                                if (pending.second) R.string.explorer_clipboard_move_prefix else R.string.explorer_clipboard_copy_prefix,
+                                namesSummary
+                            ),
                             color = colors.primary,
                             style = MaterialTheme.typography.titleSmall
                         )
-                        Button(enabled = canCreateChildren && !model.mutating && !model.busy, onClick = { model.paste(parent) }) { Text("Paste here") }
+                        VireoButton(
+                            text = stringResource(R.string.explorer_action_paste_here),
+                            icon = R.drawable.symbol_content_paste,
+                            enabled = canCreateChildren && !model.mutating && !model.busy,
+                            onClick = { model.paste(parent) }
+                        )
                         ExplorerOption(
                             selected = false,
                             enabled = !model.mutating,
@@ -1320,7 +1776,11 @@ class MainActivity : ComponentActivity() {
                                 model.conflictPolicy = ConflictPolicy.entries[(model.conflictPolicy.ordinal + 1) % ConflictPolicy.entries.size]
                             }
                         ) { Text(model.conflictPolicy.label) }
-                        ExplorerOption(selected = false, enabled = !model.mutating, onClick = { model.clipboard = null }) { Text("Clear") }
+                        ExplorerOption(
+                            selected = false,
+                            enabled = !model.mutating,
+                            onClick = { model.clipboard = null }
+                        ) { Text(stringResource(R.string.explorer_action_clear)) }
                     }
                 }
 
@@ -1345,25 +1805,48 @@ class MainActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("${batch.size} selected", color = colors.primary, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            stringResource(R.string.explorer_selected_count, batch.size),
+                            color = colors.primary,
+                            style = MaterialTheme.typography.titleSmall
+                        )
                         ExplorerOption(
                             selected = batch.size == visible.size && visible.isNotEmpty(),
                             enabled = !model.mutating && !model.busy && !listingPending,
                             onClick = {
                                 model.marked = if (batch.size == visible.size) emptySet() else visible.map { it.uri }.toSet()
                             }
-                        ) { Text("Select all (${visible.size})") }
+                        ) { Text(stringResource(R.string.explorer_select_all_visible, visible.size)) }
                         ExplorerOption(
                             selected = false,
                             enabled = !model.mutating && batch.isNotEmpty(),
-                            onClick = { model.clipboard = batch to false; model.multi = false; model.marked = emptySet() }
-                        ) { Text("Copy") }
+                            onClick = { model.clipboard = batch to false; model.multi = false; model.marked = emptySet() },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_content_copy) }
+                        ) { Text(stringResource(R.string.explorer_action_copy)) }
                         ExplorerOption(
                             selected = false,
                             enabled = !model.mutating && writable && batch.isNotEmpty() &&
                                 batch.all { if (it.directory) it.flags and DocumentsContract.Document.FLAG_SUPPORTS_MOVE != 0 else it.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0 },
-                            onClick = { model.clipboardParent = parent; model.clipboard = batch to true; model.multi = false; model.marked = emptySet() }
-                        ) { Text("Move") }
+                            onClick = { model.clipboardParent = parent; model.clipboard = batch to true; model.multi = false; model.marked = emptySet() },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_drive_file_move) }
+                        ) { Text(stringResource(R.string.explorer_action_move)) }
+                        if (canCreateChildren) {
+                            ExplorerOption(
+                                selected = false,
+                                enabled = !model.mutating && batch.isNotEmpty(),
+                                onClick = { createZipBatchDialog = batch },
+                                leadingIcon = { ExplorerIcon(R.drawable.symbol_folder_zip) }
+                            ) { Text(stringResource(R.string.explorer_action_create_zip)) }
+                        }
+                        if (writable) {
+                            ExplorerOption(
+                                selected = false,
+                                enabled = !model.mutating && batch.isNotEmpty() &&
+                                    batch.all { it.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0 },
+                                onClick = { confirmBatchDeleteDialog = batch },
+                                leadingIcon = { ExplorerIcon(R.drawable.symbol_delete) }
+                            ) { Text(stringResource(R.string.explorer_action_delete)) }
+                        }
                     }
                 }
 
@@ -1488,10 +1971,7 @@ private fun ClearFilterButton(label: String, icon: Int, enabled: Boolean, onClea
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                Modifier.size(26.dp),
-                contentAlignment = Alignment.Center
-            ) {
+            Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
                 Surface(
                     shape = VireoPillShape,
                     colors = SurfaceDefaults.colors(
@@ -1502,7 +1982,7 @@ private fun ClearFilterButton(label: String, icon: Int, enabled: Boolean, onClea
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            androidx.compose.ui.res.painterResource(icon),
+                            painterResource(icon),
                             contentDescription = null,
                             modifier = Modifier.size(16.dp),
                             tint = colors.onPrimary
@@ -1516,7 +1996,12 @@ private fun ClearFilterButton(label: String, icon: Int, enabled: Boolean, onClea
                 overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelLarge
             )
-            Text("✕", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+            Icon(
+                painterResource(R.drawable.symbol_close),
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = colors.primary
+            )
         }
     }
 }

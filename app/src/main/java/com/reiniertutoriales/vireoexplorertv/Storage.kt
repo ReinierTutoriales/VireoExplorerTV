@@ -1,8 +1,10 @@
 package com.reiniertutoriales.vireoexplorertv
 
 import android.content.ContentResolver
+import android.content.Context
 import android.database.Cursor
 import android.net.Uri
+import android.os.Build
 import android.os.StatFs
 import android.provider.DocumentsContract as D
 import kotlinx.coroutines.CancellationException
@@ -15,6 +17,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
@@ -22,6 +25,39 @@ import kotlin.coroutines.coroutineContext
 data class Entry(val uri: Uri, val name: String, val mime: String, val size: Long, val flags: Int) {
     val directory get() = mime == D.Document.MIME_TYPE_DIR
 }
+
+internal data class EntryMetadata(
+    val lastModifiedMs: Long?,
+    val location: String,
+    val writable: Boolean
+)
+
+internal data class TreeSummary(
+    val files: Int,
+    val folders: Int,
+    val totalBytes: Long,
+    val limited: Boolean
+)
+
+internal data class ZipEntryItem(
+    val path: String,
+    val directory: Boolean,
+    val size: Long
+)
+
+internal data class ZipSummary(
+    val items: List<ZipEntryItem>,
+    val totalBytes: Long,
+    val truncated: Boolean
+)
+
+private val STANDARD_ANDROID_ROOT_FOLDERS = setOf(
+    "alarms", "audiobooks", "dcim", "documents", "download", "downloads",
+    "movies", "music", "notifications", "pictures", "podcasts", "recordings", "ringtones"
+)
+
+internal fun isProtectedStandardFolder(name: String, depth: Int): Boolean =
+    depth <= 1 && name.lowercase(Locale.ROOT) in STANDARD_ANDROID_ROOT_FOLDERS
 
 class Storage(private val resolver: ContentResolver) {
     internal fun isFileUri(uri: Uri): Boolean = uri.scheme == "file"
@@ -83,6 +119,20 @@ class Storage(private val resolver: ContentResolver) {
     internal fun openInput(uri: Uri): InputStream =
         if (isFileUri(uri)) FileInputStream(toFile(uri))
         else checkNotNull(resolver.openInputStream(uri)) { "Cannot open input stream" }
+
+    internal fun openOutputForNewChild(parent: Uri, mime: String, name: String): Pair<Uri, OutputStream> {
+        val target = createChildDocument(parent, mime, name)
+        return try {
+            target to openOutput(target)
+        } catch (e: Exception) {
+            runCatching { deleteDocumentRaw(target) }
+            throw e
+        }
+    }
+
+    internal fun removeIncompleteDocument(uri: Uri) {
+        runCatching { deleteDocumentRaw(uri) }
+    }
 
     private fun openOutput(uri: Uri): OutputStream =
         if (isFileUri(uri)) FileOutputStream(toFile(uri), false)
@@ -178,7 +228,7 @@ class Storage(private val resolver: ContentResolver) {
         }
     }
 
-    private suspend fun hasChildNamed(parent: Uri, name: String): Boolean = withContext(Dispatchers.IO) {
+    internal suspend fun hasChildNamed(parent: Uri, name: String): Boolean = withContext(Dispatchers.IO) {
         if (isFileUri(parent)) {
             requireGrant(parent)
             val dir = toFile(parent)
@@ -220,23 +270,37 @@ class Storage(private val resolver: ContentResolver) {
             descend = { it.directory && !it.name.startsWith('.') && !it.name.equals("Android", ignoreCase = true) }
         )
 
-    suspend fun createZip(entry: Entry, parent: Uri, progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
-        requireGrant(entry.uri)
+    suspend fun createZip(entry: Entry, parent: Uri, progress: (Long) -> Unit) =
+        createZipBatch(listOf(entry), parent, entry.name, progress)
+
+    suspend fun createZipBatch(
+        entries: List<Entry>,
+        parent: Uri,
+        archiveBaseName: String,
+        progress: (Long) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        require(entries.isNotEmpty())
         requireGrant(parent, true)
-        revalidate(entry)
-        val name = entry.name + ".zip"
+        val base = archiveBaseName.removeSuffix(".zip").ifBlank { "Archive" }
+        val name = "$base.zip"
         require(validName(name))
         check(!hasChildNamed(parent, name)) { "Destination exists" }
         val plan = mutableListOf<Pair<Entry, String>>()
         val seen = HashSet<Uri>()
+        val topNames = HashSet<String>()
         suspend fun visit(item: Entry, path: String, depth: Int) {
             coroutineContext.ensureActive()
             check(depth <= 32 && plan.size < 10000 && seen.add(item.uri)) { "Archive traversal limit or repeated document" }
             zipPath(path)
             plan.add(item to path)
-            if (item.directory) for (child in children(item.uri)) visit(child, path + "/" + child.name, depth + 1)
+            if (item.directory) for (child in children(item.uri)) visit(child, "$path/${child.name}", depth + 1)
         }
-        visit(entry, entry.name, 1)
+        for (item in entries) {
+            requireGrant(item.uri)
+            revalidate(item)
+            check(topNames.add(item.name.lowercase(Locale.ROOT))) { "Duplicate entry name in selection" }
+            visit(item, item.name, 1)
+        }
         val target = createChildDocument(parent, "application/zip", name)
         var total = 0L
         val buffer = ByteArray(64 * 1024)
@@ -245,7 +309,7 @@ class Storage(private val resolver: ContentResolver) {
                 for ((item, path) in plan) {
                     coroutineContext.ensureActive()
                     revalidate(item)
-                    zip.putNextEntry(java.util.zip.ZipEntry(if (item.directory) path + "/" else path))
+                    zip.putNextEntry(java.util.zip.ZipEntry(if (item.directory) "$path/" else path))
                     if (!item.directory) {
                         var bytes = 0L
                         openInput(item.uri).use { input ->
@@ -268,6 +332,13 @@ class Storage(private val resolver: ContentResolver) {
         } catch (e: Exception) {
             withContext(NonCancellable) { runCatching { deleteDocumentRaw(target) } }
             throw e
+        }
+    }
+
+    internal suspend fun inspectZip(entry: Entry, maxEntries: Int = 2000): ZipSummary = withContext(Dispatchers.IO) {
+        requireGrant(entry.uri)
+        openInput(entry.uri).use { input ->
+            inspectZipStream(input, maxEntries) { coroutineContext.ensureActive() }
         }
     }
 
@@ -338,6 +409,75 @@ class Storage(private val resolver: ContentResolver) {
         catch (e: Exception) { throw java.io.IOException("Extraction incomplete; completed files may remain: " + e.localizedMessage, e) }
     }
 
+    internal suspend fun inspectMetadata(entry: Entry): EntryMetadata = withContext(Dispatchers.IO) {
+        requireGrant(entry.uri)
+        if (isFileUri(entry.uri)) {
+            val f = toFile(entry.uri)
+            return@withContext EntryMetadata(
+                lastModifiedMs = f.lastModified().takeIf { it > 0L },
+                location = f.absolutePath,
+                writable = f.canWrite() || f.parentFile?.canWrite() == true
+            )
+        }
+        val lastModified = runCatching {
+            resolver.query(entry.uri, arrayOf(D.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0).takeIf { it > 0L } else null
+            }
+        }.getOrNull()
+        val writable = entry.flags and (D.Document.FLAG_SUPPORTS_WRITE or D.Document.FLAG_SUPPORTS_DELETE or D.Document.FLAG_DIR_SUPPORTS_CREATE) != 0
+        EntryMetadata(
+            lastModifiedMs = lastModified,
+            location = runCatching { D.getDocumentId(entry.uri) }.getOrElse { entry.uri.toString() },
+            writable = writable
+        )
+    }
+
+    internal suspend fun inspectTree(entry: Entry): TreeSummary = withContext(Dispatchers.IO) {
+        require(entry.directory)
+        requireGrant(entry.uri)
+        val queue = ArrayDeque<Pair<Uri, Int>>()
+        val seen = HashSet<String>()
+        queue.add(entry.uri to 0)
+        var filesCount = 0
+        var foldersCount = 0
+        var totalBytes = 0L
+        var limited = false
+        while (queue.isNotEmpty()) {
+            coroutineContext.ensureActive()
+            val (folder, depth) = queue.removeFirst()
+            if (!seen.add(documentIdentity(folder))) continue
+            if (seen.size > 2000 || filesCount + foldersCount >= 20000) {
+                limited = true
+                break
+            }
+            val children = try {
+                listChildren(folder, sorted = false, includeWriteFlags = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                limited = true
+                continue
+            }
+            for (child in children) {
+                coroutineContext.ensureActive()
+                if (child.directory) {
+                    foldersCount++
+                    if (depth < 32) queue.add(child.uri to depth + 1) else limited = true
+                } else {
+                    filesCount++
+                    if (child.size > 0L) totalBytes += child.size
+                }
+            }
+        }
+        TreeSummary(filesCount, foldersCount, totalBytes, limited)
+    }
+
+    internal suspend fun computeSha256(entry: Entry): String = withContext(Dispatchers.IO) {
+        require(!entry.directory)
+        requireGrant(entry.uri)
+        openInput(entry.uri).use { bytesToHex(transferDigest(it).hash) }
+    }
+
     suspend fun scan(root: Uri): ScanResult = withContext(Dispatchers.IO) {
         val queue = ArrayDeque<Pair<Uri, Int>>()
         val seen = HashSet<String>()
@@ -356,7 +496,9 @@ class Storage(private val resolver: ContentResolver) {
             if (!seen.add(seenKey)) continue
             if (seen.size > 2000 || files.size >= 20000) { limited = true; break }
             val entries = try { listChildren(folder, sorted = false) } catch (e: CancellationException) { throw e } catch (_: Exception) { failures++; continue }
-            if (entries.isEmpty()) folders[folder]?.let { emptyFolders.add(it) }
+            if (entries.isEmpty()) {
+                folders[folder]?.takeIf { !isProtectedStandardFolder(it.name, depth) }?.let { emptyFolders.add(it) }
+            }
             for (entry in entries) {
                 coroutineContext.ensureActive()
                 if (entry.directory) {
@@ -532,7 +674,7 @@ class Storage(private val resolver: ContentResolver) {
         check(entry.uri.authority == destination.authority && D.getTreeDocumentId(entry.uri) == D.getTreeDocumentId(destination)) { "Folder move requires the same storage grant" }
         check(D.getDocumentId(sourceParent) != D.getDocumentId(destination)) { "Already in destination" }
         check(D.getDocumentId(entry.uri) != D.getDocumentId(destination)) { "Cannot move into itself" }
-        val descendant = if (android.os.Build.VERSION.SDK_INT >= 29) D.isChildDocument(resolver, entry.uri, destination)
+        val descendant = if (Build.VERSION.SDK_INT >= 29) D.isChildDocument(resolver, entry.uri, destination)
         else containsDirectory(entry.uri, destination)
         check(!descendant) { "Cannot move into a descendant" }
         check(revalidate(entry).flags and D.Document.FLAG_SUPPORTS_MOVE != 0) { "Provider does not support folder move" }
@@ -681,14 +823,126 @@ class Storage(private val resolver: ContentResolver) {
         checkNotNull(D.renameDocument(resolver, entry.uri, name))
     }
 
-    suspend fun delete(entry: Entry) = withContext(Dispatchers.IO) {
+    suspend fun delete(entry: Entry, recursive: Boolean = false) = withContext(Dispatchers.IO) {
         requireGrant(entry.uri, true)
         val current = revalidate(entry)
         check(current.flags and D.Document.FLAG_SUPPORTS_DELETE != 0)
-        if (current.directory) check(children(current.uri).isEmpty()) { "Only empty folders can be deleted" }
+        if (current.directory && !recursive) {
+            check(children(current.uri).isEmpty()) { "Only empty folders can be deleted" }
+        }
         coroutineContext.ensureActive()
+        if (current.directory && recursive && isFileUri(entry.uri)) {
+            val rootFile = toFile(entry.uri)
+            deleteFileTreeBounded(rootFile, depth = 0) { this@withContext.ensureActive() }
+            return@withContext
+        }
+        if (current.directory && recursive) {
+            deleteSafTreeBounded(current.uri, depth = 0)
+            return@withContext
+        }
         check(deleteDocumentRaw(entry.uri))
     }
+
+    private suspend fun deleteSafTreeBounded(folderUri: Uri, depth: Int) {
+        check(depth <= 32) { "Folder depth limit exceeded" }
+        coroutineContext.ensureActive()
+        for (child in listChildren(folderUri, sorted = false)) {
+            coroutineContext.ensureActive()
+            if (child.directory) deleteSafTreeBounded(child.uri, depth + 1)
+            else check(deleteDocumentRaw(child.uri)) { "Could not delete ${child.name}" }
+        }
+        check(deleteDocumentRaw(folderUri)) { "Could not delete folder" }
+    }
+}
+
+internal inline fun inspectZipStream(
+    input: InputStream,
+    maxEntries: Int = 2000,
+    checkCancellation: () -> Unit = {}
+): ZipSummary {
+    val items = ArrayList<ZipEntryItem>()
+    var totalBytes = 0L
+    var truncated = false
+    java.util.zip.ZipInputStream(input.buffered()).use { zip ->
+        while (true) {
+            checkCancellation()
+            val zEntry = zip.nextEntry ?: break
+            val parts = zipPath(zEntry.name)
+            if (items.size >= maxEntries) {
+                truncated = true
+                break
+            }
+            val reportedSize = zEntry.size.takeIf { it >= 0L } ?: 0L
+            totalBytes = (totalBytes + reportedSize).coerceAtLeast(totalBytes)
+            items.add(ZipEntryItem(parts.joinToString("/"), zEntry.isDirectory, zEntry.size))
+            zip.closeEntry()
+        }
+    }
+    check(items.isNotEmpty()) { "Empty or invalid ZIP archive" }
+    return ZipSummary(items, totalBytes, truncated)
+}
+
+internal fun isSymbolicLinkFile(target: File): Boolean {
+    if (Build.VERSION.SDK_INT >= 26) {
+        return runCatching { Files.isSymbolicLink(target.toPath()) }.getOrDefault(false)
+    }
+    val parent = target.parentFile?.canonicalFile
+    val fileInCanonicalParent = if (parent != null) File(parent, target.name) else target
+    return fileInCanonicalParent.canonicalFile != fileInCanonicalParent.absoluteFile
+}
+
+internal fun deleteFileTreeBounded(target: File, depth: Int, checkCancellation: () -> Unit = {}) {
+    check(depth <= 32) { "Folder depth limit exceeded" }
+    checkCancellation()
+    val isSymlink = isSymbolicLinkFile(target)
+    if (target.isDirectory && !isSymlink) {
+        val children = target.listFiles() ?: error("Cannot read folder ${target.name}")
+        for (child in children) {
+            deleteFileTreeBounded(child, depth + 1, checkCancellation)
+        }
+    }
+    check(target.delete()) { "Could not delete ${target.name}" }
+}
+
+internal suspend fun measureOwnInactiveCache(context: Context): Long = withContext(Dispatchers.IO) {
+    measureInactiveCacheDir(context.cacheDir, System.currentTimeMillis() - 5L * 60 * 1000)
+}
+
+internal fun measureInactiveCacheDir(cacheRoot: File, activeCutoffMs: Long): Long {
+    fun sumInactive(dir: File): Long {
+        val list = dir.listFiles() ?: return 0L
+        var total = 0L
+        for (item in list) {
+            if (dir.name == "external-files" && item.lastModified() >= activeCutoffMs) continue
+            total += if (item.isDirectory) sumInactive(item) else item.length().coerceAtLeast(0L)
+        }
+        return total
+    }
+    return sumInactive(cacheRoot)
+}
+
+internal suspend fun cleanOwnInactiveCache(context: Context): Long = withContext(Dispatchers.IO) {
+    cleanInactiveCacheDir(context.cacheDir, System.currentTimeMillis() - 5L * 60 * 1000)
+}
+
+internal fun cleanInactiveCacheDir(cacheRoot: File, activeCutoffMs: Long): Long {
+    fun cleanDir(dir: File, isRoot: Boolean): Long {
+        val list = dir.listFiles() ?: return 0L
+        var freed = 0L
+        for (item in list) {
+            if (dir.name == "external-files" && item.lastModified() >= activeCutoffMs) continue
+            if (item.isDirectory) {
+                freed += cleanDir(item, isRoot = false)
+                item.delete()
+            } else {
+                val len = item.length().coerceAtLeast(0L)
+                if (item.delete()) freed += len
+            }
+        }
+        if (!isRoot && dir.listFiles()?.isEmpty() == true) dir.delete()
+        return freed
+    }
+    return cleanDir(cacheRoot, isRoot = true)
 }
 
 fun validName(name: String) = name.isNotBlank() && name != "." && name != ".." && name.none { it == '/' || it == '\\' || it == '\u0000' }

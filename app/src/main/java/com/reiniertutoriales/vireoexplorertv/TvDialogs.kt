@@ -1,5 +1,6 @@
 package com.reiniertutoriales.vireoexplorertv
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -13,14 +14,14 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -107,7 +108,7 @@ internal fun TvConfirmDialog(
     title: String,
     message: String,
     confirmLabel: String,
-    cancelLabel: String = "Cancel",
+    cancelLabel: String = stringResource(R.string.explorer_cancel),
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -121,6 +122,7 @@ internal fun TvConfirmDialog(
                 containerColor = colors.surface,
                 contentColor = colors.onSurface
             ),
+            border = Border(BorderStroke(1.dp, colors.border), shape = VireoCardShape)
         ) {
             Column(
                 modifier = Modifier.widthIn(min = 380.dp, max = 520.dp).padding(24.dp),
@@ -149,7 +151,7 @@ internal fun TvInputDialog(
     label: String,
     initial: String,
     confirmLabel: String,
-    cancelLabel: String = "Cancel",
+    cancelLabel: String = stringResource(R.string.explorer_cancel),
     validate: ((String) -> String?)? = null,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
@@ -175,6 +177,7 @@ internal fun TvInputDialog(
                 containerColor = colors.surface,
                 contentColor = colors.onSurface
             ),
+            border = Border(BorderStroke(1.dp, colors.border), shape = VireoCardShape)
         ) {
             Column(
                 modifier = Modifier.widthIn(min = 380.dp, max = 520.dp).padding(24.dp),

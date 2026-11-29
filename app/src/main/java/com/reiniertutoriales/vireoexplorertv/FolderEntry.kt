@@ -9,9 +9,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
@@ -61,7 +61,7 @@ internal fun ExplorerFileItem(
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val shape = VireoCardShape
-    val restingBorder = Border.None
+    val restingBorder = Border(BorderStroke(1.dp, colors.borderVariant), shape = shape)
     val selectedRestingBorder = Border(BorderStroke(1.dp, colors.primary), shape = shape)
     val focusBorder = Border(BorderStroke(3.dp, colors.primary), shape = shape)
     val size = remember(context, directory, bytes) {
@@ -105,8 +105,12 @@ internal fun ExplorerFileItem(
                     contentAlignment = Alignment.Center
                 ) {
                     if (directory) {
-                        Icon(androidx.compose.ui.res.painterResource(R.drawable.symbol_folder), contentDescription = null,
-                            modifier = Modifier.size(56.dp), tint = colors.primary)
+                        Icon(
+                            painterResource(R.drawable.symbol_folder),
+                            contentDescription = null,
+                            modifier = Modifier.size(56.dp),
+                            tint = colors.primary
+                        )
                     } else {
                         artwork(Modifier.fillMaxSize())
                     }
@@ -116,19 +120,41 @@ internal fun ExplorerFileItem(
                                 .background(colors.primary, VireoPillShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("✓", color = colors.onPrimary)
+                            Icon(
+                                painterResource(R.drawable.symbol_check),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = colors.onPrimary
+                            )
                         }
                     }
                 }
-                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(name, modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 2,
-                        textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleSmall)
-                    if (subtitle.isNotEmpty()) Text(subtitle, modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                    else Spacer(Modifier.height(16.dp))
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        name,
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 2,
+                        maxLines = 2,
+                        textAlign = TextAlign.Center,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    if (subtitle.isNotEmpty()) {
+                        Text(
+                            subtitle,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    } else {
+                        Spacer(Modifier.height(16.dp))
+                    }
                 }
             }
         }
@@ -158,13 +184,19 @@ internal fun ExplorerFileItem(
             }} else null,
             leadingContent = {
                 Box(
-                    Modifier
-                        .size(44.dp),
+                    Modifier.size(44.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (directory) Icon(androidx.compose.ui.res.painterResource(R.drawable.symbol_folder), null,
-                        modifier = Modifier.size(36.dp), tint = colors.primary)
-                    else artwork(Modifier.size(40.dp))
+                    if (directory) {
+                        Icon(
+                            painterResource(R.drawable.symbol_folder),
+                            null,
+                            modifier = Modifier.size(36.dp),
+                            tint = colors.primary
+                        )
+                    } else {
+                        artwork(Modifier.size(40.dp))
+                    }
                 }
             },
             shape = ListItemDefaults.shape(shape),
@@ -174,14 +206,19 @@ internal fun ExplorerFileItem(
                         Modifier.size(26.dp).background(colors.primary, VireoPillShape),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("✓", color = colors.onPrimary, style = MaterialTheme.typography.labelLarge)
+                        Icon(
+                            painterResource(R.drawable.symbol_check),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                            tint = colors.onPrimary
+                        )
                     }
                 }
             } else size?.let {
                 { Text(it, style = MaterialTheme.typography.labelLarge, color = colors.primary) }
             },
             colors = ListItemDefaults.colors(
-                containerColor = colors.background,
+                containerColor = colors.surface,
                 contentColor = colors.onSurface,
                 selectedContainerColor = colors.primaryContainer,
                 selectedContentColor = colors.onPrimaryContainer,

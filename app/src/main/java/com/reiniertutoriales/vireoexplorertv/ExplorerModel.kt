@@ -32,6 +32,7 @@ internal fun <T> filterAndSortItems(
     homeSearch: String,
     folderSearch: String,
     sortIndex: Int,
+    showHidden: Boolean = true,
     alreadyDefaultSorted: Boolean = true,
     checkActive: () -> Unit = {}
 ): List<T> {
@@ -40,7 +41,7 @@ internal fun <T> filterAndSortItems(
     val hasHomeSearch = homeSearch.isNotEmpty()
     val hasFolderSearch = folderSearch.isNotEmpty()
     var steps = 0
-    val filtered = if (!hasCategory && !hasHomeSearch && !hasFolderSearch) {
+    val filtered = if (!hasCategory && !hasHomeSearch && !hasFolderSearch && showHidden) {
         if (sortIndex == 0 && alreadyDefaultSorted) return items
         ArrayList(items)
     } else {
@@ -50,7 +51,8 @@ internal fun <T> filterAndSortItems(
             val item = items[i]
             val dir = directoryOf(item)
             val name = nameOf(item)
-            if ((!hasCategory || category.matches(dir, name, mimeOf(item))) &&
+            if ((showHidden || !name.startsWith('.')) &&
+                (!hasCategory || category.matches(dir, name, mimeOf(item))) &&
                 (!hasHomeSearch || dir || name.contains(homeSearch, ignoreCase = true)) &&
                 (!hasFolderSearch || name.contains(folderSearch, ignoreCase = true))
             ) {
@@ -81,6 +83,7 @@ internal fun filterAndSortEntries(
     homeSearch: String,
     folderSearch: String,
     sortIndex: Int,
+    showHidden: Boolean = true,
     alreadyDefaultSorted: Boolean = true,
     checkActive: () -> Unit = {}
 ): List<Entry> = filterAndSortItems(
@@ -93,6 +96,7 @@ internal fun filterAndSortEntries(
     homeSearch = homeSearch,
     folderSearch = folderSearch,
     sortIndex = sortIndex,
+    showHidden = showHidden,
     alreadyDefaultSorted = alreadyDefaultSorted,
     checkActive = checkActive
 )
@@ -103,7 +107,8 @@ private class ListingSpec(
     val category: FileCategory?,
     val homeSearch: String,
     val folderSearch: String,
-    val sortIndex: Int
+    val sortIndex: Int,
+    val showHidden: Boolean
 ) {
     fun matches(
         otherParent: Uri,
@@ -111,14 +116,16 @@ private class ListingSpec(
         otherCategory: FileCategory?,
         otherHomeSearch: String,
         otherFolderSearch: String,
-        otherSortIndex: Int
+        otherSortIndex: Int,
+        otherShowHidden: Boolean
     ): Boolean =
         parent == otherParent &&
             entries === otherEntries &&
             category == otherCategory &&
             homeSearch == otherHomeSearch &&
             folderSearch == otherFolderSearch &&
-            sortIndex == otherSortIndex
+            sortIndex == otherSortIndex &&
+            showHidden == otherShowHidden
 }
 
 internal class ExplorerModel(application: Application, private val savedState: SavedStateHandle) : AndroidViewModel(application) {
@@ -155,6 +162,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
         } catch (_: IllegalArgumentException) { emptyList() }
         catch (_: SecurityException) { emptyList() }
     }
+
     var roots by mutableStateOf(application.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri })
     var entries by mutableStateOf<List<Entry>>(emptyList())
     var error by mutableStateOf<String?>(null)
@@ -162,6 +170,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
     var revision by mutableIntStateOf(0)
     var selected by mutableStateOf<Entry?>(null)
     var viewing by mutableStateOf<Entry?>(null)
+    var textViewing by mutableStateOf<Entry?>(null)
     var clipboard by mutableStateOf<Pair<List<Entry>, Boolean>?>(null)
     var conflictPolicy by mutableStateOf(ConflictPolicy.STOP)
     var clipboardParent by mutableStateOf<Uri?>(null)
@@ -177,6 +186,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
     var mutating by mutableStateOf(false)
 
     val storage = Storage(application.contentResolver)
+    val preferences = ExplorerPreferences(application)
 
     var freeBytes by mutableStateOf<Long?>(null)
         private set
@@ -203,7 +213,8 @@ internal class ExplorerModel(application: Application, private val savedState: S
         parent: Uri?,
         category: FileCategory?,
         homeSearch: String,
-        sortIndex: Int
+        sortIndex: Int,
+        showHidden: Boolean = true
     ) {
         if (parent == null) {
             listingGeneration++
@@ -227,7 +238,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
             visibleParent = parent
             visibleEntries = emptyList()
         }
-        if (completedListing?.matches(parent, source, category, homeSearch, folderSearch, sortIndex) == true) {
+        if (completedListing?.matches(parent, source, category, homeSearch, folderSearch, sortIndex, showHidden) == true) {
             listingGeneration++
             listingJob?.cancel()
             listingJob = null
@@ -235,22 +246,21 @@ internal class ExplorerModel(application: Application, private val savedState: S
             listingPending = false
             return
         }
-        if (activeListing?.matches(parent, source, category, homeSearch, folderSearch, sortIndex) == true) {
+        if (activeListing?.matches(parent, source, category, homeSearch, folderSearch, sortIndex, showHidden) == true) {
             return
         }
-        // Fast synchronous path when source is empty or default A-Z sort with no active filters.
-        if (source.isEmpty() || (category == null && homeSearch.isEmpty() && folderSearch.isEmpty() && sortIndex == 0)) {
+        if (source.isEmpty() || (category == null && homeSearch.isEmpty() && folderSearch.isEmpty() && sortIndex == 0 && (showHidden || source.none { it.name.startsWith('.') }))) {
             listingGeneration++
             listingJob?.cancel()
             listingJob = null
             activeListing = null
-            val spec = ListingSpec(parent, source, category, homeSearch, folderSearch, sortIndex)
+            val spec = ListingSpec(parent, source, category, homeSearch, folderSearch, sortIndex, showHidden)
             completedListing = spec
             visibleEntries = source
             listingPending = false
             return
         }
-        val spec = ListingSpec(parent, source, category, homeSearch, folderSearch, sortIndex)
+        val spec = ListingSpec(parent, source, category, homeSearch, folderSearch, sortIndex, showHidden)
         activeListing = spec
         listingPending = true
         val generation = ++listingGeneration
@@ -265,6 +275,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                         homeSearch = homeSearch,
                         folderSearch = folderSearch,
                         sortIndex = sortIndex,
+                        showHidden = showHidden,
                         alreadyDefaultSorted = true,
                         checkActive = { ctx.ensureActive() }
                     )
