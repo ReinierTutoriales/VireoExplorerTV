@@ -3,6 +3,7 @@ package com.reiniertutoriales.vireoexplorertv
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -12,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,16 +90,36 @@ internal fun FolderDetails(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         if (entry == null) {
-            ExplorerIcon(R.drawable.symbol_folder, Modifier.size(64.dp))
+            Icon(
+                painterResource(R.drawable.symbol_folder_filled),
+                contentDescription = null,
+                modifier = Modifier.size(64.dp),
+                tint = VireoFolderTone.icon
+            )
             Text(
                 stringResource(R.string.explorer_preview_empty),
                 style = MaterialTheme.typography.bodyLarge,
                 color = colors.onSurfaceVariant
             )
         } else {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 10f), contentAlignment = Alignment.Center) {
-                if (entry.directory) ExplorerIcon(R.drawable.symbol_folder, Modifier.size(80.dp))
-                else FileThumbnail(entry, revision, Modifier.fillMaxSize(), preview = true)
+            val tone = vireoEntryTone(entry.directory, entry.name, entry.mime)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(16f / 10f)
+                    .background(tone.container, VireoInputShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (entry.directory) {
+                    Icon(
+                        painterResource(R.drawable.symbol_folder_filled),
+                        contentDescription = null,
+                        modifier = Modifier.size(72.dp),
+                        tint = tone.icon
+                    )
+                } else {
+                    FileThumbnail(entry, revision, Modifier.fillMaxSize(), preview = true, iconSize = 64.dp)
+                }
             }
             Text(
                 entry.name,

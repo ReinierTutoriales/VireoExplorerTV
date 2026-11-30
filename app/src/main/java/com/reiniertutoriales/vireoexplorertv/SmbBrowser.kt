@@ -1337,8 +1337,10 @@ internal fun SmbBrowser(
                                 else -> downloadFallback()
                             }
                         },
-                        onLongClick = if (entryAvailable) ({ actionTarget = entry }) else null
+                        onLongClick = if (entryAvailable) ({ actionTarget = entry }) else null,
+                        tone = vireoEntryTone(entry.directory, entry.name, mime)
                     ) { artworkModifier ->
+                        val tone = vireoEntryTone(entry.directory, entry.name, mime)
                         Box(artworkModifier, contentAlignment = Alignment.Center) {
                             Icon(
                                 painterResource(
@@ -1352,7 +1354,8 @@ internal fun SmbBrowser(
                                     }
                                 ),
                                 contentDescription = null,
-                                modifier = Modifier.size(if (settings.grid) 48.dp else 32.dp)
+                                modifier = Modifier.size(if (settings.grid) 46.dp else 24.dp),
+                                tint = tone.icon
                             )
                         }
                     }

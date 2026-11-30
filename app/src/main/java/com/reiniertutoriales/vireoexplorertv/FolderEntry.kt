@@ -4,10 +4,12 @@ import android.text.format.Formatter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -35,11 +37,16 @@ internal fun FolderEntry(
     modifier: Modifier = Modifier
 ) {
     val type = entryTypeSubtitle(entry, stringResource(R.string.explorer_type_folder))
+    val tone = remember(entry.directory, entry.name, entry.mime) {
+        vireoEntryTone(entry.directory, entry.name, entry.mime)
+    }
     ExplorerFileItem(
         name = entry.name, directory = entry.directory, bytes = entry.size,
         typeLabel = type, grid = grid, selected = selected, enabled = enabled,
-        onClick = onClick, onLongClick = onLongClick, modifier = modifier
-    ) { artworkModifier -> FileThumbnail(entry, revision, artworkModifier) }
+        tone = tone, onClick = onClick, onLongClick = onLongClick, modifier = modifier
+    ) { artworkModifier ->
+        FileThumbnail(entry, revision, artworkModifier, iconSize = if (grid) 46.dp else 24.dp)
+    }
 }
 
 internal val ExplorerGridWidth = 156.dp
@@ -56,11 +63,13 @@ internal fun ExplorerFileItem(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    tone: VireoIconTone = vireoEntryTone(directory, name),
     artwork: @Composable (Modifier) -> Unit
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val shape = VireoCardShape
+    val listBadgeShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
     val restingBorder = Border(BorderStroke(1.dp, colors.borderVariant), shape = shape)
     val selectedRestingBorder = Border(BorderStroke(1.dp, colors.primary), shape = shape)
     val focusBorder = Border(BorderStroke(3.dp, colors.primary), shape = shape)
@@ -101,15 +110,18 @@ internal fun ExplorerFileItem(
         ) {
             Column(Modifier.fillMaxWidth()) {
                 Box(
-                    Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                    Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(tone.container),
                     contentAlignment = Alignment.Center
                 ) {
                     if (directory) {
                         Icon(
-                            painterResource(R.drawable.symbol_folder),
+                            painterResource(R.drawable.symbol_folder_filled),
                             contentDescription = null,
-                            modifier = Modifier.size(56.dp),
-                            tint = colors.primary
+                            modifier = Modifier.size(54.dp),
+                            tint = tone.icon
                         )
                     } else {
                         artwork(Modifier.fillMaxSize())
@@ -130,7 +142,7 @@ internal fun ExplorerFileItem(
                     }
                 }
                 Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
@@ -184,18 +196,20 @@ internal fun ExplorerFileItem(
             }} else null,
             leadingContent = {
                 Box(
-                    Modifier.size(44.dp),
+                    Modifier
+                        .size(44.dp)
+                        .background(tone.container, listBadgeShape),
                     contentAlignment = Alignment.Center
                 ) {
                     if (directory) {
                         Icon(
-                            painterResource(R.drawable.symbol_folder),
+                            painterResource(R.drawable.symbol_folder_filled),
                             null,
-                            modifier = Modifier.size(36.dp),
-                            tint = colors.primary
+                            modifier = Modifier.size(26.dp),
+                            tint = tone.icon
                         )
                     } else {
-                        artwork(Modifier.size(40.dp))
+                        artwork(Modifier.fillMaxSize().clip(listBadgeShape))
                     }
                 }
             },

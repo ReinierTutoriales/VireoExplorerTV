@@ -224,3 +224,32 @@ internal fun VireoOutlinedButton(
         }
     }
 }
+
+internal data class VireoIconTone(val icon: Color, val container: Color)
+
+internal val VireoFolderTone = VireoIconTone(Color(0xFF80DCC0), Color(0xFF0E261F))
+internal val VireoInternalTone = VireoIconTone(Color(0xFF80DCC0), Color(0xFF0E261F))
+internal val VireoUsbTone = VireoIconTone(Color(0xFF7AE8DC), Color(0xFF0D2523))
+internal val VireoNetworkTone = VireoIconTone(Color(0xFF7AD8FF), Color(0xFF0E2330))
+internal val VireoVideoTone = VireoIconTone(Color(0xFF82CFFF), Color(0xFF102230))
+internal val VireoAudioTone = VireoIconTone(Color(0xFFD0BCFF), Color(0xFF201930))
+internal val VireoImageTone = VireoIconTone(Color(0xFFFFB59C), Color(0xFF2D1913))
+internal val VireoDocumentTone = VireoIconTone(Color(0xFFBCC9DB), Color(0xFF171E28))
+internal val VireoZipTone = VireoIconTone(Color(0xFFFFD580), Color(0xFF2B200D))
+internal val VireoApkTone = VireoIconTone(Color(0xFF9AE682), Color(0xFF162811))
+
+internal fun vireoCategoryTone(category: FileCategory): VireoIconTone = when (category) {
+    FileCategory.VIDEO -> VireoVideoTone
+    FileCategory.AUDIO -> VireoAudioTone
+    FileCategory.IMAGE -> VireoImageTone
+    FileCategory.DOCUMENT -> VireoDocumentTone
+    FileCategory.ZIP -> VireoZipTone
+    FileCategory.APK -> VireoApkTone
+}
+
+internal fun vireoEntryTone(directory: Boolean, name: String, reportedMime: String = ""): VireoIconTone {
+    if (directory) return VireoFolderTone
+    val matched = FileCategory.entries.firstOrNull { it.matches(false, name, reportedMime) }
+    return if (matched != null) vireoCategoryTone(matched) else VireoDocumentTone
+}
+
