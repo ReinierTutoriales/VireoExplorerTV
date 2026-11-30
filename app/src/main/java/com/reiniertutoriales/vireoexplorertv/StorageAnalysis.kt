@@ -6,9 +6,12 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -218,11 +221,20 @@ internal fun StorageAnalysis(
                                 Formatter.formatFileSize(context, report.bytes)
                             ),
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
-                if (report != null) {
+            }
+
+            if (report != null) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     ExplorerOption(
                         selected = mode == 2,
                         enabled = !deleting,
@@ -328,11 +340,12 @@ internal fun StorageAnalysis(
                                         selected = if (isSelected) selected - entry.uri else selected + entry.uri
                                     },
                                     leadingContent = {
+                                        val tone = vireoEntryTone(entry.directory, entry.name, entry.mime)
                                         Box(
-                                            Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
+                                            Modifier.size(44.dp).background(tone.container, RoundedCornerShape(14.dp)),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            FileTypeIcon(entry)
+                                            FileTypeIcon(entry, iconSize = 24.dp)
                                         }
                                     },
                                     headlineContent = {
@@ -413,11 +426,12 @@ internal fun StorageAnalysis(
                                                 (entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0),
                                             onClick = { confirmDuplicateDelete = entry to keep },
                                             leadingContent = {
+                                                val tone = vireoEntryTone(entry.directory, entry.name, entry.mime)
                                                 Box(
-                                                    Modifier.size(40.dp).background(colors.surfaceVariant, VireoPillShape),
+                                                    Modifier.size(44.dp).background(tone.container, RoundedCornerShape(14.dp)),
                                                     contentAlignment = Alignment.Center
                                                 ) {
-                                                    FileTypeIcon(entry)
+                                                    FileTypeIcon(entry, iconSize = 24.dp)
                                                 }
                                             },
                                             headlineContent = {
@@ -459,11 +473,12 @@ internal fun StorageAnalysis(
                                     enabled = canDelete,
                                     onClick = { if (canDelete) confirmLargestDelete = entry },
                                     leadingContent = {
+                                        val tone = vireoEntryTone(entry.directory, entry.name, entry.mime)
                                         Box(
-                                            Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
+                                            Modifier.size(44.dp).background(tone.container, RoundedCornerShape(14.dp)),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            FileTypeIcon(entry)
+                                            FileTypeIcon(entry, iconSize = 24.dp)
                                         }
                                     },
                                     headlineContent = {
