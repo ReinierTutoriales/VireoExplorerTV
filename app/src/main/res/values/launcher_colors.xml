@@ -1,3 +1,10 @@
 <resources>
-    <color name="vireo_launcher_background">#161F2C</color>
+    <color name="vireo_launcher_background">#070E0C</color>
+    <color name="vireo_launcher_surface">#0D1E19</color>
+    <color name="vireo_launcher_glow">#13332A</color>
+    <color name="vireo_launcher_container">#1D6F58</color>
+    <color name="vireo_launcher_primary">#80DCC0</color>
+    <color name="vireo_launcher_highlight">#B6F7E2</color>
+    <color name="vireo_launcher_on_primary">#06261E</color>
+    <color name="vireo_launcher_wordmark">#F2F4F3</color>
 </resources>

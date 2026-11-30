@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -224,8 +225,16 @@ internal fun ZipBrowserDialog(
                                 selected = false,
                                 onClick = {},
                                 leadingContent = {
-                                    ExplorerIcon(
-                                        if (item.directory) R.drawable.symbol_folder else R.drawable.symbol_description
+                                    val tone = vireoEntryTone(item.directory, item.path)
+                                    Icon(
+                                        painterResource(
+                                            if (item.directory) R.drawable.symbol_folder_filled
+                                            else FileCategory.entries.firstOrNull { it.matches(false, item.path, "") }?.icon
+                                                ?: R.drawable.symbol_description
+                                        ),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(24.dp),
+                                        tint = tone.icon
                                     )
                                 },
                                 headlineContent = {

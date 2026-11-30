@@ -13,9 +13,11 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -187,26 +189,16 @@ internal fun AppManager(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                ExplorerOption(
-                    selected = false,
-                    onClick = { open(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) },
-                    leadingIcon = { ExplorerIcon(R.drawable.symbol_hard_drive) }
-                ) {
-                    Text(stringResource(R.string.cleaner_system_storage))
-                }
-                ExplorerOption(
-                    selected = false,
-                    onClick = { open(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)) },
-                    leadingIcon = { ExplorerIcon(R.drawable.symbol_android) }
-                ) {
-                    Text(stringResource(R.string.cleaner_manage_apps))
-                }
             }
 
             notice?.let { Text(it, color = colors.primary, style = MaterialTheme.typography.bodyMedium) }
             error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 ExplorerOption(
                     selected = applicationsPage,
                     onClick = { applicationsPage = true },
@@ -220,6 +212,20 @@ internal fun AppManager(
                     leadingIcon = { ExplorerIcon(R.drawable.symbol_cleaning_services) }
                 ) {
                     Text(stringResource(R.string.manager_cleanup))
+                }
+                ExplorerOption(
+                    selected = false,
+                    onClick = { open(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) },
+                    leadingIcon = { ExplorerIcon(R.drawable.symbol_hard_drive) }
+                ) {
+                    Text(stringResource(R.string.cleaner_system_storage))
+                }
+                ExplorerOption(
+                    selected = false,
+                    onClick = { open(Intent(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS)) },
+                    leadingIcon = { ExplorerIcon(R.drawable.symbol_android) }
+                ) {
+                    Text(stringResource(R.string.cleaner_manage_apps))
                 }
             }
             val launchUnavailable = stringResource(R.string.manager_launch_unavailable)

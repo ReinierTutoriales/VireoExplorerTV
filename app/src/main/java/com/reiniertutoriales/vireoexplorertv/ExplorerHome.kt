@@ -125,6 +125,7 @@ internal fun ExplorerHome(
                                     subtitleText = internalSummary ?: stringResource(R.string.explorer_internal_subtitle),
                                     progress = internalFraction,
                                     icon = R.drawable.symbol_hard_drive,
+                                    tone = VireoInternalTone,
                                     modifier = Modifier.weight(1f).focusRequester(initialFocus),
                                     onClick = onInternal
                                 )
@@ -132,6 +133,7 @@ internal fun ExplorerHome(
                                     label = R.string.explorer_usb,
                                     subtitleText = usbSummary ?: stringResource(R.string.explorer_usb_subtitle),
                                     icon = R.drawable.symbol_usb,
+                                    tone = VireoUsbTone,
                                     modifier = Modifier.weight(1f),
                                     onClick = onUsb
                                 )
@@ -143,13 +145,15 @@ internal fun ExplorerHome(
                                     label = R.string.explorer_local_network,
                                     subtitleText = stringResource(R.string.explorer_local_network_subtitle),
                                     icon = R.drawable.symbol_lan,
+                                    tone = VireoNetworkTone,
                                     modifier = Modifier.weight(1f),
                                     onClick = { onPage(ExplorerPage.NETWORK) }
                                 )
                                 ExplorerTile(
                                     label = R.string.explorer_folders,
                                     subtitleText = stringResource(R.string.explorer_folders_subtitle),
-                                    icon = R.drawable.symbol_folder,
+                                    icon = R.drawable.symbol_folder_filled,
+                                    tone = VireoFolderTone,
                                     modifier = Modifier.weight(1f),
                                     onClick = onFolders
                                 )
@@ -165,6 +169,7 @@ internal fun ExplorerHome(
                                             label = category.label,
                                             subtitleText = null,
                                             icon = category.icon,
+                                            tone = vireoCategoryTone(category),
                                             modifier = Modifier.weight(1f),
                                             compact = true
                                         ) {
@@ -187,7 +192,11 @@ internal fun ExplorerHome(
 
 @Composable
 internal fun ExplorerIcon(icon: Int, modifier: Modifier = Modifier, description: String? = null) {
-    Icon(painterResource(icon), contentDescription = description, modifier = modifier.size(24.dp))
+    Icon(
+        painterResource(icon),
+        contentDescription = description,
+        modifier = if (modifier === Modifier) Modifier.size(24.dp) else modifier
+    )
 }
 
 @Composable
@@ -195,6 +204,7 @@ private fun ExplorerTile(
     label: Int,
     subtitleText: String?,
     icon: Int,
+    tone: VireoIconTone,
     modifier: Modifier,
     progress: Float? = null,
     compact: Boolean = false,
@@ -202,6 +212,7 @@ private fun ExplorerTile(
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = VireoCardShape
+    val badgeShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
     Card(
         onClick = onClick,
         modifier = modifier,
@@ -229,14 +240,16 @@ private fun ExplorerTile(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                Modifier.size(if (compact) 34.dp else 44.dp),
+                Modifier
+                    .size(if (compact) 38.dp else 48.dp)
+                    .background(tone.container, badgeShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     painterResource(icon),
                     contentDescription = null,
-                    modifier = Modifier.size(if (compact) 28.dp else 36.dp),
-                    tint = colors.primary
+                    modifier = Modifier.size(if (compact) 22.dp else 26.dp),
+                    tint = tone.icon
                 )
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

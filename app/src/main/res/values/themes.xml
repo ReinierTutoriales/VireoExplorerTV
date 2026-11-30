@@ -1,6 +1,9 @@
 <resources>
     <style name="Theme.VireoExplorerTV" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/vireo_launcher_primary</item>
         <item name="android:windowBackground">#000000</item>
         <item name="android:colorBackground">#000000</item>
+        <item name="android:windowAllowEnterTransitionOverlap">true</item>
+        <item name="android:windowAllowReturnTransitionOverlap">true</item>
     </style>
 </resources>
