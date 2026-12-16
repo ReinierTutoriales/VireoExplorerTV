@@ -281,4 +281,11 @@
     <string name="settings_resume_cleared">Historial de reproducción borrado</string>
     <string name="settings_about_title">Acerca de VireoExplorerTV</string>
     <string name="settings_about_subtitle">Versión %1$s · Explorador nativo para Android TV y Google TV</string>
+    <string name="smb_upload_cancelled">Subida cancelada. Revisa el destino antes de reintentar.</string>
+    <string name="smb_upload_failed">No se pudo confirmar la subida. Revisa el destino, el permiso de escritura y la conexión.</string>
+    <string name="smb_listing_truncated">Se muestran los primeros %1$d elementos devueltos por el servidor. La carpeta contiene más.</string>
+    <string name="smb_picker_unavailable">El selector SMB del sistema se cerró, agotó el tiempo o no está disponible.</string>
+    <string name="explorer_choose_storage_access">Añade una carpeta o elige Permitir acceso para explorar el almacenamiento compartido y USB.</string>
+    <string name="smb_scoped_reconnect">No se pudo conectar al servidor SMB elegido. Vuelve a seleccionarlo si cambió la red.</string>
+    <string name="smb_connection_failed">No se pudo conectar o acceder al recurso SMB.</string>
 </resources>

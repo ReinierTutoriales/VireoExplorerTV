@@ -278,29 +278,20 @@ class MainActivity : ComponentActivity() {
             model.path = listOf(Uri.fromFile(dir) to label)
         }
 
-        fun openInternalStorageDirectly() {
+        fun openInternalStorageDirectly(): Boolean {
             if (directStorageGranted) {
-                val primaryVol = volumes.firstOrNull { !it.removable && it.directUri != null }
+                val primaryVol = volumes.firstOrNull { it.volume.isPrimary && it.directUri != null }
                 val dir = primaryVol?.directory ?: primaryDirectStorageDir()
                 if (dir != null && dir.exists()) {
                     openDirectDirectory(dir, getString(R.string.explorer_internal))
-                    return
+                    return true
                 }
             }
             val safRoot = model.roots.firstOrNull { uri ->
-                uri.authority == "com.android.externalstorage.documents" &&
-                    DocumentsContract.getTreeDocumentId(uri).substringBefore(':') == "primary"
-            }
-            if (safRoot != null) {
-                model.path = listOf(storage.root(safRoot) to getString(R.string.explorer_internal))
-                return
-            }
-            requestDirectStoragePermission {
-                val dir = primaryDirectStorageDir()
-                if (dir != null && dir.exists()) {
-                    openDirectDirectory(dir, getString(R.string.explorer_internal))
-                }
-            }
+                isPrimaryStorageTree(uri.authority, DocumentsContract.getTreeDocumentId(uri))
+            } ?: return false
+            model.path = listOf(storage.root(safRoot) to getString(R.string.explorer_internal))
+            return true
         }
 
         fun pickFolder(volume: VolumeInfo? = null) {
@@ -724,7 +715,12 @@ class MainActivity : ComponentActivity() {
                 usbSummary = usbSummaryText,
                 onPage = ::navigateFromDrawer,
                 onSearch = { showHomeSearchDialog = true },
-                onInternal = { openInternalStorageDirectly() },
+                onInternal = {
+                    if (!openingExternalFile && !openInternalStorageDirectly()) {
+                        navigate(ExplorerPage.FILES)
+                        folderPickerNotice = getString(R.string.explorer_choose_storage_access)
+                    }
+                },
                 onUsb = {
                     if (mountedUsb.isEmpty()) {
                         navigate(ExplorerPage.FILES)
@@ -858,44 +854,30 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         } else {
-                            if (directStorageGranted) {
-                                items(visibleVolumes.filter { it.isMounted && it.directory != null }, key = { "vol:" + (it.volume.uuid ?: it.label) }) { volume ->
-                                    ListItem(
-                                        selected = false,
-                                        onClick = { openDirectDirectory(volume.directory!!, volume.label) },
-                                        leadingContent = {
-                                            Box(
-                                                Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                ExplorerIcon(if (volume.removable) R.drawable.symbol_usb else R.drawable.symbol_hard_drive)
-                                            }
-                                        },
-                                        headlineContent = { Text(volume.label, style = MaterialTheme.typography.titleMedium) },
-                                        supportingContent = { Text(volume.directory?.absolutePath.orEmpty(), color = colors.onSurfaceVariant) },
-                                        shape = ListItemDefaults.shape(VireoCardShape),
-                                        border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
-                                    )
-                                }
-                            } else if (usbOnly) {
-                                items(visibleVolumes, key = { it.volume.uuid ?: it.label }) { volume ->
-                                    ListItem(
-                                        selected = false,
-                                        enabled = volume.isMounted,
-                                        onClick = { pickFolder(volume) },
-                                        leadingContent = {
-                                            Box(
-                                                Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                ExplorerIcon(R.drawable.symbol_usb)
-                                            }
-                                        },
-                                        headlineContent = { Text(volume.label) },
-                                        shape = ListItemDefaults.shape(VireoCardShape),
-                                        border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
-                                    )
-                                }
+                            val availableVolumes = visibleVolumes.filter { volume ->
+                                usbOnly || (directStorageGranted && volume.isMounted &&
+                                    (volume.directory != null || volume.removable))
+                            }
+                            items(availableVolumes, key = { "vol:" + (it.volume.uuid ?: it.label) }) { volume ->
+                                ListItem(
+                                    selected = false,
+                                    enabled = volume.isMounted,
+                                    onClick = { pickFolder(volume) },
+                                    leadingContent = {
+                                        Box(
+                                            Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            ExplorerIcon(if (volume.removable) R.drawable.symbol_usb else R.drawable.symbol_hard_drive)
+                                        }
+                                    },
+                                    headlineContent = { Text(volume.label, style = MaterialTheme.typography.titleMedium) },
+                                    supportingContent = if (directStorageGranted && volume.directory != null) {
+                                        { Text(volume.directory.absolutePath, color = colors.onSurfaceVariant) }
+                                    } else null,
+                                    shape = ListItemDefaults.shape(VireoCardShape),
+                                    border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                                )
                             }
 
                             if (authorizedFolders.isNotEmpty()) {

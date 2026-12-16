@@ -4,6 +4,7 @@ import argparse
 import base64
 import os
 import re
+import shlex
 import statistics
 import sys
 import subprocess
@@ -195,10 +196,8 @@ def picker_cancellation(tv):
     tv.storage_access(False)
     tv.launch()
     tv.text("Internal", focused=True)
-    tv.key("DPAD_RIGHT")
-    tv.key("DPAD_DOWN")
-    tv.text("Folders", focused=True)
     tv.key("DPAD_CENTER")
+    tv.text("Add a folder, or choose Allow access for shared storage and USB.")
     tv.select("Add folder")
     time.sleep(1)
     notices = ("Folder picker closed.", "Folder picker unavailable")
@@ -588,10 +587,64 @@ def smb(tv, fixture, variant, user, password, output):
     tv.key("BACK")
     tv.text("vireo-smb-fixture.txt")
     print(f"PASS {variant} SMB text viewer streaming", flush=True)
+    if variant == "release" and api >= 30:
+        # pm clear reset access; explicitly keep the special all-files grant disabled.
+        tv.storage_access(False)
+        tv.select("vireo-smb-fixture.txt", long=True, strict=True)
+        tv.select("Save to Downloads", strict=True)
+        saved = tv.find(lambda node: (node.get("text") or "").startswith("Saved & verified in Downloads: "),
+                        "verified MediaStore download", timeout=20).get("text").split(": ", 1)[1]
+        if not re.fullmatch(r"vireo-smb-fixture(?: \(\d+\))?\.txt", saved):
+            raise AssertionError(f"Unexpected published filename: {saved!r}")
+        actual = tv.adb("shell", "cat " + shlex.quote("/sdcard/Download/" + saved))
+        if actual.strip() != "Vireo SMB fixture":
+            raise AssertionError("Published MediaStore download differs from the source")
+        print("PASS release SMB download without all-files access", flush=True)
     media_playback(tv, f"{variant} SMB", output)
     video_playback(tv, f"{variant} SMB", output)
     multitrack_playback(tv, f"{variant} SMB", output)
     image_viewing(tv, f"{variant} SMB", output, after_smb_idle=True)
+
+
+def smb_write_from_clipboard(tv, fixture, user, password, server_dir):
+    """Copy a local fixture through the app, then verify the actual bytes on Samba."""
+    tv.install(fixture)
+    tv.adb("shell", "pm", "clear", PACKAGE)
+    tv.storage_access(True)
+    api = int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip())
+    if api >= 37:
+        tv.adb("shell", "pm", "grant", PACKAGE, "android.permission.ACCESS_LOCAL_NETWORK")
+    folder = "000-Vireo-CI-smb-write"
+    name = "vireo-smb-write.txt"
+    body = "Vireo writable SMB fixture"
+    remote = server_dir / name
+    if remote.exists():
+        raise AssertionError("Writable SMB fixture must start without the destination")
+    tv.adb("shell", f"mkdir -p /sdcard/{folder}; printf '%s' '{body}' > /sdcard/{folder}/{name}")
+    tv.launch()
+    tv.select("Internal")
+    tv.select(folder)
+    tv.select(name, long=True)
+    tv.select("Copy")
+    tv.key("BACK")
+    tv.key("BACK")
+    tv.select("Local network")
+    tv.select("Manual SMB connection")
+    tv.text("Server host or IP")
+    for index, value in [(0, "10.0.2.2"), (1, "vireowrite"), (2, user), (4, password)]:
+        tv.edit(index, value)
+    tv.submit_smb()
+    tv.find(lambda node: (node.get("text") or "").startswith("Paste from clipboard"),
+            "clipboard transfer available", timeout=15)
+    tv.select("Paste from clipboard (1)")
+    tv.find(lambda node: (node.get("text") or "").startswith("Uploaded 1 file(s) and verified"),
+            "verified SMB upload", timeout=30)
+    if remote.read_bytes() != body.encode():
+        raise AssertionError("Published SMB upload differs from the source")
+    leftovers = list(server_dir.glob(".vireo-*.part"))
+    if leftovers:
+        raise AssertionError("Successful upload left a temporary file")
+    print("PASS release SMB upload from clipboard with verified final bytes", flush=True)
 
 
 def install_hierarchy_fixture(tv, apk):
@@ -681,6 +734,9 @@ if __name__ == "__main__":
         ("release SMB", lambda: smb(tv, args.release, "release", args.smb_user, password, args.output)),
         ("debug SMB", lambda: smb(tv, args.debug, "debug", args.smb_user, password, args.output)),
     ]
+    if server_dir := os.environ.get("VIREO_SMB_WRITE_DIR"):
+        checks.append(("release SMB write", lambda: smb_write_from_clipboard(
+            tv, args.release, args.smb_user, password, Path(server_dir))))
     for label, check in checks:
         try:
             check()

@@ -17,6 +17,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class SmbService(val name: String, val info: NsdServiceInfo)
+internal data class PickedSmbService(val host: String, val port: Int, val network: android.net.Network)
 
 internal fun hasLocalNetworkAccess(context: Context): Boolean =
     if (Build.VERSION.SDK_INT >= 37) {
@@ -49,7 +50,7 @@ internal fun discoverSmb(context: Context) = callbackFlow<List<SmbService>> {
 }
 
 @RequiresApi(37)
-internal suspend fun pickSmbServerViaSystem(context: Context): String =
+internal suspend fun pickSmbServerViaSystem(context: Context): PickedSmbService =
     suspendCancellableCoroutine { continuation ->
         val manager = context.getSystemService(NsdManager::class.java)
         val finished = AtomicBoolean(false)
@@ -65,9 +66,11 @@ internal suspend fun pickSmbServerViaSystem(context: Context): String =
             override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
                 val host = serviceInfo.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress
                     ?: serviceInfo.hostAddresses.firstOrNull()?.hostAddress
-                if (host != null && finished.compareAndSet(false, true)) {
+                val network = serviceInfo.network
+                val port = serviceInfo.port
+                if (host != null && network != null && port in 1..65535 && finished.compareAndSet(false, true)) {
                     runCatching { manager.unregisterServiceInfoCallback(this) }
-                    continuation.resumeWith(Result.success(host))
+                    continuation.resumeWith(Result.success(PickedSmbService(host, port, network)))
                 }
             }
             override fun onServiceLost() {

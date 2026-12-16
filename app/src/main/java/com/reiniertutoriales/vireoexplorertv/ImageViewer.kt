@@ -43,10 +43,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
-
-private const val MAX_IMAGE_STREAM_BYTES = 32 * 1024 * 1024
 
 internal sealed interface DecodedVisual {
     data class Static(val bitmap: Bitmap) : DecodedVisual
@@ -69,28 +66,6 @@ internal fun exifTransformDegreesAndFlip(orientation: Int): Pair<Float, Boolean>
     ExifInterface.ORIENTATION_TRANSPOSE -> 90f to true
     ExifInterface.ORIENTATION_TRANSVERSE -> 270f to true
     else -> 0f to false
-}
-
-internal fun readBoundedImageBytes(
-    input: InputStream,
-    maxBytes: Int = MAX_IMAGE_STREAM_BYTES,
-    checkCancellation: () -> Unit = {}
-): ByteArray {
-    require(maxBytes > 0)
-    val buffer = ByteArray(minOf(64 * 1024, maxBytes))
-    val output = ByteArrayOutputStream()
-    while (true) {
-        checkCancellation()
-        val remaining = maxBytes - output.size()
-        val requested = if (remaining == 0) 1 else minOf(buffer.size, remaining)
-        val read = input.read(buffer, 0, requested)
-        if (read < 0) break
-        check(read > 0) { "Image stream made no progress" }
-        check(read <= remaining) { "Image exceeds the $maxBytes-byte memory limit" }
-        output.write(buffer, 0, read)
-    }
-    check(output.size() > 0) { "Empty image stream" }
-    return output.toByteArray()
 }
 
 internal fun clampPanOffset(offset: Float, delta: Float, viewportPx: Int, zoom: Float): Float {
@@ -167,7 +142,10 @@ private suspend fun decode(
         localFile != null -> localFile.inputStream()
         else -> checkNotNull(checkNotNull(resolver).openInputStream(entry.uri))
     }
-    val bytes = stream.use { readBoundedImageBytes(it) { coroutineContext.ensureActive() } }
+    val bytes = stream.use {
+        val expected = entry.size.takeIf { openStream != null && it > 0 }
+        readBoundedImageBytes(it, expectedBytes = expected) { coroutineContext.ensureActive() }
+    }
     coroutineContext.ensureActive()
     if (Build.VERSION.SDK_INT >= 28) {
         decodeSourceVisual(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)), width, height)

@@ -37,6 +37,8 @@ internal suspend fun <T, R> retrySmbReadOnly(
 
 internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
     private val host = endpoint.host
+    private val port = endpoint.port
+    private val network = endpoint.network
     private val shareName = endpoint.share
     private val user = endpoint.user
     private val domain = endpoint.domain
@@ -64,10 +66,11 @@ internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
                     // Bound individual requests and keep the default idle socket behavior.
                     .withTimeout(10, TimeUnit.SECONDS)
                     .withSigningRequired(true)
+                    .apply { network?.socketFactory?.let { withSocketFactory(it) } }
                     .build()
             )
             client = smbClient
-            val conn = smbClient.connect(host)
+            val conn = smbClient.connect(host, port)
             connection = conn
             val sess = conn.authenticate(AuthenticationContext(user, password, domain))
             session = sess
