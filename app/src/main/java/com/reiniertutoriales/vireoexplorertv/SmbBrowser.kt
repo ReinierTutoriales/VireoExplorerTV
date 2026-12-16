@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -297,6 +298,7 @@ internal fun SmbBrowser(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     val scope = smbModel.viewModelScope
     var credentialBusy by remember { mutableStateOf(false) }
@@ -413,10 +415,10 @@ internal fun SmbBrowser(
                     uploadSmb(activeSession, folder, context.contentResolver, uri, smbModel::reportProgress)
                     smbModel.status = "Upload completed and verified (SHA-256)"
                 } catch (e: CancellationException) {
-                    smbModel.status = context.getString(R.string.smb_upload_cancelled)
+                    smbModel.status = resources.getString(R.string.smb_upload_cancelled)
                     throw e
                 } catch (_: Exception) {
-                    smbModel.status = context.getString(R.string.smb_upload_failed)
+                    smbModel.status = resources.getString(R.string.smb_upload_failed)
                 } finally {
                     smbModel.transferJob = null
                     smbModel.refresh++
@@ -448,8 +450,8 @@ internal fun SmbBrowser(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                smbModel.error = if (server?.network != null) context.getString(R.string.smb_scoped_reconnect)
-                else context.getString(R.string.smb_connection_failed)
+                smbModel.error = if (server?.network != null) resources.getString(R.string.smb_scoped_reconnect)
+                else resources.getString(R.string.smb_connection_failed)
             } finally {
                 smbModel.loading = false
             }
@@ -880,7 +882,7 @@ internal fun SmbBrowser(
                                         smbModel.status = "Upload cancelled"
                                         throw e
                                     } catch (_: Exception) {
-                                        smbModel.status = context.getString(R.string.smb_upload_failed)
+                                        smbModel.status = resources.getString(R.string.smb_upload_failed)
                                     } finally {
                                         smbModel.transferJob = null
                                         smbModel.refresh++
@@ -1098,11 +1100,11 @@ internal fun SmbBrowser(
                                                 discoveredHost = selection.host
                                                 showConnectDialog = true
                                             } catch (_: TimeoutCancellationException) {
-                                                smbModel.status = context.getString(R.string.smb_picker_unavailable)
+                                                smbModel.status = resources.getString(R.string.smb_picker_unavailable)
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (_: Exception) {
-                                                smbModel.status = context.getString(R.string.smb_picker_unavailable)
+                                                smbModel.status = resources.getString(R.string.smb_picker_unavailable)
                                             } finally {
                                                 resolving = false
                                             }
