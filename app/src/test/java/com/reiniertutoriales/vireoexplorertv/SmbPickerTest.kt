@@ -1,7 +1,6 @@
 package com.reiniertutoriales.vireoexplorertv
 
 import android.net.nsd.NsdManager
-import androidx.annotation.RequiresApi
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -12,7 +11,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 
-@RequiresApi(37)
 class SmbPickerTest {
     @Test fun systemDismissalCompletesWithoutSelectionOrSecondUnregister() = runBlocking {
         val result = withTimeout(1_000) {
