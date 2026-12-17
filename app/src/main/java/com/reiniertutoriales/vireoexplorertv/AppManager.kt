@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,7 @@ internal fun AppManager(
     onRequestStorageAccess: () -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -60,6 +62,7 @@ internal fun AppManager(
     var capacity by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     var ownCacheBytes by remember { mutableLongStateOf(0L) }
     var cleaningOwnCache by remember { mutableStateOf(false) }
+    var confirmCacheCleanup by remember { mutableStateOf(false) }
     var applicationsPage by rememberSaveable { mutableStateOf(true) }
     var chosenApp by remember { mutableStateOf<InstalledApp?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -154,7 +157,36 @@ internal fun AppManager(
     }
     val restingBorder = Border(BorderStroke(1.dp, colors.borderVariant), shape = VireoCardShape)
     val focusBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
-    val freedOwnCacheTemplate = stringResource(R.string.cleaner_own_cache_freed)
+    val cacheCleanupFailed = stringResource(R.string.cleaner_cache_failed)
+    if (confirmCacheCleanup) {
+        TvConfirmDialog(
+            title = stringResource(R.string.cleaner_own_cache_title),
+            message = stringResource(R.string.cleaner_confirm_cache),
+            confirmLabel = stringResource(R.string.cleaner_own_cache_clean),
+            onConfirm = {
+                cleaningOwnCache = true
+                scope.launch {
+                    try {
+                        val outcome = cleanOwnInactiveCache(context)
+                        ownCacheBytes = measureOwnInactiveCache(context)
+                        val deletedSize = Formatter.formatFileSize(context, outcome.logicalBytes)
+                        notice = if (outcome.failures == 0) resources.getString(R.string.cleaner_own_cache_freed, deletedSize)
+                        else resources.getQuantityString(
+                            R.plurals.cleaner_own_cache_partial, outcome.failures, deletedSize, outcome.failures
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        notice = cacheCleanupFailed
+                    } finally {
+                        cleaningOwnCache = false
+                    }
+                }
+            },
+            onDismiss = { confirmCacheCleanup = false }
+        )
+    }
+
 
     ExplorerNavigation(
         page = ExplorerPage.CLEANER,
@@ -331,18 +363,7 @@ internal fun AppManager(
                             ListItem(
                                 selected = false,
                                 enabled = !cleaningOwnCache && ownCacheBytes > 0L,
-                                onClick = {
-                                    cleaningOwnCache = true
-                                    scope.launch {
-                                        try {
-                                            val freed = cleanOwnInactiveCache(context)
-                                            ownCacheBytes = measureOwnInactiveCache(context)
-                                            notice = String.format(freedOwnCacheTemplate, Formatter.formatFileSize(context, freed))
-                                        } finally {
-                                            cleaningOwnCache = false
-                                        }
-                                    }
-                                },
+                                onClick = { confirmCacheCleanup = true },
                                 leadingContent = {
                                     Box(Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
                                         ExplorerIcon(R.drawable.symbol_cleaning_services)

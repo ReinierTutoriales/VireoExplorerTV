@@ -1,6 +1,7 @@
 package com.reiniertutoriales.vireoexplorertv
 
 import android.content.ContentResolver
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,11 +44,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
-
-private const val MAX_IMAGE_STREAM_BYTES = 32 * 1024 * 1024
 
 internal sealed interface DecodedVisual {
     data class Static(val bitmap: Bitmap) : DecodedVisual
@@ -71,28 +70,6 @@ internal fun exifTransformDegreesAndFlip(orientation: Int): Pair<Float, Boolean>
     else -> 0f to false
 }
 
-internal fun readBoundedImageBytes(
-    input: InputStream,
-    maxBytes: Int = MAX_IMAGE_STREAM_BYTES,
-    checkCancellation: () -> Unit = {}
-): ByteArray {
-    require(maxBytes > 0)
-    val buffer = ByteArray(minOf(64 * 1024, maxBytes))
-    val output = ByteArrayOutputStream()
-    while (true) {
-        checkCancellation()
-        val remaining = maxBytes - output.size()
-        val requested = if (remaining == 0) 1 else minOf(buffer.size, remaining)
-        val read = input.read(buffer, 0, requested)
-        if (read < 0) break
-        check(read > 0) { "Image stream made no progress" }
-        check(read <= remaining) { "Image exceeds the $maxBytes-byte memory limit" }
-        output.write(buffer, 0, read)
-    }
-    check(output.size() > 0) { "Empty image stream" }
-    return output.toByteArray()
-}
-
 internal fun clampPanOffset(offset: Float, delta: Float, viewportPx: Int, zoom: Float): Float {
     if (zoom <= 1f || viewportPx <= 0) return 0f
     val maxOffset = (viewportPx * (zoom - 1f) / 2f).coerceAtLeast(0f)
@@ -109,21 +86,21 @@ private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
 }
 
-private fun decodeSampledBytes(bytes: ByteArray, width: Int, height: Int): Bitmap {
+private fun decodeSampledStream(openInput: () -> InputStream, width: Int, height: Int): Bitmap {
     val orientation = try {
-        ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+        openInput().use { ExifInterface(it).getAttributeInt(
             ExifInterface.TAG_ORIENTATION,
             ExifInterface.ORIENTATION_NORMAL
-        )
+        ) }
     } catch (_: Exception) {
         ExifInterface.ORIENTATION_NORMAL
     }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    openInput().use { BitmapFactory.decodeStream(it, null, bounds) }
     val options = BitmapFactory.Options().apply {
         inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, width, height)
     }
-    val decoded = checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)) {
+    val decoded = checkNotNull(openInput().use { BitmapFactory.decodeStream(it, null, options) }) {
         "Cannot decode image"
     }
     return applyExifOrientation(decoded, orientation)
@@ -146,33 +123,48 @@ private fun decodeSourceVisual(source: ImageDecoder.Source, width: Int, height: 
 }
 
 private suspend fun decode(
+    context: Context,
     resolver: ContentResolver?,
     entry: Entry,
     width: Int,
     height: Int,
-    openStream: (suspend (Entry) -> InputStream)? = null
+    openStream: (suspend (Entry) -> InputStream)?,
+    onRemoteProgress: (Int) -> Unit
 ): DecodedVisual = withContext(Dispatchers.IO) {
-    coroutineContext.ensureActive()
-    val localFile = if (openStream == null && entry.uri.scheme == "file") {
-        java.io.File(requireNotNull(entry.uri.path))
-    } else null
-    if (openStream == null && Build.VERSION.SDK_INT >= 28) {
-        val source = if (localFile != null) ImageDecoder.createSource(localFile)
-        else ImageDecoder.createSource(checkNotNull(resolver), entry.uri)
-        return@withContext decodeSourceVisual(source, width, height)
+    val jobContext = coroutineContext
+    jobContext.ensureActive()
+    val imageCache = File(context.cacheDir, "remote-images")
+    fun decodeFile(file: File): DecodedVisual = withPngPreview(
+        file, imageCache, checkCancelled = { jobContext.ensureActive() }
+    ) { source ->
+        if (Build.VERSION.SDK_INT >= 28) {
+            decodeSourceVisual(ImageDecoder.createSource(source), width, height)
+        } else {
+            DecodedVisual.Static(decodeSampledStream({ source.inputStream() }, width, height))
+        }
     }
-
-    val stream = when {
-        openStream != null -> openStream(entry)
-        localFile != null -> localFile.inputStream()
-        else -> checkNotNull(checkNotNull(resolver).openInputStream(entry.uri))
+    if (openStream != null) {
+        val expectedSize = entry.size.takeIf { it >= 0 }
+        return@withContext withStagedImage(
+            imageCache, expectedSize, { openStream(entry) },
+            onBytesWritten = { bytes ->
+                if (expectedSize != null && expectedSize > 0) {
+                    // Report in five-point increments, not on every read buffer.
+                    val progress = (20.0 * bytes / expectedSize).toInt().coerceIn(0, 19) * 5
+                    onRemoteProgress(progress)
+                }
+            }
+        ) { file ->
+            onRemoteProgress(100)
+            decodeFile(file)
+        }
     }
-    val bytes = stream.use { readBoundedImageBytes(it) { coroutineContext.ensureActive() } }
-    coroutineContext.ensureActive()
+    if (entry.uri.scheme == "file") return@withContext decodeFile(File(requireNotNull(entry.uri.path)))
+    val content = checkNotNull(resolver)
     if (Build.VERSION.SDK_INT >= 28) {
-        decodeSourceVisual(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)), width, height)
+        decodeSourceVisual(ImageDecoder.createSource(content, entry.uri), width, height)
     } else {
-        DecodedVisual.Static(decodeSampledBytes(bytes, width, height))
+        DecodedVisual.Static(decodeSampledStream({ checkNotNull(content.openInputStream(entry.uri)) }, width, height))
     }
 }
 
@@ -254,17 +246,31 @@ internal fun ImageViewer(
                 } else false
             }
     ) {
+        val context = LocalContext.current
         val density = LocalDensity.current
         val width = with(density) { maxWidth.roundToPx() }.coerceIn(1, 3840)
         val height = with(density) { maxHeight.roundToPx() }.coerceIn(1, 2160)
         var visual by remember(current.uri) { mutableStateOf<DecodedVisual?>(null) }
         var error by remember(current.uri) { mutableStateOf<String?>(null) }
+        var remoteProgress by remember(current.uri, width, height) { mutableIntStateOf(0) }
+        val cacheSpaceMessage = stringResource(R.string.image_cache_space)
+        val openFailedMessage = stringResource(R.string.image_open_failed)
+        val networkFailedMessage = stringResource(R.string.image_remote_read_failed)
         LaunchedEffect(current.uri, width, height) {
             visual = null
             error = null
-            try { visual = decode(resolver, current, width, height, openStream) }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.localizedMessage ?: "Cannot decode image" }
+            remoteProgress = 0
+            try {
+                visual = decode(context, resolver, current, width, height, openStream) { progress ->
+                    if (remoteProgress != progress) remoteProgress = progress
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: ImageCacheSpaceException) {
+                error = cacheSpaceMessage
+            } catch (_: Exception) {
+                error = if (openStream != null && remoteProgress < 100) networkFailedMessage else openFailedMessage
+            }
         }
         LifecycleStartEffect(visual) {
             val anim = (visual as? DecodedVisual.Animated)?.drawable
@@ -348,7 +354,15 @@ internal fun ImageViewer(
                     onRelease = { view -> view.setImageDrawable(null) },
                     modifier = transformModifier
                 )
-                null -> Text(error ?: stringResource(R.string.viewer_loading_image), color = colors.onSurface)
+                null -> Text(
+                    error ?: when {
+                        openStream == null -> stringResource(R.string.viewer_loading_image)
+                        remoteProgress == 100 -> stringResource(R.string.image_remote_decoding)
+                        current.size > 0 -> stringResource(R.string.image_remote_progress, remoteProgress)
+                        else -> stringResource(R.string.image_remote_reading)
+                    },
+                    color = colors.onSurface
+                )
             }
         }
 

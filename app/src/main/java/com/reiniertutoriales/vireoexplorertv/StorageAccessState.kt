@@ -16,3 +16,7 @@ internal enum class StorageAccessState {
         }
     }
 }
+
+/** A SAF grant on a child folder must never be presented as the whole primary volume. */
+internal fun isPrimaryStorageTree(authority: String?, documentId: String): Boolean =
+    authority == "com.android.externalstorage.documents" && documentId.equals("primary:", ignoreCase = true)

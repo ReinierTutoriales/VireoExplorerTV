@@ -1,7 +1,9 @@
+from pathlib import Path
 import subprocess
 import unittest
-from unittest.mock import patch
-from tv_runtime import Tv, initial_install
+from xml.etree import ElementTree as ET
+from unittest.mock import Mock, call, create_autospec, patch
+from tv_runtime import Tv, cleanup_review, initial_install, return_from_local_copy, smb
 
 
 class SetupTests(unittest.TestCase):
@@ -95,3 +97,71 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(result.exception.code, 75)
         install.assert_called_once_with("hierarchy.apk")
         command.assert_any_call("shell", "settings", "delete", "global", "verifier_verify_adb_installs")
+
+    def test_cleanup_review_reopens_confirmation_with_remote_after_rescan(self):
+        tv = create_autospec(Tv, instance=True)
+        tv.tree.return_value = ET.fromstring(
+            '<hierarchy><node focused="true"><node text="000-vireo-review.tmp"/></node></hierarchy>'
+        )
+        tv.adb.side_effect = ["", "disposable", "", "keep-new!!", "keep-new!!",
+                              "000-vireo-keep.txt", "keep"]
+
+        def find(predicate, label, **kwargs):
+            if label != "cleanup result":
+                return
+            earlier = ET.Element("node", text="Deleted size: 0 B (0 deleted, 1 failed)")
+            completed = ET.Element("node", text="Deleted size: 10 B (1 deleted, 1 failed)")
+            self.assertFalse(predicate(earlier), "The initial rejection is not the second outcome")
+            self.assertTrue(predicate(completed), "The fresh deletion summary must be accepted")
+            return completed
+
+        tv.find.side_effect = find
+        cleanup_review(tv)
+
+        self.assertEqual(tv.text.call_args_list.count(call("Cancel", focused=True)), 3)
+        self.assertEqual(tv.text.call_args_list.count(call("Delete", focused=True)), 2)
+        self.assertEqual(tv.key.call_args_list.count(call("DPAD_RIGHT")), 2)
+        self.assertEqual(tv.select.call_args_list.count(call("Cleanup (1)", strict=True)), 2)
+        self.assertEqual(tv.adb.call_args_list[-2:], [
+            call("shell", "ls", "-1a", "/sdcard"),
+            call("shell", "cat", "/sdcard/000-vireo-keep.txt"),
+        ])
+
+    def test_smb_clipboard_waits_for_each_screen_after_back(self):
+        def screen(*labels):
+            root = ET.Element("hierarchy")
+            for label in labels:
+                ET.SubElement(root, "node", text=label)
+            return root
+
+        tv = Tv("emulator-5554")
+        screens = iter((
+            screen("Copy"),
+            screen("write-fixtures", "clip.txt", "Copy: clip.txt"),
+            screen("write-fixtures", "clip.txt", "Copy: clip.txt"),
+            screen("Internal", "write-fixtures", "Copy: clip.txt"),
+            screen("Internal", "write-fixtures", "Copy: clip.txt"),
+            screen("Local network"),
+        ))
+        with patch.object(tv, "tree", side_effect=screens) as tree, patch.object(tv, "key") as key, \
+                patch("tv_runtime.time.sleep"):
+            return_from_local_copy(tv, "write-fixtures", "clip.txt")
+        self.assertEqual(tree.call_count, 6)
+        self.assertEqual([call.args for call in key.call_args_list], [("BACK",), ("BACK",)])
+
+    def test_smb_download_revokes_all_files_before_android_launch(self):
+        tv = Mock(spec=Tv)
+        tv.adb.side_effect = ["Success", "36", "Vireo SMB fixture\n"]
+        tv.find.return_value = {"text": "Saved & verified in Downloads: vireo-smb-fixture.txt"}
+
+        def set_access(allowed):
+            self.assertFalse(allowed)
+            self.assertFalse(tv.launch.called, "Changing all-files access while running kills the app")
+
+        tv.storage_access.side_effect = set_access
+        with patch.multiple("tv_runtime", media_playback=Mock(), video_playback=Mock(),
+                            multitrack_playback=Mock(), image_viewing=Mock()):
+            smb(tv, "release.apk", "release", "test-user", "test-password", Path("."))
+        tv.storage_access.assert_called_once_with(False)
+        tv.select.assert_any_call("vireo-smb-fixture.txt", long=True, strict=True)
+        tv.select.assert_any_call("Save to Downloads", strict=True)

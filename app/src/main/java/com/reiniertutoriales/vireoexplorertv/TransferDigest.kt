@@ -29,3 +29,31 @@ internal suspend fun transferDigest(input: InputStream, output: OutputStream? = 
     check(expected == null || total == expected) { "Incomplete transfer" }
     return TransferDigest(total, digest.digest())
 }
+
+/** The caller owns a new destination. Drop it on failure and publish only after rereading it. */
+internal suspend fun publishVerifiedTransfer(
+    expected: Long?,
+    openSource: () -> InputStream,
+    openTarget: () -> OutputStream,
+    readTarget: () -> InputStream,
+    progress: (Long) -> Unit = {},
+    publish: () -> Unit = {},
+    discard: () -> Unit,
+) {
+    try {
+        val copied = openSource().use { input ->
+            openTarget().use { output -> transferDigest(input, output, expected, progress) }
+        }
+        val verified = readTarget().use { transferDigest(it, expected = copied.bytes) }
+        check(copied.matches(verified)) { "Destination verification failed" }
+        coroutineContext.ensureActive()
+        publish()
+    } catch (failure: Exception) {
+        try {
+            discard()
+        } catch (cleanup: Exception) {
+            if (cleanup !== failure) failure.addSuppressed(cleanup)
+        }
+        throw failure
+    }
+}

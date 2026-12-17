@@ -2,7 +2,6 @@ package com.reiniertutoriales.vireoexplorertv
 
 import android.app.Application
 import android.os.Build
-import android.os.Environment
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,6 +28,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -40,6 +40,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.tv.material3.*
 import com.hierynomus.msdtyp.AccessMask
+import com.hierynomus.mserref.NtStatus
+import com.hierynomus.mssmb2.SMBApiException
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
 import com.hierynomus.mssmb2.SMB2ShareAccess
@@ -47,29 +49,33 @@ import com.hierynomus.smbj.share.DiskShare
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.util.EnumSet
 import java.util.Locale
 
-internal class SmbEndpoint(val host: String, val share: String, val user: String, val domain: String, val password: CharArray)
+internal class SmbEndpoint(
+    val host: String, val share: String, val user: String, val domain: String, val password: CharArray,
+    val port: Int = DEFAULT_SMB_PORT, val network: android.net.Network? = null,
+)
 internal data class SmbEntry(val name: String, val directory: Boolean, val bytes: Long)
 
 private suspend fun <T> withSmbShare(session: SmbShareSession, operation: suspend (DiskShare) -> T): T =
     session.executeSuspend(block = operation)
 
-internal fun formatSmbUriAuthority(host: String): String {
-    val clean = host.substringBefore('%')
-    return if (':' in clean && !clean.startsWith('[')) "[$clean]" else clean
-}
+private const val SMB_LIST_LIMIT = 5000
 
-private suspend fun listSmb(session: SmbShareSession, path: String): List<SmbEntry> = session.executeSuspend(retryReadOnly = true) { share ->
-    share.list(path).asSequence().filter { it.fileName != "." && it.fileName != ".." }
-        .take(5001).map { SmbEntry(it.fileName, it.fileAttributes and 16L != 0L, it.endOfFile) }
-        .toList().also { check(it.size <= 5000) { "Directory limit exceeded" } }
-        .sortedWith(compareByDescending<SmbEntry> { it.directory }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.name })
-}
+private suspend fun listSmb(session: SmbShareSession, path: String): SmbListing<SmbEntry> =
+    session.executeSuspend(retryReadOnly = true) { share ->
+        val operation = currentCoroutineContext()
+        share.openDirectory(path, EnumSet.of(AccessMask.FILE_LIST_DIRECTORY), null,
+            SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN, null).use { dir ->
+            val listing = readSmbListing(dir.iterator(), SMB_LIST_LIMIT, { operation.ensureActive() }) {
+                if (it.fileName == "." || it.fileName == "..") null
+                else SmbEntry(it.fileName, it.fileAttributes and 16L != 0L, it.endOfFile)
+            }
+            listing.copy(items = listing.items.sortedWith(compareByDescending<SmbEntry> { it.directory }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.name }))
+        }
+    }
 
 private suspend fun downloadSmb(
     session: SmbShareSession,
@@ -100,36 +106,47 @@ private suspend fun downloadSmbToLocalDownloads(
     session: SmbShareSession,
     path: String,
     entry: SmbEntry,
-    progress: (Long) -> Unit = {}
+    context: android.content.Context,
+    progress: (Long) -> Unit,
 ): String = withSmbShare(session) { share ->
-    require(entry.bytes >= 0)
-    val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-    check(downloadsDir.isDirectory || downloadsDir.mkdirs()) { "Downloads folder unavailable" }
-    val existing = downloadsDir.list().orEmpty().mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
-    val targetName = checkNotNull(resolveConflictInSet(entry.name, false, existing, ConflictPolicy.KEEP_BOTH))
-    val targetFile = File(downloadsDir, targetName)
-    var verified = false
-    try {
-        val source = share.openFile(
-            path,
-            EnumSet.of(AccessMask.GENERIC_READ),
-            null,
-            EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
-            SMB2CreateDisposition.FILE_OPEN,
-            EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)
-        ).use { file ->
-            file.inputStream.use { input ->
-                FileOutputStream(targetFile, false).use { output ->
-                    transferDigest(input, output, entry.bytes, progress)
+    share.openFile(path, EnumSet.of(AccessMask.GENERIC_READ), null,
+        EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ), SMB2CreateDisposition.FILE_OPEN,
+        EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)).use { file ->
+        saveVerifiedDownload(context, entry.name, mediaMime(entry.name), entry.bytes,
+            openSource = { file.inputStream }, progress = progress)
+    }
+}
+
+/** A verified upload becomes visible under its final name in one server-side rename. */
+private suspend fun writeSmbFile(
+    share: DiskShare,
+    folder: List<String>,
+    name: String,
+    expected: Long?,
+    openSource: () -> java.io.InputStream,
+    progress: (Long) -> Unit,
+) {
+    require(validSmbName(name))
+    val path = (folder + name).joinToString("\\")
+    val temporary = (folder + ".vireo-${java.util.UUID.randomUUID()}.part").joinToString("\\")
+    share.openFile(temporary, EnumSet.of(AccessMask.GENERIC_READ, AccessMask.GENERIC_WRITE, AccessMask.DELETE),
+        null, EnumSet.noneOf(SMB2ShareAccess::class.java), SMB2CreateDisposition.FILE_CREATE,
+        EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)).use { file ->
+        var stillTemporary = true
+        publishVerifiedTransfer(expected, openSource, { file.outputStream }, { file.inputStream }, progress,
+            publish = {
+                // A lost rename reply does not prove the file still has its temporary name.
+                // Never mark a possibly published file for deletion through its handle.
+                stillTemporary = false
+                try {
+                    file.rename(path, false)
+                } catch (rejected: SMBApiException) {
+                    stillTemporary = rejected.statusCode == NtStatus.STATUS_OBJECT_NAME_COLLISION.value ||
+                        rejected.statusCode == NtStatus.STATUS_ACCESS_DENIED.value
+                    throw rejected
                 }
-            }
-        }
-        val destDigest = FileInputStream(targetFile).use { transferDigest(it, expected = entry.bytes) }
-        check(source.matches(destDigest)) { "Destination verification failed" }
-        verified = true
-        targetName
-    } finally {
-        if (!verified) targetFile.delete()
+            },
+            discard = { if (stillTemporary) file.deleteOnClose() })
     }
 }
 
@@ -138,34 +155,10 @@ private suspend fun uploadLocalEntryToSmb(
     folder: List<String>,
     storage: Storage,
     entry: Entry,
-    progress: (Long) -> Unit = {}
+    progress: (Long) -> Unit = {},
 ) = withSmbShare(session) { share ->
-    require(!entry.directory && validSmbName(entry.name))
-    val path = (folder + entry.name).joinToString("\\")
-    val expected = entry.size.takeIf { it >= 0L }
-    val original = share.openFile(
-        path,
-        EnumSet.of(AccessMask.GENERIC_WRITE),
-        null,
-        EnumSet.noneOf(SMB2ShareAccess::class.java),
-        SMB2CreateDisposition.FILE_CREATE,
-        EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)
-    ).use { file ->
-        storage.openInput(entry.uri).use { input ->
-            file.outputStream.use { output -> transferDigest(input, output, expected, progress) }
-        }
-    }
-    val verified = share.openFile(
-        path,
-        EnumSet.of(AccessMask.GENERIC_READ),
-        null,
-        EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
-        SMB2CreateDisposition.FILE_OPEN,
-        EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)
-    ).use { file ->
-        file.inputStream.use { transferDigest(it, expected = original.bytes) }
-    }
-    check(original.matches(verified)) { "Remote verification failed" }
+    require(!entry.directory)
+    writeSmbFile(share, folder, entry.name, entry.size.takeIf { it >= 0L }, { storage.openInput(entry.uri) }, progress)
 }
 
 private suspend fun uploadSmb(
@@ -173,37 +166,13 @@ private suspend fun uploadSmb(
     folder: List<String>,
     resolver: android.content.ContentResolver,
     source: android.net.Uri,
-    progress: (Long) -> Unit = {}
+    progress: (Long) -> Unit = {},
 ) = withSmbShare(session) { share ->
     val name = checkNotNull(resolver.query(source, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)).use {
         check(it.moveToFirst())
         it.getString(0)
     }
-    require(validSmbName(name))
-    val path = (folder + name).joinToString("\\")
-    val original = share.openFile(
-        path,
-        EnumSet.of(AccessMask.GENERIC_WRITE),
-        null,
-        EnumSet.noneOf(SMB2ShareAccess::class.java),
-        SMB2CreateDisposition.FILE_CREATE,
-        EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)
-    ).use { file ->
-        checkNotNull(resolver.openInputStream(source)).use { input ->
-            file.outputStream.use { output -> transferDigest(input, output, progress = progress) }
-        }
-    }
-    val verified = share.openFile(
-        path,
-        EnumSet.of(AccessMask.GENERIC_READ),
-        null,
-        EnumSet.of(SMB2ShareAccess.FILE_SHARE_READ),
-        SMB2CreateDisposition.FILE_OPEN,
-        EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)
-    ).use { file ->
-        file.inputStream.use { transferDigest(it, expected = original.bytes) }
-    }
-    check(original.matches(verified)) { "Remote verification failed" }
+    writeSmbFile(share, folder, name, null, { checkNotNull(resolver.openInputStream(source)) }, progress)
 }
 
 internal fun validSmbName(name: String): Boolean =
@@ -265,6 +234,7 @@ internal class SmbModel(application: Application) : AndroidViewModel(application
         private set
     var path by mutableStateOf<List<String>>(emptyList())
     var entries by mutableStateOf<List<SmbEntry>>(emptyList())
+    var listingTruncated by mutableStateOf(false)
     var error by mutableStateOf<String?>(null)
     var status by mutableStateOf<String?>(null)
     var loading by mutableStateOf(false)
@@ -328,12 +298,14 @@ internal fun SmbBrowser(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     val scope = smbModel.viewModelScope
     var credentialBusy by remember { mutableStateOf(false) }
     var discovering by remember { mutableStateOf(false) }
     var services by remember { mutableStateOf<List<SmbService>>(emptyList()) }
     var discoveredHost by remember { mutableStateOf("") }
+    var pickedService by remember { mutableStateOf<PickedSmbService?>(null) }
     var resolving by remember { mutableStateOf(false) }
 
     var showConnectDialog by remember { mutableStateOf(false) }
@@ -443,10 +415,10 @@ internal fun SmbBrowser(
                     uploadSmb(activeSession, folder, context.contentResolver, uri, smbModel::reportProgress)
                     smbModel.status = "Upload completed and verified (SHA-256)"
                 } catch (e: CancellationException) {
-                    smbModel.status = "Upload cancelled; a partial remote file may remain"
+                    smbModel.status = resources.getString(R.string.smb_upload_cancelled)
                     throw e
                 } catch (_: Exception) {
-                    smbModel.status = "Upload failed (existing file, access or connection)"
+                    smbModel.status = resources.getString(R.string.smb_upload_failed)
                 } finally {
                     smbModel.transferJob = null
                     smbModel.refresh++
@@ -467,23 +439,28 @@ internal fun SmbBrowser(
 
     LaunchedEffect(activeSession, path, smbModel.refresh) {
         smbModel.entries = emptyList()
+        smbModel.listingTruncated = false
         smbModel.error = null
         if (activeSession != null) {
             smbModel.loading = true
             try {
-                smbModel.entries = listSmb(activeSession, path.joinToString("\\"))
+                val listing = listSmb(activeSession, path.joinToString("\\"))
+                smbModel.entries = listing.items
+                smbModel.listingTruncated = listing.truncated
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                smbModel.error = "SMB connection or access failed"
+                smbModel.error = if (server?.network != null) resources.getString(R.string.smb_scoped_reconnect)
+                else resources.getString(R.string.smb_connection_failed)
             } finally {
                 smbModel.loading = false
             }
         }
     }
 
-    fun remoteUri(host: String, share: String, remotePath: String) =
-        android.net.Uri.Builder().scheme("smb").encodedAuthority(formatSmbUriAuthority(host)).appendPath(share).appendPath(remotePath).build()
+    fun remoteUri(server: SmbEndpoint, remotePath: String) =
+        android.net.Uri.Builder().scheme("smb").encodedAuthority(formatSmbUriAuthority(server.host, server.port))
+            .appendPath(server.share).appendPath(remotePath).build()
 
     val media = playback
     if (media != null && server != null && activeSession != null) {
@@ -493,16 +470,16 @@ internal fun SmbBrowser(
                     mediaMime(item.name).let { it.startsWith("video/") || it.startsWith("audio/") }
             }.map { item ->
                 val rPath = (path + item.name).joinToString("\\")
-                Entry(remoteUri(server.host, server.share, rPath), item.name, mediaMime(item.name), item.bytes, 0) to rPath
+                Entry(remoteUri(server, rPath), item.name, mediaMime(item.name), item.bytes, 0) to rPath
             }
         }
         val remoteSubtitleEntries = remember(server, entries, path) {
             entries.filter { !it.directory && subtitleMimeForName(it.name) != null && validSmbName(it.name) }.map { item ->
                 val rPath = (path + item.name).joinToString("\\")
-                Entry(remoteUri(server.host, server.share, rPath), item.name, subtitleMimeForName(item.name)!!, item.bytes, 0) to rPath
+                Entry(remoteUri(server, rPath), item.name, subtitleMimeForName(item.name)!!, item.bytes, 0) to rPath
             }
         }
-        val uri = remoteUri(server.host, server.share, media.first)
+        val uri = remoteUri(server, media.first)
         val mime = mediaMime(media.second.name)
         val factory = remember(activeSession, uri, media.first, remotePlayableSiblings, remoteSubtitleEntries) {
             val allowed = buildMap {
@@ -532,12 +509,12 @@ internal fun SmbBrowser(
             visibleEntries.filter { !it.directory && mediaMime(it.name).startsWith("image/") && validSmbName(it.name) }
                 .map { item ->
                     val remotePath = (path + item.name).joinToString("\\")
-                    val uri = remoteUri(server.host, server.share, remotePath)
+                    val uri = remoteUri(server, remotePath)
                     Entry(uri, item.name, mediaMime(item.name), item.bytes, 0) to remotePath
                 }
         }
         val siblings = remember(imageSiblings) { imageSiblings.map { it.first } }
-        val targetUri = remoteUri(server.host, server.share, imageTarget.first)
+        val targetUri = remoteUri(server, imageTarget.first)
         val targetEntry = Entry(targetUri, imageTarget.second.name, mediaMime(imageTarget.second.name), imageTarget.second.bytes, 0)
         val imagePaths = remember(imageSiblings, targetUri, imageTarget.first) {
             imageSiblings.associate { it.first.uri to it.second } + (targetUri to imageTarget.first)
@@ -548,10 +525,7 @@ internal fun SmbBrowser(
             siblings = siblings,
             slideshowSeconds = settings.slideshowSeconds,
             openStream = { item ->
-                androidx.media3.datasource.DataSourceInputStream(
-                    SmbDataSource(activeSession, imagePaths),
-                    androidx.media3.datasource.DataSpec(item.uri)
-                )
+                activeSession.openReadOnlyStream(checkNotNull(imagePaths[item.uri]))
             },
             onClose = { returnName = imageTarget.second.name; imageViewing = null }
         )
@@ -560,7 +534,7 @@ internal fun SmbBrowser(
 
     val textTarget = textViewing
     if (textTarget != null && server != null && activeSession != null) {
-        val targetUri = remoteUri(server.host, server.share, textTarget.first)
+        val targetUri = remoteUri(server, textTarget.first)
         val targetEntry = Entry(targetUri, textTarget.second.name, inferFileMime(textTarget.second.name), textTarget.second.bytes, 0)
         TextViewer(
             entry = targetEntry,
@@ -578,15 +552,18 @@ internal fun SmbBrowser(
     if (showConnectDialog) {
         SmbConnectDialog(
             initialHost = discoveredHost,
+            pickedService = pickedService,
             onConnect = { newEndpoint ->
                 showConnectDialog = false
-                withLanPermission {
+                pickedService = null
+                val connect = {
                     returnName = null
                     discovering = false
                     smbModel.connect(newEndpoint)
                 }
+                if (newEndpoint.network != null) connect() else withLanPermission(connect)
             },
-            onDismiss = { showConnectDialog = false }
+            onDismiss = { showConnectDialog = false; pickedService = null }
         )
     }
 
@@ -628,7 +605,7 @@ internal fun SmbBrowser(
         smbModel.reportProgress(0L)
         smbModel.transferJob = scope.launch {
             try {
-                val savedName = downloadSmbToLocalDownloads(sess, remotePath, entry, smbModel::reportProgress)
+                val savedName = downloadSmbToLocalDownloads(sess, remotePath, entry, context, smbModel::reportProgress)
                 smbModel.status = String.format(savedToDownloadsTemplate, savedName)
                 explorerModel.revision++
             } catch (e: CancellationException) {
@@ -651,7 +628,7 @@ internal fun SmbBrowser(
         val viewableImage = !selectedSmbItem.directory && mime.startsWith("image/")
         val viewableText = !selectedSmbItem.directory && isTextViewable(selectedSmbItem.name)
         val canDownload = !selectedSmbItem.directory && !loading && transfer == null && pending == null && selectedSmbItem.bytes >= 0
-        val directWritable = hasDirectStorageWriteAccess(context)
+        val downloadsAvailable = canSaveToDownloads(context)
         LaunchedEffect(selectedSmbItem.name) { actionFocus.requestFocus() }
         Dialog(onDismissRequest = { actionTarget = null }) {
             Surface(
@@ -686,7 +663,7 @@ internal fun SmbBrowser(
                                 }
                             }) { Text(stringResource(R.string.explorer_action_open)) }
                         }
-                        if (!selectedSmbItem.directory && directWritable) {
+                        if (!selectedSmbItem.directory && downloadsAvailable) {
                             VireoButton(
                                 text = stringResource(R.string.smb_copy_to_clipboard),
                                 icon = R.drawable.symbol_download,
@@ -708,7 +685,7 @@ internal fun SmbBrowser(
                                     try { destination.launch(selectedSmbItem.name) }
                                     catch (_: Exception) {
                                         pending = null
-                                        if (directWritable) saveDirectToDownloads(remotePath, selectedSmbItem)
+                                        if (downloadsAvailable) saveDirectToDownloads(remotePath, selectedSmbItem)
                                         else smbModel.status = "System destination picker unavailable"
                                     }
                                 }
@@ -839,19 +816,22 @@ internal fun SmbBrowser(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        server?.let { (listOf(it.host, it.share) + path).joinToString(" / ") }
-                            ?: stringResource(R.string.smb_subtitle_disconnected),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (server == null || path.isNotEmpty()) {
+                        Text(
+                            server?.let { (listOf(it.host, it.share) + path.dropLast(1)).joinToString(" / ") }
+                                ?: stringResource(R.string.smb_subtitle_disconnected),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 if (server != null) {
                     IconButton(enabled = !loading, onClick = { showSearchDialog = true }) {
                         ExplorerIcon(R.drawable.symbol_search, description = stringResource(R.string.explorer_search))
                     }
+                    ExplorerLayoutButton(settings.grid, !loading && transfer == null, onToggleGrid)
                 } else if (smbModel.savedShares.isNotEmpty()) {
                     ExplorerOption(
                         selected = false,
@@ -902,7 +882,7 @@ internal fun SmbBrowser(
                                         smbModel.status = "Upload cancelled"
                                         throw e
                                     } catch (_: Exception) {
-                                        smbModel.status = "Upload failed (existing file, access or connection)"
+                                        smbModel.status = resources.getString(R.string.smb_upload_failed)
                                     } finally {
                                         smbModel.transferJob = null
                                         smbModel.refresh++
@@ -934,14 +914,6 @@ internal fun SmbBrowser(
                         Text(stringResource(R.string.smb_upload))
                     }
                     ExplorerOption(
-                        selected = settings.grid,
-                        enabled = !loading,
-                        onClick = onToggleGrid,
-                        leadingIcon = { ExplorerIcon(if (settings.grid) R.drawable.symbol_grid_view else R.drawable.symbol_view_list) }
-                    ) {
-                        Text(stringResource(if (settings.grid) R.string.explorer_grid else R.string.explorer_list))
-                    }
-                    ExplorerOption(
                         selected = false,
                         enabled = !loading,
                         onClick = onNextSort,
@@ -953,7 +925,8 @@ internal fun SmbBrowser(
                         selected = false,
                         enabled = !loading && transfer == null && !credentialBusy,
                         onClick = {
-                            val snapshot = SmbEndpoint(server.host, server.share, server.user, server.domain, server.password.copyOf())
+                            val snapshot = SmbEndpoint(server.host, server.share, server.user, server.domain,
+                                server.password.copyOf(), server.port)
                             credentialBusy = true
                             scope.launch {
                                 try {
@@ -998,6 +971,10 @@ internal fun SmbBrowser(
 
             smbModel.status?.let { Text(it, color = colors.primary, style = MaterialTheme.typography.bodyMedium) }
             smbModel.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
+            if (smbModel.listingTruncated) {
+                Text(stringResource(R.string.smb_listing_truncated, SMB_LIST_LIMIT),
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
             if (transfer != null) {
                 val transferredBytes by smbModel.progress.collectAsStateWithLifecycle()
                 Row(
@@ -1110,12 +1087,16 @@ internal fun SmbBrowser(
                                         resolving = true
                                         scope.launch {
                                             try {
-                                                discoveredHost = pickSmbServerViaSystem(context)
+                                                val selection = withTimeout(120_000) { pickSmbServerViaSystem(context) }
+                                                pickedService = selection
+                                                discoveredHost = selection.host
                                                 showConnectDialog = true
+                                            } catch (_: TimeoutCancellationException) {
+                                                smbModel.status = resources.getString(R.string.smb_picker_unavailable)
                                             } catch (e: CancellationException) {
                                                 throw e
                                             } catch (_: Exception) {
-                                                smbModel.status = "System server picker closed or unavailable"
+                                                smbModel.status = resources.getString(R.string.smb_picker_unavailable)
                                             } finally {
                                                 resolving = false
                                             }
@@ -1306,7 +1287,7 @@ internal fun SmbBrowser(
                         .takeIf { !entry.directory && it.length in 1..8 }.orEmpty()
 
                     fun downloadFallback() {
-                        if (hasDirectStorageWriteAccess(context)) {
+                        if (canSaveToDownloads(context)) {
                             saveDirectToDownloads(remotePath, entry)
                         } else {
                             pending = remotePath to entry
@@ -1390,6 +1371,7 @@ internal fun SmbBrowser(
 @Composable
 private fun SmbConnectDialog(
     initialHost: String,
+    pickedService: PickedSmbService?,
     onConnect: (SmbEndpoint) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1423,13 +1405,16 @@ private fun SmbConnectDialog(
                 val pwdSeq = passwordState.text
                 val chars = CharArray(pwdSeq.length) { pwdSeq[it] }
                 passwordState.clearText()
+                val route = pickedService?.takeIf { it.host == cleanHost }
                 onConnect(
                     SmbEndpoint(
                         cleanHost,
                         cleanShare,
                         userState.text.toString(),
                         domainState.text.toString(),
-                        chars
+                        chars,
+                        port = route?.port ?: DEFAULT_SMB_PORT,
+                        network = route?.network,
                     )
                 )
             }

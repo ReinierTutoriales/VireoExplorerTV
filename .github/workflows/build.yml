@@ -101,6 +101,7 @@ jobs:
             arch: x86_64
     env:
       VIREO_TEST_SMB_PASSWORD: VireoCIOnly42
+      VIREO_SMB_WRITE_DIR: /tmp/vireo-ci-smb-write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -122,7 +123,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install --no-install-recommends -y samba ffmpeg
           sudo systemctl stop smbd || true
-          mkdir -p /tmp/vireo-ci-smb
+          mkdir -p /tmp/vireo-ci-smb "$VIREO_SMB_WRITE_DIR"
           printf 'Vireo SMB fixture\n' > /tmp/vireo-ci-smb/vireo-smb-fixture.txt
           python3 - <<'PY'
           import math, struct, wave
@@ -138,6 +139,9 @@ jobs:
           printf '1\n00:00:00,000 --> 00:00:39,000\nVireo subtitle fixture\n' > /tmp/vireo-ci-smb/vireo-video.srt
           # Exercise a distinct container, AAC audio and embedded subtitles using the native stack.
           ffmpeg -hide_banner -loglevel error -y -i /tmp/vireo-ci-smb/vireo-video.mp4 -i /tmp/vireo-ci-smb/vireo-playback.wav -i /tmp/vireo-ci-smb/vireo-video.srt -map 0:v -map 1:a -map 2:s -c:v copy -c:a aac -c:s srt -metadata:s:s:0 language=eng /tmp/vireo-ci-smb/vireo-multitrack.mkv
+          if [[ "${{ matrix.api }}" == "36" ]]; then
+            python3 tests/large_media_fixtures.py /tmp/vireo-ci-smb
+          fi
           chmod 755 /tmp/vireo-ci-smb
           cat > /tmp/vireo-ci-smb.conf <<'CONFIG'
           [global]
@@ -152,6 +156,10 @@ jobs:
           path = /tmp/vireo-ci-smb
           guest ok = no
           read only = yes
+          [vireowrite]
+          path = /tmp/vireo-ci-smb-write
+          guest ok = no
+          read only = no
           CONFIG
           printf '%s\n%s\n' "$VIREO_TEST_SMB_PASSWORD" "$VIREO_TEST_SMB_PASSWORD" |
             sudo smbpasswd -c /tmp/vireo-ci-smb.conf -s -a "$(id -un)"

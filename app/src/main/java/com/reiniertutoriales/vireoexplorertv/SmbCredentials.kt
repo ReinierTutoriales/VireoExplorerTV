@@ -9,7 +9,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.KeyStore
-import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -42,8 +41,11 @@ internal class SmbCredentials(context: Context) {
         }.generateKey()
     }
 
-    private fun serverId(host: String, share: String, user: String): String =
-        "${host.lowercase(Locale.ROOT)}/${share.lowercase(Locale.ROOT)}@${user.lowercase(Locale.ROOT)}"
+    private fun savedPort(obj: JSONObject): Int =
+        obj.optInt("port", DEFAULT_SMB_PORT).takeIf { it in 1..65535 } ?: DEFAULT_SMB_PORT
+
+    private fun serverId(obj: JSONObject): String =
+        smbProfileId(obj.getString("host"), obj.getString("share"), obj.optString("user", ""), savedPort(obj))
 
     private fun readDecryptedArray(): JSONArray {
         val encodedList = prefs.getString("servers_data", null)
@@ -108,7 +110,7 @@ internal class SmbCredentials(context: Context) {
                     val share = obj.getString("share")
                     val user = obj.optString("user", "")
                     val domain = obj.optString("domain", "")
-                    add(SavedSmbSummary(serverId(host, share, user), host, share, user, domain))
+                    add(SavedSmbSummary(serverId(obj), formatSmbUriAuthority(host, savedPort(obj)), share, user, domain))
                 }
             }
         } catch (_: Exception) {
@@ -118,11 +120,12 @@ internal class SmbCredentials(context: Context) {
 
     suspend fun save(endpoint: SmbEndpoint) = withContext(Dispatchers.IO) {
         val existing = runCatching { readDecryptedArray() }.getOrElse { JSONArray() }
-        val targetId = serverId(endpoint.host, endpoint.share, endpoint.user)
+        val targetId = smbProfileId(endpoint.host, endpoint.share, endpoint.user, endpoint.port)
         val updated = JSONArray()
         updated.put(
             JSONObject()
                 .put("host", endpoint.host)
+                .put("port", endpoint.port)
                 .put("share", endpoint.share)
                 .put("user", endpoint.user)
                 .put("domain", endpoint.domain)
@@ -131,7 +134,7 @@ internal class SmbCredentials(context: Context) {
         for (i in 0 until existing.length()) {
             if (updated.length() >= 20) break
             val item = existing.getJSONObject(i)
-            val id = serverId(item.getString("host"), item.getString("share"), item.optString("user", ""))
+            val id = serverId(item)
             if (id != targetId) updated.put(item)
         }
         writeEncryptedArray(updated)
@@ -144,7 +147,7 @@ internal class SmbCredentials(context: Context) {
             array.getJSONObject(0)
         } else {
             (0 until array.length()).map { array.getJSONObject(it) }.firstOrNull {
-                serverId(it.getString("host"), it.getString("share"), it.optString("user", "")) == id
+                serverId(it) == id
             } ?: return@withContext null
         }
         SmbEndpoint(
@@ -152,7 +155,8 @@ internal class SmbCredentials(context: Context) {
             chosen.getString("share"),
             chosen.optString("user", ""),
             chosen.optString("domain", ""),
-            chosen.optString("password", "").toCharArray()
+            chosen.optString("password", "").toCharArray(),
+            port = savedPort(chosen),
         )
     }
 
@@ -161,7 +165,7 @@ internal class SmbCredentials(context: Context) {
         val updated = JSONArray()
         for (i in 0 until array.length()) {
             val item = array.getJSONObject(i)
-            if (serverId(item.getString("host"), item.getString("share"), item.optString("user", "")) != id) {
+            if (serverId(item) != id) {
                 updated.put(item)
             }
         }

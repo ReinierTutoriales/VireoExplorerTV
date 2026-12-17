@@ -57,9 +57,7 @@ internal fun primaryDirectStorageDir(): File? {
 }
 
 private fun resolveVolumeDirectory(volume: StorageVolume): File? {
-    if (Build.VERSION.SDK_INT >= 30) {
-        volume.directory?.let { return it }
-    }
+    if (Build.VERSION.SDK_INT >= 30) return volume.directory
     if (volume.isPrimary) {
         return Environment.getExternalStorageDirectory()
     }

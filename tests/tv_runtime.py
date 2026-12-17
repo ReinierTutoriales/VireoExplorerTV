@@ -4,6 +4,7 @@ import argparse
 import base64
 import os
 import re
+import shlex
 import statistics
 import sys
 import subprocess
@@ -109,13 +110,13 @@ class Tv:
             time.sleep(0.25)
         raise AssertionError(f"No fresh instrumentation hierarchy: {last}")
 
-    def find(self, predicate, label, focused=False, timeout=None):
+    def find(self, predicate, label, focused=False, timeout=None, *, whole_tree=False):
         deadline = time.monotonic() + timeout if timeout is not None else None
         for _ in range(120 if deadline is not None else 5):
             tree = self.tree()
             scopes = [node for node in tree.iter("node") if node.get("focused") == "true"] if focused else [tree]
             for scope in scopes:
-                for node in scope.iter("node"):
+                for node in ((scope,) if whole_tree else scope.iter("node")):
                     if predicate(node):
                         return node
             if deadline is not None and time.monotonic() >= deadline:
@@ -132,11 +133,12 @@ class Tv:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
         return (x1 + x2) // 2, (y1 + y2) // 2
 
-    def select(self, label, long=False, strict=False):
+    def select(self, label, long=False, strict=False, description=False):
+        attribute = "content-desc" if description else "text"
         attempts = set()
         for _ in range(10):
             tree = self.tree()
-            target = next((node for node in tree.iter("node") if node.get("text") == label), None)
+            target = next((node for node in tree.iter("node") if node.get(attribute) == label), None)
             focused = next((node for node in tree.iter("node") if node.get("focused") == "true"), None)
             if target is None or focused is None:
                 break
@@ -158,7 +160,7 @@ class Tv:
         if long or strict:
             raise AssertionError(f"Cannot reach {label!r} using D-pad (long={long})")
         print(f"Touch fallback for {label!r}; not a D-pad pass", flush=True)
-        self.tap(self.text(label))
+        self.tap(self.find(lambda node: node.get(attribute) == label, label))
 
     def tap(self, node):
         x, y = self.center(node)
@@ -195,10 +197,8 @@ def picker_cancellation(tv):
     tv.storage_access(False)
     tv.launch()
     tv.text("Internal", focused=True)
-    tv.key("DPAD_RIGHT")
-    tv.key("DPAD_DOWN")
-    tv.text("Folders", focused=True)
     tv.key("DPAD_CENTER")
+    tv.text("Add a folder, or choose Allow access for shared storage and USB.")
     tv.select("Add folder")
     time.sleep(1)
     notices = ("Folder picker closed.", "Folder picker unavailable")
@@ -227,7 +227,19 @@ def storage_and_timing(tv, output):
     tv.screenshot(output / "folder-grid.png")
     tv.key("DPAD_CENTER")
     tv.text(FIXTURE_FILE, focused=True)
-    tv.key("DPAD_CENTER", long=True)
+    tv.key("DPAD_UP")
+    tv.select("List view", strict=True, description=True)
+    tv.text(FIXTURE_FILE, focused=True)
+    tv.screenshot(output / "folder-list.png")
+    tv.key("DPAD_UP")
+    tv.select("Grid view", strict=True, description=True)
+    tv.text(FIXTURE_FILE, focused=True)
+    tv.key("DPAD_UP")
+    tv.select("Properties", strict=True, description=True)
+    tv.text("Properties")
+    tv.key("BACK")
+    tv.find(lambda node: node.get("content-desc") == "Properties", "details toggle", focused=True)
+    tv.select(FIXTURE_FILE, long=True, strict=True)
     tv.text("Rename")
     tv.text("Delete")
     tv.key("BACK")
@@ -351,15 +363,62 @@ def cleanup_review(tv):
     tv.text("Applications")
     tv.select("Cleanup")
     tv.select("Scan storage & clean files")
-    tv.select(Path(candidate).name)
-    tv.select("Delete selected (1)")
-    tv.text("Delete selected items?")
-    tv.select("Cancel")
+    def select_candidate():
+        tv.text(Path(candidate).name)
+        tv.select("Cleanup (1)", strict=True)
+        tv.key("DPAD_DOWN")
+        tv.text(Path(candidate).name, focused=True)
+        tv.key("DPAD_CENTER")
+
+    def open_confirmation():
+        action = "Delete selected (1)"
+        tv.text(action)
+        tree = tv.tree()
+        focused = next((node for node in tree.iter("node") if node.get("focused") == "true"), None)
+        labels = {node.get("text") for node in focused.iter("node")} if focused is not None else set()
+        if Path(candidate).name in labels:
+            tv.key("DPAD_UP")
+        elif action not in labels:
+            tv.select("Cleanup (1)", strict=True)
+            tv.key("DPAD_DOWN")
+        tv.text(action, focused=True)
+        tv.key("DPAD_CENTER")
+        tv.text("Delete selected items?")
+        tv.text("Cancel", focused=True)
+
+    def confirm_with_remote():
+        tv.key("DPAD_RIGHT")
+        tv.text("Delete", focused=True)
+        tv.key("DPAD_CENTER")
+
+    select_candidate()
+    open_confirmation()
+    tv.key("DPAD_CENTER")  # The default action is Cancel.
     if tv.adb("shell", "cat", candidate).strip() != "disposable":
         raise AssertionError("Cancel changed the cleanup candidate")
-    tv.select("Delete selected (1)")
-    tv.select("Delete")
-    tv.find(lambda node: (node.get("text") or "").startswith("Freed:"), "cleanup result")
+    open_confirmation()
+    # Replace the reviewed file after the confirmation opens, with the same name and length.
+    replacement = candidate + ".replacement"
+    tv.adb("shell", f"printf 'keep-new!!' > {replacement} && mv -f {replacement} {candidate}")
+    tv.text("Delete selected items?")
+    if tv.adb("shell", "cat", candidate).strip() != "keep-new!!":
+        raise AssertionError("Replacement fixture did not reach the reviewed path")
+    confirm_with_remote()
+    tv.find(lambda n: "could not be deleted" in (n.get("text") or ""), "stale cleanup rejected", timeout=15)
+    if tv.adb("shell", "cat", candidate).strip() != "keep-new!!":
+        raise AssertionError("Cleanup deleted a replacement that was not reviewed")
+    tv.find(lambda n: n.get("text") == Path(candidate).name, "replacement scanned", timeout=20)
+    select_candidate()
+    open_confirmation()
+    confirm_with_remote()
+    completed = tv.find(
+        lambda node: re.fullmatch(r"Deleted size: .+ \((?:1 deleted, 1 failed|0 deleted, 2 failed)\)", node.get("text") or ""),
+        "cleanup result", timeout=20,
+    )
+    if not (completed.get("text") or "").endswith("(1 deleted, 1 failed)"):
+        tv.find(lambda n: n.get("text") == Path(candidate).name, "replacement after second rejection", timeout=20)
+        reasons = [n.get("text") for n in tv.tree().iter("node") if n.get("text")]
+        raise AssertionError(f"Second cleanup rejected the renewed review: {reasons}")
     if Path(candidate).name in tv.adb("shell", "ls", "-1a", "/sdcard").splitlines():
         raise AssertionError("Confirmed cleanup did not remove the selected file")
     if tv.adb("shell", "cat", protected).strip() != "keep":
@@ -550,6 +609,106 @@ def image_viewing(tv, label, output, after_smb_idle=False):
     print(f"PASS {label} image decode, zoom and return", flush=True)
 
 
+def verify_large_image(tv, output, label, *, remote=False):
+    image = "vireo-large-image.png"
+    tv.select(image, strict=True)
+    started = time.monotonic()
+    deadline = started + 60
+    previous = None
+    while True:
+        nodes = list(tv.tree().iter("node"))
+        if any(n.get("content-desc") == image for n in nodes):
+            break
+        labels = [n.get("text") for n in nodes if n.get("text")]
+        phase = next((value for value in labels if value.startswith((
+            "Reading network image", "Decoding image", "Loading image", "Could not read",
+            "Not enough free space"))), None)
+        if phase and phase != previous:
+            print(f"{label} at {time.monotonic() - started:.1f}s: {phase}", flush=True)
+            previous = phase
+        if phase and phase.startswith(("Could not read", "Not enough free space")):
+            raise AssertionError(f"{label}: {phase}")
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"{label}: no decoded PNG after 60s; last phase={previous!r}")
+        time.sleep(0.5)
+    print(f"PASS {label} PNG larger than 32 MiB ({time.monotonic() - started:.1f}s)", flush=True)
+    tv.screenshot(output / ("release-smb-large-image.png" if remote else "release-local-large-image.png"))
+    tv.select("Back", strict=True)
+    tv.text(image)
+
+
+def large_local_image(tv, fixture, output):
+    tv.storage_access(True)
+    folder = "/sdcard/000-Vireo-large-image"
+    image = Path(fixture).parent / "vireo-large-image.png"
+    tv.adb("shell", "mkdir", "-p", folder)
+    tv.adb("push", str(image), f"{folder}/{image.name}")
+    tv.launch()
+    tv.select("Internal")
+    tv.select("000-Vireo-large-image", strict=True)
+    verify_large_image(tv, output, "release local")
+
+
+def large_smb_image(tv, output):
+    verify_large_image(tv, output, "release SMB", remote=True)
+
+def probe_native_png_decoders(tv, fixture):
+    """Measure APIs separately without using the app's image viewer or SMB."""
+    test_package = "com.reiniertutoriales.vireotest"
+    fixture_dir = Path(fixture).parent
+    names = (("vireo-image.png", "png-probe-small.png"),
+             ("vireo-large-image.png", "png-probe-large.png"))
+    adb = ["adb", "-s", tv.serial]
+    for source, private_name in names:
+        command = f"run-as {test_package} sh -c 'mkdir -p files && cat > files/{private_name}'"
+        with (fixture_dir / source).open("rb") as stream:
+            subprocess.run([*adb, "shell", "-T", command], stdin=stream, check=True, timeout=45)
+
+    failures = []
+    for decoder in ("factory", "region"):
+        try:
+            result = tv.setup_command("shell", "am", "instrument", "-w", "-e", "decoder", decoder,
+                                      f"{test_package}/.PngDecodeProbe", timeout=100)
+        except subprocess.TimeoutExpired:
+            failures.append(f"{decoder} exceeded 100s")
+            tv.adb("shell", "am", "force-stop", test_package)
+            continue
+        if (f"png_probe={decoder} pixels=320x180 identical=true ms=" not in result
+                or "INSTRUMENTATION_CODE: -1" not in result):
+            failures.append(f"{decoder}: {result.strip()}")
+        else:
+            print(result.strip(), flush=True)
+    if failures:
+        raise AssertionError("; ".join(failures))
+
+
+def large_smb_video(tv, output):
+    video = "vireo-large-video.mp4"
+    tv.select(video, strict=True)
+    tv.key("MEDIA_PAUSE")
+    tv.find(lambda node: node.get("text") == "Play", "large video paused", timeout=40)
+    tv.select("Info", strict=True)
+    tv.find(lambda node: node.get("text") == "Video rendered", "large video rendered", timeout=30)
+    tv.select("Info", strict=True)
+    tv.key("MEDIA_FAST_FORWARD")
+    tv.key("MEDIA_FAST_FORWARD")
+
+    def position(node):
+        match = re.fullmatch(r"0:(\d\d) / 0:40", node.get("text") or "")
+        return int(match[1]) if match else -1
+
+    seeked = position(tv.find(lambda node: 20 <= position(node) <= 35,
+                              "seek inside media above the 5 GiB offset", timeout=30))
+    tv.key("MEDIA_PLAY")
+    time.sleep(3)
+    tv.key("MEDIA_PAUSE")
+    tv.find(lambda node: position(node) > seeked, "playback advances after large-file seek", timeout=30)
+    tv.screenshot(output / "release-smb-large-video.png")
+    tv.key("BACK")
+    tv.text(video)
+    print("PASS release SMB MP4 with video samples beyond 5 GiB, including seek", flush=True)
+
+
 def local_media(tv, fixture, output):
     tv.storage_access(True)
     tv.adb("shell", "mkdir", "-p", "/sdcard/000-Vireo-media")
@@ -567,12 +726,16 @@ def local_media(tv, fixture, output):
     image_viewing(tv, "local release", output)
 
 
-def smb(tv, fixture, variant, user, password, output):
-    tv.install(fixture)
+def open_smb_fixtures(tv, user, password, *, without_all_files=False):
+    """Connect to the read-only share from a clean app state."""
     tv.adb("shell", "pm", "clear", PACKAGE)
     api = int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip())
     if api >= 37:
         tv.adb("shell", "pm", "grant", PACKAGE, "android.permission.ACCESS_LOCAL_NETWORK")
+    if without_all_files and api >= 30:
+        # Android can kill the package when this AppOp changes. Prepare the
+        # denied state before launch so the D-pad sequence stays in the app.
+        tv.storage_access(False)
     tv.launch()
     tv.select("Local network")
     tv.select("Manual SMB connection")
@@ -581,6 +744,13 @@ def smb(tv, fixture, variant, user, password, output):
         tv.edit(index, value)
     tv.submit_smb()
     tv.text("vireo-smb-fixture.txt")
+    return api
+
+
+def smb(tv, fixture, variant, user, password, output):
+    tv.install(fixture)
+    api = open_smb_fixtures(tv, user, password, without_all_files=variant == "release")
+    check_download = variant == "release" and api >= 30
     print(f"PASS {variant} authenticated SMB directory listing", flush=True)
     tv.screenshot(output / f"{variant}-smb-grid.png")
     tv.select("vireo-smb-fixture.txt")
@@ -588,10 +758,79 @@ def smb(tv, fixture, variant, user, password, output):
     tv.key("BACK")
     tv.text("vireo-smb-fixture.txt")
     print(f"PASS {variant} SMB text viewer streaming", flush=True)
+    if check_download:
+        tv.select("vireo-smb-fixture.txt", long=True, strict=True)
+        tv.select("Save to Downloads", strict=True)
+        saved = tv.find(lambda node: (node.get("text") or "").startswith("Saved & verified in Downloads: "),
+                        "verified MediaStore download", timeout=20).get("text").split(": ", 1)[1]
+        if not re.fullmatch(r"vireo-smb-fixture(?: \(\d+\))?\.txt", saved):
+            raise AssertionError(f"Unexpected published filename: {saved!r}")
+        actual = tv.adb("shell", "cat " + shlex.quote("/sdcard/Download/" + saved))
+        if actual != "Vireo SMB fixture\n":
+            raise AssertionError("Published MediaStore download differs from the source")
+        print("PASS release SMB download without all-files access", flush=True)
     media_playback(tv, f"{variant} SMB", output)
     video_playback(tv, f"{variant} SMB", output)
     multitrack_playback(tv, f"{variant} SMB", output)
     image_viewing(tv, f"{variant} SMB", output, after_smb_idle=True)
+
+
+def run_large_smb_case(tv, user, password, output, check):
+    # Runs before debug is installed. Do not depend on the preceding case's UI.
+    open_smb_fixtures(tv, user, password, without_all_files=True)
+    check(tv, output)
+
+
+def return_from_local_copy(tv, folder, filename):
+    def has_label(root, value):
+        return any(n.get("text") == value for n in root.iter("node"))
+
+    tv.find(lambda n: n.get("text") == f"Copy: {filename}", "copy queued and action dialog closed", timeout=10)
+    tv.key("BACK")
+    tv.find(lambda root: has_label(root, folder) and not has_label(root, filename),
+            "returned to internal root", timeout=15, whole_tree=True)
+    tv.key("BACK")
+    tv.find(lambda n: n.get("text") == "Local network", "returned to explorer home", timeout=15)
+
+
+def smb_write_from_clipboard(tv, fixture, user, password, server_dir):
+    """Copy a local fixture through the app, then verify the actual bytes on Samba."""
+    tv.install(fixture)
+    tv.adb("shell", "pm", "clear", PACKAGE)
+    tv.storage_access(True)
+    api = int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip())
+    if api >= 37:
+        tv.adb("shell", "pm", "grant", PACKAGE, "android.permission.ACCESS_LOCAL_NETWORK")
+    folder = "000-Vireo-CI-smb-write"
+    name = "vireo-smb-write.txt"
+    body = "Vireo writable SMB fixture"
+    remote = server_dir / name
+    if remote.exists():
+        raise AssertionError("Writable SMB fixture must start without the destination")
+    tv.adb("shell", f"mkdir -p /sdcard/{folder}; printf '%s' '{body}' > /sdcard/{folder}/{name}")
+    tv.launch()
+    tv.select("Internal")
+    tv.select(folder)
+    tv.select(name, long=True)
+    tv.select("Copy", strict=True)
+    return_from_local_copy(tv, folder, name)
+    tv.select("Local network", strict=True)
+    tv.select("Manual SMB connection")
+    tv.text("Server host or IP")
+    for index, value in [(0, "10.0.2.2"), (1, "vireowrite"), (2, user), (4, password)]:
+        tv.edit(index, value)
+    tv.submit_smb()
+    tv.find(lambda node: (node.get("text") or "").startswith("Paste from clipboard"),
+            "clipboard transfer available", timeout=15)
+    tv.select("Paste from clipboard (1)")
+    tv.find(lambda node: (node.get("text") or "").startswith("Uploaded 1 file(s) and verified"),
+            "verified SMB upload", timeout=30)
+    if remote.read_bytes() != body.encode():
+        raise AssertionError("Published SMB upload differs from the source")
+    leftovers = list(server_dir.glob(".vireo-*.part"))
+    if leftovers:
+        raise AssertionError("Successful upload left a temporary file")
+    print("PASS release SMB upload from clipboard with verified final bytes", flush=True)
 
 
 def install_hierarchy_fixture(tv, apk):
@@ -679,8 +918,19 @@ if __name__ == "__main__":
         ("storage mutations", lambda: storage_mutations(tv, args.output)),
         ("local media", lambda: local_media(tv, args.media_fixture, args.output)),
         ("release SMB", lambda: smb(tv, args.release, "release", args.smb_user, password, args.output)),
-        ("debug SMB", lambda: smb(tv, args.debug, "debug", args.smb_user, password, args.output)),
     ]
+    if int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip()) == 36:
+        checks.append(("release local large image", lambda: large_local_image(tv, args.media_fixture, args.output)))
+        checks.extend(
+            (label, lambda check=check: run_large_smb_case(tv, args.smb_user, password, args.output, check))
+            for label, check in (("release SMB large image", large_smb_image), ("release SMB large video", large_smb_video))
+        )
+    checks.append(("debug SMB", lambda: smb(tv, args.debug, "debug", args.smb_user, password, args.output)))
+    if server_dir := os.environ.get("VIREO_SMB_WRITE_DIR"):
+        checks.append(("release SMB write", lambda: smb_write_from_clipboard(
+            tv, args.release, args.smb_user, password, Path(server_dir))))
+    if int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip()) == 36:
+        checks.append(("native PNG decoders", lambda: probe_native_png_decoders(tv, args.media_fixture)))
     for label, check in checks:
         try:
             check()

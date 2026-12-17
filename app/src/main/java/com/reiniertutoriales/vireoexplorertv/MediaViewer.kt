@@ -438,19 +438,19 @@ internal fun MediaViewer(
                     useController = false
                     isFocusable = false
                     layoutParams = ViewGroup.LayoutParams(-1, -1)
+                    subtitleView?.apply {
+                        setStyle(cinemaCaptionStyle)
+                        setApplyEmbeddedStyles(false)
+                        setApplyEmbeddedFontSizes(false)
+                        setBottomPaddingFraction(0.08f)
+                    }
                 }
             },
             update = {
-                it.player = player
-                it.keepScreenOn = playing
-                it.resizeMode = aspectModes[aspect]
-                it.subtitleView?.apply {
-                    setStyle(cinemaCaptionStyle)
-                    setApplyEmbeddedStyles(false)
-                    setApplyEmbeddedFontSizes(false)
-                    setFractionalTextSize(captionFractions[captionSize])
-                    setBottomPaddingFraction(0.08f)
-                }
+                if (it.player !== player) it.player = player
+                if (it.keepScreenOn != playing) it.keepScreenOn = playing
+                if (it.resizeMode != aspectModes[aspect]) it.resizeMode = aspectModes[aspect]
+                it.subtitleView?.setFractionalTextSize(captionFractions[captionSize])
             },
             onRelease = { it.player = null; it.keepScreenOn = false },
             modifier = Modifier.fillMaxSize()
@@ -527,7 +527,14 @@ internal fun MediaViewer(
                 if (video && !firstFrame && error == null && !buffering && !ended) {
                     Text(stringResource(R.string.player_waiting_video))
                 }
-                (error ?: subtitleError)?.let { Text(it, color = colors.error) }
+                (error ?: subtitleError)?.let {
+                    val failure = playbackFailure
+                    if (failure != null) {
+                        Text(stringResource(playbackErrorMessage(failure.errorCode, sourceFactory != null)),
+                            color = colors.error)
+                    }
+                    Text(it, color = colors.error, style = MaterialTheme.typography.labelMedium)
+                }
                 if (durationMs > 0) {
                     val fraction = (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat()
                     VireoSeekBar(
@@ -547,6 +554,11 @@ internal fun MediaViewer(
                         tracks.groups.none { group -> group.type == C.TRACK_TYPE_VIDEO && (0 until group.length).any { group.isTrackSupported(it) } }
                     ) {
                         Text(stringResource(R.string.player_no_supported_video), color = colors.error)
+                    }
+                    if (tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO } &&
+                        tracks.groups.none { group -> group.type == C.TRACK_TYPE_AUDIO && (0 until group.length).any { group.isTrackSupported(it) } }
+                    ) {
+                        Text(stringResource(R.string.player_no_supported_audio), color = colors.error)
                     }
                     if (tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) {
                         Text(stringResource(if (captionPresent) R.string.player_subtitle_active else R.string.player_subtitle_inactive))
@@ -793,12 +805,34 @@ internal fun subtitleMimeForName(name: String): String? = when (name.substringAf
     else -> null
 }
 
+internal fun playbackErrorMessage(code: Int, remote: Boolean): Int = when (code) {
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> R.string.player_error_network
+    PlaybackException.ERROR_CODE_IO_UNSPECIFIED ->
+        if (remote) R.string.player_error_remote_read else R.string.player_error_read
+    PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> R.string.player_error_permission
+    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+    PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE -> R.string.player_error_read
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED -> R.string.player_error_container_malformed
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> R.string.player_error_container_unsupported
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> R.string.player_error_codec
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED -> R.string.player_error_decoder
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED -> R.string.player_error_audio
+    else -> R.string.player_error_unknown
+}
+
 private fun playbackTime(ms: Long): String {
     val seconds = ms.coerceAtLeast(0) / 1000
     return if (seconds >= 3600) String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
     else String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun describeTrack(format: Format): String = buildList {
     add(format.sampleMimeType ?: "Unknown format")
     format.codecs?.let { add(it) }
@@ -806,6 +840,7 @@ internal fun describeTrack(format: Format): String = buildList {
     if (format.frameRate > 0) add(format.frameRate.toString() + " fps")
     if (format.channelCount > 0) add(format.channelCount.toString() + " ch")
     if (format.sampleRate > 0) add(format.sampleRate.toString() + " Hz")
+    if (format.averageBitrate >= 1000) add((format.averageBitrate / 1000).toString() + " kb/s")
     format.language?.let { add(it) }
 }.joinToString(" · ")
 

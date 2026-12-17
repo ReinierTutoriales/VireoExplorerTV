@@ -156,34 +156,58 @@ class StorageTest {
         }
     }
 
-    @Test fun inactiveCacheCleanupPreservesRecentExternalFilesAndRemovesExpiredItems() {
+    @Test fun cacheCleanupDoesNotTraverseLinks() {
+        val root = java.nio.file.Files.createTempDirectory("vireo_cache_link").toFile()
+        try {
+            val cache = java.io.File(root, "cache").apply { mkdirs() }
+            val outside = java.io.File(root, "outside").apply { mkdirs() }
+            val keep = java.io.File(outside, "keep.txt").apply {
+                writeText("untouched")
+                setLastModified(1000L)
+            }
+            java.nio.file.Files.createSymbolicLink(java.io.File(cache, "linked").toPath(), outside.toPath())
+            assertEquals(0L, measureInactiveCacheDir(cache, 2000L))
+            assertEquals(CacheCleanupResult(0L, 0), cleanInactiveCacheDir(cache, 2000L))
+            assertEquals("untouched", keep.readText())
+        } finally {
+            java.nio.file.Files.deleteIfExists(java.io.File(root, "cache/linked").toPath())
+            root.deleteRecursively()
+        }
+    }
+
+    @Test fun inactiveCacheCleanupLeavesSharedAndStagedFilesToTheirOwners() {
         val cacheRoot = java.nio.file.Files.createTempDirectory("vireo_cache_test").toFile()
         try {
             val now = 1_700_000_000_000L
             val cutoff = now - 5L * 60 * 1000
             val thumb = java.io.File(cacheRoot, "thumb.bin").apply {
                 writeBytes(ByteArray(120))
-                setLastModified(now)
-            }
-            val externalDir = java.io.File(cacheRoot, "external-files").apply { mkdirs() }
-            val activeStaged = java.io.File(externalDir, "active.apk").apply {
-                writeBytes(ByteArray(300))
-                setLastModified(cutoff + 10_000L)
-            }
-            val expiredStaged = java.io.File(externalDir, "expired.apk").apply {
-                writeBytes(ByteArray(200))
                 setLastModified(cutoff - 10_000L)
             }
-
-            assertEquals(320L, measureInactiveCacheDir(cacheRoot, cutoff))
-            val freed = cleanInactiveCacheDir(cacheRoot, cutoff)
-            assertEquals(320L, freed)
+            val recent = java.io.File(cacheRoot, "recent.bin").apply {
+                writeBytes(ByteArray(100))
+                setLastModified(now)
+            }
+            val managed = listOf("external-files", "remote-images").map { name ->
+                val folder = java.io.File(cacheRoot, name).apply { mkdirs() }
+                java.io.File(folder, "in-use").apply {
+                    writeBytes(ByteArray(200))
+                    setLastModified(cutoff - 10_000L)
+                }
+            }
+            assertEquals(120L, measureInactiveCacheDir(cacheRoot, cutoff))
+            assertEquals(CacheCleanupResult(120L, 0), cleanInactiveCacheDir(cacheRoot, cutoff))
             assertFalse(thumb.exists())
-            assertFalse(expiredStaged.exists())
-            assertTrue(activeStaged.exists())
+            assertTrue(recent.exists())
+            assertTrue(managed.all { it.exists() })
             assertTrue(cacheRoot.exists())
         } finally {
             cacheRoot.deleteRecursively()
         }
+    }
+    @Test fun inactiveCacheReportsUnreadableListingInsteadOfEmptySuccess() {
+        val missing = java.nio.file.Files.createTempDirectory("missing-cache").toFile()
+        assertTrue(missing.delete())
+        assertEquals(CacheCleanupResult(0L, 1), cleanInactiveCacheDir(missing, 2000L))
     }
 }

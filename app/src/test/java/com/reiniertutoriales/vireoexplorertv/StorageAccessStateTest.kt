@@ -7,6 +7,15 @@ import org.junit.Test
 
 class StorageAccessStateTest {
     @Test
+    fun aGrantedSubfolderIsNotTheWholeInternalVolume() {
+        val external = "com.android.externalstorage.documents"
+        assertTrue(isPrimaryStorageTree(external, "primary:"))
+        assertFalse(isPrimaryStorageTree(external, "primary:Movies"))
+        assertFalse(isPrimaryStorageTree(external, "ABCD-1234:"))
+        assertFalse(isPrimaryStorageTree("other.provider", "primary:"))
+    }
+
+    @Test
     fun restoresAccessFromCurrentPermissions() {
         val readOnly = StorageAccessState.fromPermissions(read = true, write = false)
         assertEquals(StorageAccessState.READ_ONLY, readOnly)
