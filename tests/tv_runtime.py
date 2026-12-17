@@ -370,6 +370,16 @@ def cleanup_review(tv):
     if tv.adb("shell", "cat", candidate).strip() != "disposable":
         raise AssertionError("Cancel changed the cleanup candidate")
     tv.select("Delete selected (1)")
+    # Replace the reviewed file after the confirmation opens, with the same name and length.
+    replacement = candidate + ".replacement"
+    tv.adb("shell", f"printf 'keep-new!!' > {replacement}; mv -f {replacement} {candidate}")
+    tv.select("Delete")
+    tv.find(lambda n: "could not be deleted" in (n.get("text") or ""), "stale cleanup rejected", timeout=15)
+    if tv.adb("shell", "cat", candidate).strip() != "keep-new!!":
+        raise AssertionError("Cleanup deleted a replacement that was not reviewed")
+    tv.find(lambda n: n.get("text") == Path(candidate).name, "replacement scanned", timeout=20)
+    tv.select(Path(candidate).name)
+    tv.select("Delete selected (1)")
     tv.select("Delete")
     tv.find(lambda node: (node.get("text") or "").startswith("Freed:"), "cleanup result")
     if Path(candidate).name in tv.adb("shell", "ls", "-1a", "/sdcard").splitlines():

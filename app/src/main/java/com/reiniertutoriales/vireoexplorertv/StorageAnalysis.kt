@@ -76,9 +76,28 @@ internal fun StorageAnalysis(
     }
 
     val report = result
-    val targets = remember(report, selected) {
+    var duplicates by remember(report) { mutableStateOf<DuplicateScan?>(null) }
+    var duplicateError by remember(report) { mutableStateOf(false) }
+    LaunchedEffect(report, mode) {
+        if (report != null && mode == 1 && duplicates == null) {
+            duplicateError = false
+            try { duplicates = storage.scanDuplicates(report.files) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { duplicateError = true }
+        }
+    }
+    fun canReviewDelete(entry: Entry): Boolean = writable && entry.cleanupStamp != null &&
+        (if (entry.directory) entry.uri.scheme == "file" else entry.size >= 0) &&
+        entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
+    fun location(entry: Entry): String = if (entry.uri.scheme == "file") entry.uri.path.orEmpty()
+        else runCatching { DocumentsContract.getDocumentId(entry.uri) }.getOrElse { entry.uri.toString() }
+    val bulkUris = remember(report, writable) {
+        report?.candidates.orEmpty().filter { canReviewDelete(it) && isConservativeCleanupCandidate(it.name, it.directory) }
+            .map { it.uri }.toSet()
+    }
+    val targets = remember(report, selected, writable) {
         report?.candidates.orEmpty().filter {
-            it.uri in selected && it.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
+            it.uri in selected && canReviewDelete(it)
         }
     }
 
@@ -157,7 +176,7 @@ internal fun StorageAnalysis(
                 deleting = true
                 scope.launch {
                     try {
-                        storage.delete(singleLargest)
+                        storage.deleteReviewedLargeFile(singleLargest)
                         recordRemoval(singleLargest)
                         error = null
                     } catch (e: CancellationException) {
@@ -254,7 +273,8 @@ internal fun StorageAnalysis(
                         enabled = !deleting,
                         onClick = { mode = 1 }
                     ) {
-                        Text(stringResource(R.string.analysis_tab_duplicates, report.possibleDuplicates.size))
+                        Text(duplicates?.let { stringResource(R.string.analysis_tab_duplicates, it.groups.size) }
+                            ?: stringResource(R.string.analysis_duplicates_unscanned))
                     }
                 }
             }
@@ -269,6 +289,12 @@ internal fun StorageAnalysis(
                     color = colors.primary,
                     style = MaterialTheme.typography.bodyMedium
                 )
+            }
+            val deepScan = duplicates.takeIf { mode == 1 }
+            if (report?.limited == true || deepScan?.limited == true ||
+                (report?.failures ?: 0) + (deepScan?.failures ?: 0) > 0) {
+                Text(stringResource(R.string.analysis_partial, (report?.failures ?: 0) + (deepScan?.failures ?: 0)),
+                    color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             error?.let { Text(it, color = colors.error) }
             if (deleting) Text(stringResource(R.string.explorer_working), color = colors.primary)
@@ -292,19 +318,19 @@ internal fun StorageAnalysis(
                     2 -> {
                         if (report.candidates.isNotEmpty() && writable) {
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                ExplorerOption(
-                                    selected = selected.size == report.candidates.size,
-                                    enabled = !deleting,
-                                    onClick = {
-                                        selected = if (selected.size == report.candidates.size) emptySet()
-                                        else report.candidates.map { it.uri }.toSet()
-                                    },
-                                    leadingIcon = { ExplorerIcon(R.drawable.symbol_checklist) }
-                                ) {
-                                    Text(
-                                        if (selected.size == report.candidates.size) stringResource(R.string.analysis_clear_all)
-                                        else stringResource(R.string.analysis_select_all, report.candidates.size)
-                                    )
+                                if (bulkUris.isNotEmpty()) {
+                                    val allLowRiskSelected = selected.containsAll(bulkUris)
+                                    ExplorerOption(
+                                        selected = allLowRiskSelected,
+                                        enabled = !deleting,
+                                        onClick = {
+                                            selected = if (allLowRiskSelected) selected - bulkUris else selected + bulkUris
+                                        },
+                                        leadingIcon = { ExplorerIcon(R.drawable.symbol_checklist) }
+                                    ) {
+                                        Text(if (allLowRiskSelected) stringResource(R.string.analysis_clear_all)
+                                            else stringResource(R.string.analysis_select_low_risk, bulkUris.size))
+                                    }
                                 }
                                 if (targets.isNotEmpty()) {
                                     VireoButton(
@@ -331,8 +357,7 @@ internal fun StorageAnalysis(
                             }
                             items(report.candidates, key = { it.uri.toString() }) { entry ->
                                 val isSelected = entry.uri in selected
-                                val canDelete = writable && !deleting &&
-                                    (entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0)
+                                val canDelete = !deleting && canReviewDelete(entry)
                                 ListItem(
                                     selected = isSelected,
                                     enabled = canDelete,
@@ -352,11 +377,13 @@ internal fun StorageAnalysis(
                                         Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     },
                                     supportingContent = {
-                                        Text(
-                                            if (entry.directory) stringResource(R.string.analysis_empty_folder)
-                                            else cleanupReason(entry.name).orEmpty(),
-                                            color = colors.onSurfaceVariant
-                                        )
+                                        Column {
+                                            Text(if (!canReviewDelete(entry)) stringResource(R.string.analysis_review_unavailable)
+                                                else if (entry.directory) stringResource(R.string.analysis_empty_folder)
+                                                else cleanupReason(entry.name).orEmpty(), color = colors.onSurfaceVariant)
+                                            Text(location(entry), color = colors.onSurfaceVariant,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     },
                                     trailingContent = {
                                         Row(
@@ -401,16 +428,23 @@ internal fun StorageAnalysis(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            if (report.possibleDuplicates.isEmpty()) {
+                            val groups = duplicates?.groups
+                            if (groups.isNullOrEmpty()) {
                                 item {
                                     Text(
-                                        stringResource(R.string.analysis_no_duplicates),
+                                        stringResource(
+                                            when {
+                                                duplicateError -> R.string.analysis_duplicate_scan_failed
+                                                groups == null -> R.string.analysis_scanning
+                                                else -> R.string.analysis_no_duplicates
+                                            }
+                                        ),
                                         color = colors.onSurfaceVariant,
                                         modifier = Modifier.padding(vertical = 12.dp)
                                     )
                                 }
                             }
-                            items(report.possibleDuplicates) { group ->
+                            items(groups.orEmpty(), key = { it.first().uri.toString() }) { group ->
                                 val keep = group.first()
                                 val eachSize = Formatter.formatFileSize(context, keep.size.coerceAtLeast(0L))
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -422,8 +456,7 @@ internal fun StorageAnalysis(
                                     group.drop(1).forEach { entry ->
                                         ListItem(
                                             selected = false,
-                                            enabled = writable && !deleting &&
-                                                (entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0),
+                                            enabled = !deleting && canReviewDelete(entry) && keep.cleanupStamp != null,
                                             onClick = { confirmDuplicateDelete = entry to keep },
                                             leadingContent = {
                                                 val tone = vireoEntryTone(entry.directory, entry.name, entry.mime)
@@ -438,7 +471,7 @@ internal fun StorageAnalysis(
                                                 Text(entry.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             },
                                             supportingContent = {
-                                                Text(entry.uri.path ?: entry.uri.toString(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(location(entry), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             },
                                             trailingContent = {
                                                 Text(eachSize, color = colors.primary, style = MaterialTheme.typography.labelLarge)
@@ -466,8 +499,7 @@ internal fun StorageAnalysis(
                                 }
                             }
                             items(report.largest, key = { it.uri.toString() }) { entry ->
-                                val canDelete = writable && !deleting &&
-                                    (entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0)
+                                val canDelete = !deleting && canReviewDelete(entry)
                                 ListItem(
                                     selected = false,
                                     enabled = canDelete,
@@ -486,7 +518,7 @@ internal fun StorageAnalysis(
                                     },
                                     supportingContent = {
                                         Text(
-                                            entry.uri.path ?: entry.mime,
+                                            location(entry),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             color = colors.onSurfaceVariant
