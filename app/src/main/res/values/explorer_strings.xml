@@ -29,6 +29,7 @@
     <string name="explorer_recent">Recent folders</string>
     <string name="explorer_no_favorites">No favorite folders yet.</string>
     <string name="explorer_no_transfer">No transfers in progress.</string>
+    <string name="explorer_usb_removed">USB drive removed. Choose another drive or reconnect it.</string>
     <string name="explorer_usb_unavailable">No USB storage detected. Connect a drive and try again.</string>
     <string name="explorer_no_category_files">No files of this type in this folder.</string>
     <string name="explorer_grant_storage_title">Enable TV storage access</string>
@@ -171,6 +172,14 @@
     <string name="smb_disconnect">Disconnect</string>
     <string name="smb_upload">Upload file</string>
     <string name="smb_paste_local">Paste from clipboard (%1$d)</string>
+    <string name="smb_clipboard_move_unsupported">Moving to SMB is not supported. Choose Copy in Files to keep the original.</string>
+    <string name="smb_clipboard_folders_unsupported">Folders stay in the clipboard. SMB paste copies files only.</string>
+    <string name="smb_clipboard_cancelled">Upload cancelled. Verified files: %1$d. Check the destination before retrying.</string>
+    <string name="smb_clipboard_partial">Upload stopped. Verified files: %1$d. Check the destination before retrying.</string>
+    <plurals name="smb_clipboard_verified">
+        <item quantity="one">Uploaded and verified %1$d file (SHA-256)</item>
+        <item quantity="other">Uploaded and verified %1$d files (SHA-256)</item>
+    </plurals>
     <string name="smb_download">Download</string>
     <string name="smb_copy_to_clipboard">Save to Downloads</string>
     <string name="smb_saved_to_downloads">Saved &amp; verified in Downloads: %1$s</string>
@@ -321,4 +330,9 @@
         <item quantity="other">%1$d files skipped by the verification limit.</item>
     </plurals>
     <string name="analysis_duplicate_extend">Check larger duplicates (up to 1 GiB)</string>
+    <string name="smb_saved_missing">No saved SMB connection found.</string>
+    <string name="smb_saved_unavailable">Could not open the saved SMB connection.</string>
+    <string name="smb_saved_requires_android17">This saved connection uses Android 17 network permissions. Open it on Android 17 or select Manual connection separately.</string>
+    <string name="smb_scoped_address_changed">The destination changed to %1$s. Verify it is your server and enter the password again.</string>
+    <string name="smb_scoped_fixed_address">Use the address from the system picker, or close this dialog and select Manual connection.</string>
 </resources>

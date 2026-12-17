@@ -6,18 +6,22 @@ import android.net.nsd.DiscoveryRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.os.PatternMatcher
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
 import java.net.Inet4Address
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class SmbService(val name: String, val info: NsdServiceInfo)
-internal data class PickedSmbService(val host: String, val port: Int, val network: android.net.Network)
+internal data class PickedSmbService(
+    val host: String, val port: Int, val network: android.net.Network, val service: SmbServiceIdentity,
+)
 
 internal fun hasLocalNetworkAccess(context: Context): Boolean =
     if (Build.VERSION.SDK_INT >= 37) {
@@ -50,43 +54,104 @@ internal fun discoverSmb(context: Context) = callbackFlow<List<SmbService>> {
 }
 
 @RequiresApi(37)
-internal suspend fun pickSmbServerViaSystem(context: Context): PickedSmbService =
-    suspendCancellableCoroutine { continuation ->
-        val manager = context.getSystemService(NsdManager::class.java)
-        val finished = AtomicBoolean(false)
-        val request = DiscoveryRequest.Builder("_smb._tcp")
-            .setFlags(DiscoveryRequest.FLAG_SHOW_PICKER)
-            .build()
-        val callback = object : NsdManager.ServiceInfoCallback {
-            override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
-                if (finished.compareAndSet(false, true)) {
-                    continuation.resumeWith(Result.failure(IllegalStateException("Picker failed: $errorCode")))
-                }
+internal suspend fun pickSmbServerViaSystem(
+    context: Context, known: SmbServiceIdentity? = null,
+): PickedSmbService? {
+    val manager = context.getSystemService(NsdManager::class.java)
+    val request = DiscoveryRequest.Builder(SMB_SERVICE_TYPE)
+        .setFlags(DiscoveryRequest.FLAG_SHOW_PICKER)
+        .apply {
+            if (known != null) {
+                setServiceNameFilter(PatternMatcher(known.name, PatternMatcher.PATTERN_LITERAL))
             }
-            override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
-                val host = serviceInfo.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress
-                    ?: serviceInfo.hostAddresses.firstOrNull()?.hostAddress
-                val network = serviceInfo.network
-                val port = serviceInfo.port
-                if (host != null && network != null && port in 1..65535 && finished.compareAndSet(false, true)) {
-                    runCatching { manager.unregisterServiceInfoCallback(this) }
-                    continuation.resumeWith(Result.success(PickedSmbService(host, port, network)))
-                }
-            }
-            override fun onServiceLost() {
-                if (finished.compareAndSet(false, true)) {
-                    continuation.resumeWith(Result.failure(IllegalStateException("Service lost")))
-                }
-                runCatching { manager.unregisterServiceInfoCallback(this) }
-            }
-            override fun onServiceInfoCallbackUnregistered() {}
         }
-        manager.registerServiceInfoCallback(request, Executor { it.run() }, callback)
-        continuation.invokeOnCancellation {
-            finished.set(true)
-            runCatching { manager.unregisterServiceInfoCallback(callback) }
+        .build()
+    return awaitSmbRoute(
+        register = { manager.registerServiceInfoCallback(request, Executor { it.run() }, it) },
+        unregister = manager::unregisterServiceInfoCallback,
+    )
+}
+
+@RequiresApi(37)
+internal suspend fun reopenScopedSmb(context: Context, service: SmbServiceIdentity): PickedSmbService? {
+    val manager = context.getSystemService(NsdManager::class.java)
+    val executor = Executor { it.run() }
+    val endpoint = findScopedSmbService(
+        identity = service,
+        hasGrant = { known ->
+            withTimeout(5_000) {
+                suspendCancellableCoroutine { continuation ->
+                    manager.checkPermissionForService(known.name, SMB_SERVICE_TYPE, executor) { result ->
+                        if (continuation.isActive) {
+                            continuation.resumeWith(Result.success(result == NsdManager.SERVICE_PERMISSION_GRANTED))
+                        }
+                    }
+                }
+            }
+        },
+        resolve = { known ->
+            withTimeout(10_000) {
+                val request = NsdServiceInfo().apply {
+                    serviceName = known.name
+                    serviceType = SMB_SERVICE_TYPE
+                }
+                awaitSmbRoute(
+                    register = { manager.registerServiceInfoCallback(request, executor, it) },
+                    unregister = manager::unregisterServiceInfoCallback,
+                )
+            }
+        },
+        pick = { known -> withTimeout(120_000) { pickSmbServerViaSystem(context, known) } },
+    )
+    check(endpoint == null || service.matches(endpoint.service)) { "Unexpected SMB service" }
+    return endpoint
+}
+
+@RequiresApi(37)
+internal suspend fun awaitSmbRoute(
+    register: (NsdManager.ServiceInfoCallback) -> Unit,
+    unregister: (NsdManager.ServiceInfoCallback) -> Unit,
+): PickedSmbService? = suspendCancellableCoroutine { continuation ->
+    val finished = AtomicBoolean(false)
+    fun finish(result: Result<PickedSmbService?>): Boolean {
+        if (!finished.compareAndSet(false, true)) return false
+        continuation.resumeWith(result)
+        return true
+    }
+    val callback = object : NsdManager.ServiceInfoCallback {
+        override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
+            finish(Result.failure(IllegalStateException("SMB discovery failed: $errorCode")))
+        }
+        override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
+            val host = serviceInfo.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress
+                ?: serviceInfo.hostAddresses.firstOrNull()?.hostAddress
+            val network = serviceInfo.network
+            val port = serviceInfo.port
+            val result = runCatching {
+                check(host != null && network != null && port in 1..65535) { "Incomplete SMB endpoint" }
+                PickedSmbService(host, port, network,
+                    SmbServiceIdentity(serviceInfo.serviceName, checkNotNull(serviceInfo.serviceType)))
+            }
+            // onServiceUpdated repeats "until NsdManager.unregisterServiceInfoCallback is called".
+            // Automatic removal after a picker selection appears only in sample comments, and
+            // unregistering again is documented as safe on SDK extension 22+.
+            if (finish(result)) runCatching { unregister(this) }
+        }
+        override fun onServiceLost() {
+            if (finish(Result.failure(IllegalStateException("Service lost")))) {
+                runCatching { unregister(this) }
+            }
+        }
+        override fun onServiceInfoCallbackUnregistered() {
+            // Android also calls this when the picker is dismissed without any selection.
+            finish(Result.success(null))
         }
     }
+    register(callback)
+    continuation.invokeOnCancellation {
+        if (finished.compareAndSet(false, true)) runCatching { unregister(callback) }
+    }
+}
 
 @Suppress("DEPRECATION")
 internal suspend fun resolveSmb(context: Context, service: SmbService): String =

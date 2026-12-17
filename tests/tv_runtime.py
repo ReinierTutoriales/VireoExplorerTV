@@ -244,6 +244,23 @@ def storage_and_timing(tv, output):
     tv.text("Delete")
     tv.key("BACK")
     tv.text(FIXTURE_FILE, focused=True)
+    external_file = f"/sdcard/{FIXTURE_DIR}/zz-external-update.txt"
+    try:
+        # The writer is outside Vireo. No Refresh, Back or launch between these assertions.
+        tv.adb("shell", "touch", external_file)
+        tv.find(lambda n: n.get("text") == "zz-external-update.txt",
+                "file added to the visible directory", timeout=8)
+        tv.text(FIXTURE_FILE, focused=True)
+        tv.adb("shell", "rm", external_file)
+        deadline = time.monotonic() + 8
+        while any(n.get("text") == "zz-external-update.txt" for n in tv.tree().iter("node")):
+            if time.monotonic() >= deadline:
+                raise AssertionError("Deleted file was not removed from the visible directory")
+            time.sleep(0.25)
+        tv.text(FIXTURE_FILE, focused=True)
+    finally:
+        tv.adb("shell", "rm", "-f", external_file)
+    print("PASS live local folder updates from an external writer without losing D-pad focus", flush=True)
     tv.key("BACK")
     tv.text(FIXTURE_DIR, focused=True)
     output.mkdir(parents=True, exist_ok=True)
@@ -773,6 +790,20 @@ def smb(tv, fixture, variant, user, password, output):
     video_playback(tv, f"{variant} SMB", output)
     multitrack_playback(tv, f"{variant} SMB", output)
     image_viewing(tv, f"{variant} SMB", output, after_smb_idle=True)
+    if variant == "release":
+        # A process restart exercises the encrypted saved profile, not the active SMB session.
+        tv.select("Save connection", strict=True)
+        tv.text("Connection saved encrypted")
+        tv.launch()
+        tv.select("Local network", strict=True)
+        tv.find(lambda node: (node.get("text") or "").startswith("Saved SMB shares ("),
+                "saved SMB profiles after restart", timeout=15)
+        tv.select("Reconnect saved share", strict=True)
+        tv.text("vireo-smb-fixture.txt")
+        tv.select("vireo-smb-fixture.txt", strict=True)
+        tv.text("Vireo SMB fixture")
+        tv.key("BACK")
+        print("PASS release saved manual SMB reconnect after process restart", flush=True)
 
 
 def run_large_smb_case(tv, user, password, output, check):
@@ -823,10 +854,14 @@ def smb_write_from_clipboard(tv, fixture, user, password, server_dir):
     tv.find(lambda node: (node.get("text") or "").startswith("Paste from clipboard"),
             "clipboard transfer available", timeout=15)
     tv.select("Paste from clipboard (1)")
-    tv.find(lambda node: (node.get("text") or "").startswith("Uploaded 1 file(s) and verified"),
+    tv.find(lambda node: node.get("text") == "Uploaded and verified 1 file (SHA-256)",
             "verified SMB upload", timeout=30)
     if remote.read_bytes() != body.encode():
         raise AssertionError("Published SMB upload differs from the source")
+    if tv.adb("shell", "cat", f"/sdcard/{folder}/{name}").strip() != body:
+        raise AssertionError("SMB paste changed or removed the local source")
+    if any((n.get("text") or "").startswith("Paste from clipboard") for n in tv.tree().iter("node")):
+        raise AssertionError("Verified copy is still offered for upload")
     leftovers = list(server_dir.glob(".vireo-*.part"))
     if leftovers:
         raise AssertionError("Successful upload left a temporary file")

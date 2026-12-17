@@ -29,6 +29,7 @@
     <string name="explorer_recent">Carpetas recientes</string>
     <string name="explorer_no_favorites">Todavía no hay carpetas favoritas.</string>
     <string name="explorer_no_transfer">No hay transferencias en curso.</string>
+    <string name="explorer_usb_removed">Se retiró la unidad USB. Conéctala de nuevo o elige otra unidad.</string>
     <string name="explorer_usb_unavailable">No se detectó almacenamiento USB. Conecta una unidad y vuelve a intentarlo.</string>
     <string name="explorer_no_category_files">No se encontraron archivos de esta categoría.</string>
     <string name="explorer_grant_storage_title">Activar acceso a archivos de la TV</string>
@@ -171,6 +172,15 @@
     <string name="smb_disconnect">Desconectar</string>
     <string name="smb_upload">Subir archivo</string>
     <string name="smb_paste_local">Pegar del portapapeles (%1$d)</string>
+    <string name="smb_clipboard_move_unsupported">No se pueden mover archivos a SMB. Elige Copiar en Archivos para conservar el original.</string>
+    <string name="smb_clipboard_folders_unsupported">Las carpetas siguen en el portapapeles. SMB solo pega archivos.</string>
+    <string name="smb_clipboard_cancelled">Subida cancelada. Archivos verificados: %1$d. Revisa el destino antes de reintentar.</string>
+    <string name="smb_clipboard_partial">Subida detenida. Archivos verificados: %1$d. Revisa el destino antes de reintentar.</string>
+    <plurals name="smb_clipboard_verified">
+        <item quantity="one">Se subió y verificó %1$d archivo (SHA-256)</item>
+        <item quantity="many">Se subieron y verificaron %1$d archivos (SHA-256)</item>
+        <item quantity="other">Se subieron y verificaron %1$d archivos (SHA-256)</item>
+    </plurals>
     <string name="smb_download">Descargar</string>
     <string name="smb_copy_to_clipboard">Guardar en Descargas</string>
     <string name="smb_saved_to_downloads">Guardado y verificado en Descargas: %1$s</string>
@@ -324,4 +334,9 @@
         <item quantity="other">%1$d archivos omitidos por el límite de verificación.</item>
     </plurals>
     <string name="analysis_duplicate_extend">Verificar duplicados grandes (hasta 1 GiB)</string>
+    <string name="smb_saved_missing">No hay una conexión SMB guardada.</string>
+    <string name="smb_saved_unavailable">No se pudo abrir la conexión SMB guardada.</string>
+    <string name="smb_saved_requires_android17">Esta conexión guardada usa los permisos de Android 17. Ábrela en Android 17 o elige Conexión manual por separado.</string>
+    <string name="smb_scoped_address_changed">El destino cambió a %1$s. Verifica que sea tu servidor y vuelve a introducir la contraseña.</string>
+    <string name="smb_scoped_fixed_address">Usa la dirección del selector del sistema o cierra este cuadro y elige Conexión manual.</string>
 </resources>

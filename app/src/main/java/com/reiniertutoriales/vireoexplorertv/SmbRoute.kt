@@ -16,3 +16,31 @@ internal fun smbProfileId(host: String, share: String, user: String, port: Int):
     val address = if (port == DEFAULT_SMB_PORT) host else formatSmbUriAuthority(host, port)
     return "${address.lowercase(Locale.ROOT)}/${share.lowercase(Locale.ROOT)}@${user.lowercase(Locale.ROOT)}"
 }
+
+internal const val SMB_SERVICE_TYPE = "_smb._tcp"
+
+// NsdServiceInfo.getServiceType() documents no dot convention, so leading and trailing dots are
+// tolerated. DNS-SD names compare case-insensitively, as DiscoveryRequest.Builder.setServiceNameFilter does.
+internal fun normalizedSmbServiceType(type: String): String = type.trim('.').lowercase(Locale.ROOT)
+
+internal data class SmbServiceIdentity(val name: String, val type: String) {
+    init {
+        require(name.isNotBlank() && normalizedSmbServiceType(type) == SMB_SERVICE_TYPE)
+    }
+
+    fun matches(other: SmbServiceIdentity): Boolean =
+        name.equals(other.name, ignoreCase = true) &&
+            normalizedSmbServiceType(type) == normalizedSmbServiceType(other.type)
+}
+
+internal suspend fun <T> findScopedSmbService(
+    identity: SmbServiceIdentity,
+    hasGrant: suspend (SmbServiceIdentity) -> Boolean,
+    resolve: suspend (SmbServiceIdentity) -> T?,
+    pick: suspend (SmbServiceIdentity) -> T?,
+): T? = if (hasGrant(identity)) resolve(identity) else pick(identity)
+
+internal fun canReuseScopedSmbCredentials(
+    saved: SmbServiceIdentity, savedHost: String, savedPort: Int,
+    found: SmbServiceIdentity, foundHost: String, foundPort: Int,
+): Boolean = saved.matches(found) && savedHost == foundHost && savedPort == foundPort

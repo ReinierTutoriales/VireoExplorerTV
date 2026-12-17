@@ -168,6 +168,9 @@ internal class ExplorerModel(application: Application, private val savedState: S
     var error by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
     var revision by mutableIntStateOf(0)
+    // External changes in the open folder reload its listing only; [revision] also invalidates
+    // thumbnails, capacity and search, which an unrelated writer must not churn.
+    var folderChanges by mutableIntStateOf(0)
     var selected by mutableStateOf<Entry?>(null)
     var viewing by mutableStateOf<Entry?>(null)
     var textViewing by mutableStateOf<Entry?>(null)
@@ -192,6 +195,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
         private set
     private var loadedParent by mutableStateOf<Uri?>(null)
     private var loadedRevision = -1
+    private var loadedFolderChanges = -1
     private var loadGeneration = 0L
     private var loadJob: Job? = null
 
@@ -293,12 +297,13 @@ internal class ExplorerModel(application: Application, private val savedState: S
     }
 
     fun load(parent: Uri?) {
-        if (loadedParent == parent && loadedRevision == revision) return
+        if (loadedParent == parent && loadedRevision == revision && loadedFolderChanges == folderChanges) return
         val generation = ++loadGeneration
         loadJob?.cancel()
         val changed = loadedParent != parent
         loadedParent = parent
         loadedRevision = revision
+        loadedFolderChanges = folderChanges
         if (changed) {
             freeBytes = null
             search = ""

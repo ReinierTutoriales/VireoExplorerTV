@@ -49,11 +49,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -228,12 +231,16 @@ class MainActivity : ComponentActivity() {
                     model.textViewing = null
                     model.scanOpen = false
                     model.error = getString(R.string.explorer_storage_access_lost)
+                } else if (rootUri.scheme == "file") {
+                    // FileObserver is stopped in the background; pick up missed changes once.
+                    model.revision++
                 }
             }
         }
 
         val volumeFlow = remember { observeVolumes(applicationContext) }
-        val volumes by volumeFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+        val observedVolumes by volumeFlow.collectAsStateWithLifecycle(initialValue = null)
+        val volumes = observedVolumes.orEmpty()
 
         val internalCapacity by produceState<Pair<Long, Long>?>(null, directStorageGranted, model.revision, resumeRevision) {
             value = withContext(Dispatchers.IO) {
@@ -376,7 +383,19 @@ class MainActivity : ComponentActivity() {
         }
         val writable = writeGrant && (rootUriInPath?.scheme != "file" || canCreateChildren)
 
-        LaunchedEffect(parent, model.revision) { model.load(parent) }
+        LaunchedEffect(parent, model.revision, model.folderChanges) { model.load(parent) }
+        LaunchedEffect(parent, folderAccess.canRead) {
+            if (!folderAccess.canRead || parent?.scheme != "file") return@LaunchedEffect
+            val directory = File(parent.path ?: return@LaunchedEffect)
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                observeLocalFolderChanges(directory).collectLatest {
+                    // Settle bursts from one writer into a single listing reload.
+                    delay(FOLDER_CHANGE_SETTLE_MS)
+                    // Mutations by the explorer already refresh through the model.
+                    if (!model.mutating && model.path.lastOrNull()?.first == parent) model.folderChanges++
+                }
+            }
+        }
         val activeParentEntries = if (parent != null) model.entriesFor(parent) else emptyList()
         LaunchedEffect(parent, activeParentEntries, model.search, category, homeSearch, sortIndex, showHidden) {
             model.syncListing(parent, category, homeSearch, sortIndex, showHidden)
@@ -389,6 +408,64 @@ class MainActivity : ComponentActivity() {
 
         var externalOpenJob by remember { mutableStateOf<Job?>(null) }
         val openingExternalFile = externalOpenJob != null
+        var previousUsb by remember { mutableStateOf(emptyList<UsbLocation>()) }
+
+        LaunchedEffect(observedVolumes) {
+            val snapshot = observedVolumes ?: return@LaunchedEffect
+            val mounted = snapshot.filter { it.removable && it.isMounted }.map {
+                UsbLocation(it.volume.uuid, it.directory?.absolutePath)
+            }
+            val previous = previousUsb
+            previousUsb = mounted
+            if (previous.isEmpty() || previous == mounted) return@LaunchedEffect
+
+            val removed = UsbRemoval(previous, mounted)
+            fun onRemovedUsb(uri: Uri?): Boolean = when (uri?.scheme) {
+                "file" -> uri.path?.let(removed::containsFile) == true
+                "content" -> DocumentsContract.isTreeUri(uri) &&
+                    removed.containsTree(uri.authority, DocumentsContract.getTreeDocumentId(uri))
+                else -> false
+            }
+            if (onRemovedUsb(lastDrawerFolder.firstOrNull()?.first)) lastDrawerFolder = emptyList()
+
+            val lostFolder = onRemovedUsb(model.path.firstOrNull()?.first)
+            val lostMedia = onRemovedUsb(model.viewing?.uri)
+            val lostText = onRemovedUsb(model.textViewing?.uri)
+            val lostCleanup = onRemovedUsb(cleanupRoot)
+            if (onRemovedUsb(propertiesItemDialog?.uri)) propertiesItemDialog = null
+            if (onRemovedUsb(browseZipItemDialog?.uri)) browseZipItemDialog = null
+            if (onRemovedUsb(installApkConsentDialog?.uri)) installApkConsentDialog = null
+            if (onRemovedUsb(apkAwaitingSettings?.uri)) apkAwaitingSettings = null
+
+            if (lostFolder) {
+                model.transferJob?.cancel()
+                externalOpenJob?.cancel()
+                showFolderSearchDialog = false
+                showNewFolderDialog = false
+                renameItemDialog = null
+                deleteItemDialog = null
+                confirmBatchDeleteDialog = null
+                createZipItemDialog = null
+                createZipBatchDialog = null
+                extractZipItemDialog = null
+                model.scanOpen = false
+                model.path = emptyList()
+                model.load(null)
+            }
+            if (lostMedia || lostFolder) model.viewing = null
+            if (lostText || lostFolder) model.textViewing = null
+            if (lostCleanup) {
+                cleanupRoot = null
+                model.appsOpen = false
+            }
+            if (lostFolder || lostMedia || lostText || lostCleanup) {
+                category = null
+                homeSearch = ""
+                page = ExplorerPage.FILES
+                usbOnly = true
+                folderPickerNotice = getString(R.string.explorer_usb_removed)
+            }
+        }
 
         fun navigate(destination: ExplorerPage) {
             if (model.mutating || openingExternalFile) return
@@ -672,7 +749,7 @@ class MainActivity : ComponentActivity() {
             val visibleVolumes = volumes.filter { !usbOnly || it.removable }
             val mountedUsb = volumes.filter { it.removable && it.isMounted }
             val authorizedFolders = model.roots.filter { uri ->
-                !usbOnly || visibleVolumes.any { volume ->
+                !usbOnly || mountedUsb.any { volume ->
                     volume.volume.uuid?.equals(DocumentsContract.getTreeDocumentId(uri).substringBefore(':'), true) == true
                 }
             }

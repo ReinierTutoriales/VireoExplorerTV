@@ -55,6 +55,7 @@ import java.util.Locale
 internal class SmbEndpoint(
     val host: String, val share: String, val user: String, val domain: String, val password: CharArray,
     val port: Int = DEFAULT_SMB_PORT, val network: android.net.Network? = null,
+    val service: SmbServiceIdentity? = null,
 )
 internal data class SmbEntry(val name: String, val directory: Boolean, val bytes: Long)
 
@@ -301,11 +302,13 @@ internal fun SmbBrowser(
     val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     val scope = smbModel.viewModelScope
+    val pickerScope = rememberCoroutineScope()
     var credentialBusy by remember { mutableStateOf(false) }
     var discovering by remember { mutableStateOf(false) }
     var services by remember { mutableStateOf<List<SmbService>>(emptyList()) }
     var discoveredHost by remember { mutableStateOf("") }
     var pickedService by remember { mutableStateOf<PickedSmbService?>(null) }
+    var changedAddressProfile by remember { mutableStateOf<SavedSmbSummary?>(null) }
     var resolving by remember { mutableStateOf(false) }
 
     var showConnectDialog by remember { mutableStateOf(false) }
@@ -332,6 +335,70 @@ internal fun SmbBrowser(
         } else {
             action()
         }
+    }
+
+    fun connectSaved(item: SavedSmbSummary?) {
+        if (credentialBusy || resolving || pendingLanAction != null || smbModel.transferJob != null) return
+        if (item == null) {
+            smbModel.status = resources.getString(R.string.smb_saved_missing)
+            return
+        }
+        val service = item.service
+        val open = {
+            credentialBusy = true
+            smbModel.status = null
+            pickerScope.launch {
+                var unclaimedPassword: CharArray? = null
+                try {
+                    val route = if (service != null) {
+                        if (Build.VERSION.SDK_INT < 37) {
+                            smbModel.status = resources.getString(R.string.smb_saved_requires_android17)
+                            return@launch
+                        }
+                        reopenScopedSmb(context, service) ?: return@launch
+                    } else null
+                    val saved = smbModel.credentials.load(item.id)
+                    if (saved == null) {
+                        smbModel.status = resources.getString(R.string.smb_saved_missing)
+                        return@launch
+                    }
+                    unclaimedPassword = saved.password
+                    // The stored profile may have been changed while the system picker was open.
+                    check(saved.service == service)
+                    if (route != null && service != null && !canReuseScopedSmbCredentials(
+                            service, saved.host, saved.port, route.service, route.host, route.port
+                        )
+                    ) {
+                        pickedService = route
+                        discoveredHost = route.host
+                        changedAddressProfile = item
+                        showConnectDialog = true
+                        return@launch
+                    }
+                    val endpoint = if (route == null) saved else SmbEndpoint(
+                        route.host, saved.share, saved.user, saved.domain,
+                        saved.password, route.port, route.network, route.service,
+                    )
+                    discovering = false
+                    smbModel.connect(endpoint)
+                    unclaimedPassword = null
+                } catch (_: TimeoutCancellationException) {
+                    smbModel.status = resources.getString(R.string.smb_scoped_reconnect)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    smbModel.status = resources.getString(
+                        if (service != null) R.string.smb_scoped_reconnect else R.string.smb_saved_unavailable
+                    )
+                } finally {
+                    unclaimedPassword?.fill('\u0000')
+                    credentialBusy = false
+                }
+            }
+            Unit
+        }
+        // Never fall back to ACCESS_LOCAL_NETWORK for a scoped saved connection.
+        if (service == null) withLanPermission(open) else open()
     }
 
     LaunchedEffect(Unit) { smbModel.refreshSavedShares() }
@@ -553,9 +620,11 @@ internal fun SmbBrowser(
         SmbConnectDialog(
             initialHost = discoveredHost,
             pickedService = pickedService,
+            changedAddressProfile = changedAddressProfile,
             onConnect = { newEndpoint ->
                 showConnectDialog = false
                 pickedService = null
+                changedAddressProfile = null
                 val connect = {
                     returnName = null
                     discovering = false
@@ -563,7 +632,11 @@ internal fun SmbBrowser(
                 }
                 if (newEndpoint.network != null) connect() else withLanPermission(connect)
             },
-            onDismiss = { showConnectDialog = false; pickedService = null }
+            onDismiss = {
+                showConnectDialog = false
+                pickedService = null
+                changedAddressProfile = null
+            }
         )
     }
 
@@ -855,34 +928,45 @@ internal fun SmbBrowser(
             }
 
             if (server != null && activeSession != null) {
-                val localClipboardFiles = explorerModel.clipboard?.first?.filter { !it.directory }.orEmpty()
+                val localClipboard = explorerModel.clipboard
+                val localClipboardFiles = remember(localClipboard) {
+                    smbClipboardFiles(localClipboard, Entry::directory)
+                }
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (localClipboardFiles.isNotEmpty()) {
+                    if (localClipboard != null && localClipboardFiles.isNotEmpty()) {
                         ExplorerOption(
                             selected = true,
                             enabled = !loading && transfer == null,
-                            onClick = {
+                            onClick = paste@{
+                                if (smbModel.transferJob != null || explorerModel.clipboard !== localClipboard) return@paste
                                 val folder = path.toList()
                                 smbModel.reportProgress(0L)
                                 smbModel.transferJob = scope.launch {
+                                    var uploaded = 0
                                     try {
-                                        var uploaded = 0
-                                        for (item in localClipboardFiles) {
+                                        val started = copySmbClipboardFiles(
+                                            localClipboard,
+                                            Entry::directory,
+                                            { explorerModel.clipboard },
+                                            { explorerModel.clipboard = it },
+                                        ) { item ->
                                             smbModel.reportProgress(0L)
                                             uploadLocalEntryToSmb(activeSession, folder, explorerModel.storage, item, smbModel::reportProgress)
                                             uploaded++
                                         }
-                                        explorerModel.clipboard = null
-                                        smbModel.status = "Uploaded $uploaded file(s) and verified (SHA-256)"
+                                        smbModel.status = if (started) {
+                                            resources.getQuantityString(R.plurals.smb_clipboard_verified, uploaded, uploaded)
+                                        } else null
                                     } catch (e: CancellationException) {
-                                        smbModel.status = "Upload cancelled"
+                                        smbModel.status = resources.getString(R.string.smb_clipboard_cancelled, uploaded)
                                         throw e
                                     } catch (_: Exception) {
-                                        smbModel.status = resources.getString(R.string.smb_upload_failed)
+                                        smbModel.status = if (uploaded == 0) resources.getString(R.string.smb_upload_failed)
+                                        else resources.getString(R.string.smb_clipboard_partial, uploaded)
                                     } finally {
                                         smbModel.transferJob = null
                                         smbModel.refresh++
@@ -926,7 +1010,7 @@ internal fun SmbBrowser(
                         enabled = !loading && transfer == null && !credentialBusy,
                         onClick = {
                             val snapshot = SmbEndpoint(server.host, server.share, server.user, server.domain,
-                                server.password.copyOf(), server.port)
+                                server.password.copyOf(), server.port, service = server.service)
                             credentialBusy = true
                             scope.launch {
                                 try {
@@ -959,6 +1043,15 @@ internal fun SmbBrowser(
                         Text(stringResource(R.string.smb_connect_card_title))
                     }
                 }
+                val clipboardHint = when {
+                    localClipboard?.second == true -> R.string.smb_clipboard_move_unsupported
+                    localClipboard != null && localClipboardFiles.size < localClipboard.first.size ->
+                        R.string.smb_clipboard_folders_unsupported
+                    else -> null
+                }
+                clipboardHint?.let {
+                    Text(stringResource(it), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                }
                 if (smbModel.search.isNotEmpty()) {
                     ExplorerOption(
                         selected = true,
@@ -990,7 +1083,7 @@ internal fun SmbBrowser(
                     }
                 }
             }
-            if (loading) Text(stringResource(R.string.explorer_working), color = colors.onSurfaceVariant)
+            if (loading || credentialBusy || resolving) Text(stringResource(R.string.explorer_working), color = colors.onSurfaceVariant)
 
             if (server == null) {
                 LazyColumn(
@@ -1001,7 +1094,7 @@ internal fun SmbBrowser(
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             Card(
-                                onClick = { showConnectDialog = true },
+                                onClick = { if (!credentialBusy && !resolving) showConnectDialog = true },
                                 modifier = Modifier.weight(1f).focusRequester(primaryFocus),
                                 shape = CardDefaults.shape(VireoCardShape),
                                 colors = CardDefaults.colors(
@@ -1032,22 +1125,7 @@ internal fun SmbBrowser(
                             }
 
                             Card(
-                                onClick = {
-                                    if (!credentialBusy && transfer == null) {
-                                        withLanPermission {
-                                            credentialBusy = true
-                                            scope.launch {
-                                                try {
-                                                    val saved = smbModel.credentials.load()
-                                                    if (saved == null) smbModel.status = "No saved SMB connection found"
-                                                    else { discovering = false; smbModel.connect(saved) }
-                                                } catch (e: CancellationException) { throw e }
-                                                catch (_: Exception) { smbModel.status = "Saved credentials unavailable; forget and reconnect" }
-                                                finally { credentialBusy = false }
-                                            }
-                                        }
-                                    }
-                                },
+                                onClick = { connectSaved(smbModel.savedShares.firstOrNull()) },
                                 modifier = Modifier.weight(1f),
                                 shape = CardDefaults.shape(VireoCardShape),
                                 colors = CardDefaults.colors(
@@ -1083,14 +1161,16 @@ internal fun SmbBrowser(
                         item {
                             Card(
                                 onClick = {
-                                    if (!resolving && transfer == null) {
+                                    if (!resolving && !credentialBusy && transfer == null) {
                                         resolving = true
-                                        scope.launch {
+                                        smbModel.status = null
+                                        pickerScope.launch {
                                             try {
-                                                val selection = withTimeout(120_000) { pickSmbServerViaSystem(context) }
-                                                pickedService = selection
-                                                discoveredHost = selection.host
-                                                showConnectDialog = true
+                                                withTimeout(120_000) { pickSmbServerViaSystem(context) }?.let { selection ->
+                                                    pickedService = selection
+                                                    discoveredHost = selection.host
+                                                    showConnectDialog = true
+                                                }
                                             } catch (_: TimeoutCancellationException) {
                                                 smbModel.status = resources.getString(R.string.smb_picker_unavailable)
                                             } catch (e: CancellationException) {
@@ -1183,20 +1263,8 @@ internal fun SmbBrowser(
                             ) {
                                 ListItem(
                                     selected = false,
-                                    enabled = !credentialBusy && transfer == null,
-                                    onClick = {
-                                        withLanPermission {
-                                            credentialBusy = true
-                                            scope.launch {
-                                                try {
-                                                    val loaded = smbModel.credentials.load(item.id)
-                                                    if (loaded != null) { discovering = false; smbModel.connect(loaded) }
-                                                } catch (e: CancellationException) { throw e }
-                                                catch (_: Exception) { smbModel.status = "Saved connection unavailable" }
-                                                finally { credentialBusy = false }
-                                            }
-                                        }
-                                    },
+                                    enabled = !credentialBusy && !resolving && transfer == null,
+                                    onClick = { connectSaved(item) },
                                     modifier = Modifier.weight(1f),
                                     leadingContent = {
                                         Box(Modifier.size(40.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
@@ -1372,13 +1440,14 @@ internal fun SmbBrowser(
 private fun SmbConnectDialog(
     initialHost: String,
     pickedService: PickedSmbService?,
+    changedAddressProfile: SavedSmbSummary?,
     onConnect: (SmbEndpoint) -> Unit,
     onDismiss: () -> Unit
 ) {
     val hostState = rememberTextFieldState(initialHost)
-    val shareState = rememberTextFieldState()
-    val userState = rememberTextFieldState()
-    val domainState = rememberTextFieldState()
+    val shareState = rememberTextFieldState(changedAddressProfile?.share.orEmpty())
+    val userState = rememberTextFieldState(changedAddressProfile?.user.orEmpty())
+    val domainState = rememberTextFieldState(changedAddressProfile?.domain.orEmpty())
     val passwordState = rememberTextFieldState()
     var error by remember { mutableStateOf<String?>(null) }
     val hostFocus = remember { FocusRequester() }
@@ -1386,6 +1455,7 @@ private fun SmbConnectDialog(
     val colors = MaterialTheme.colorScheme
     val invalidHostMsg = stringResource(R.string.smb_invalid_host)
     val invalidShareMsg = stringResource(R.string.smb_invalid_share)
+    val scopedAddressMsg = stringResource(R.string.smb_scoped_fixed_address)
     LaunchedEffect(Unit) { hostFocus.requestFocus() }
     LaunchedEffect(hostState, shareState) {
         snapshotFlow { hostState.text.toString() to shareState.text.toString() }.collect { error = null }
@@ -1398,6 +1468,9 @@ private fun SmbConnectDialog(
             cleanHost.isBlank() || cleanHost.contains('/') || cleanHost.contains('\\') -> {
                 error = invalidHostMsg
             }
+            pickedService != null && pickedService.host != cleanHost -> {
+                error = scopedAddressMsg
+            }
             !validSmbName(cleanShare) -> {
                 error = invalidShareMsg
             }
@@ -1405,7 +1478,7 @@ private fun SmbConnectDialog(
                 val pwdSeq = passwordState.text
                 val chars = CharArray(pwdSeq.length) { pwdSeq[it] }
                 passwordState.clearText()
-                val route = pickedService?.takeIf { it.host == cleanHost }
+                val route = pickedService
                 onConnect(
                     SmbEndpoint(
                         cleanHost,
@@ -1415,6 +1488,7 @@ private fun SmbConnectDialog(
                         chars,
                         port = route?.port ?: DEFAULT_SMB_PORT,
                         network = route?.network,
+                        service = route?.service,
                     )
                 )
             }
@@ -1435,6 +1509,13 @@ private fun SmbConnectDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(stringResource(R.string.smb_connect_card_title), style = MaterialTheme.typography.titleLarge)
+                if (changedAddressProfile != null && pickedService != null) {
+                    Text(
+                        stringResource(R.string.smb_scoped_address_changed,
+                            formatSmbUriAuthority(pickedService.host, pickedService.port)),
+                        color = colors.onSurfaceVariant
+                    )
+                }
                 TvTextField(
                     state = hostState,
                     label = stringResource(R.string.smb_host_label),
