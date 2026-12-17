@@ -49,11 +49,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.tv.material3.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -228,6 +231,9 @@ class MainActivity : ComponentActivity() {
                     model.textViewing = null
                     model.scanOpen = false
                     model.error = getString(R.string.explorer_storage_access_lost)
+                } else if (rootUri.scheme == "file") {
+                    // FileObserver is stopped in the background; pick up missed changes once.
+                    model.revision++
                 }
             }
         }
@@ -378,6 +384,17 @@ class MainActivity : ComponentActivity() {
         val writable = writeGrant && (rootUriInPath?.scheme != "file" || canCreateChildren)
 
         LaunchedEffect(parent, model.revision) { model.load(parent) }
+        LaunchedEffect(parent, folderAccess.canRead) {
+            if (!folderAccess.canRead || parent?.scheme != "file") return@LaunchedEffect
+            val directory = File(parent.path ?: return@LaunchedEffect)
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                observeLocalFolderChanges(directory).collectLatest {
+                    delay(250)
+                    // Mutations by the explorer already refresh through the model.
+                    if (!model.mutating && model.path.lastOrNull()?.first == parent) model.revision++
+                }
+            }
+        }
         val activeParentEntries = if (parent != null) model.entriesFor(parent) else emptyList()
         LaunchedEffect(parent, activeParentEntries, model.search, category, homeSearch, sortIndex, showHidden) {
             model.syncListing(parent, category, homeSearch, sortIndex, showHidden)

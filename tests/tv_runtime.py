@@ -244,6 +244,23 @@ def storage_and_timing(tv, output):
     tv.text("Delete")
     tv.key("BACK")
     tv.text(FIXTURE_FILE, focused=True)
+    external_file = f"/sdcard/{FIXTURE_DIR}/zz-external-update.txt"
+    try:
+        # The writer is outside Vireo. No Refresh, Back or launch between these assertions.
+        tv.adb("shell", "touch", external_file)
+        tv.find(lambda n: n.get("text") == "zz-external-update.txt",
+                "file added to the visible directory", timeout=8)
+        tv.text(FIXTURE_FILE, focused=True)
+        tv.adb("shell", "rm", external_file)
+        deadline = time.monotonic() + 8
+        while any(n.get("text") == "zz-external-update.txt" for n in tv.tree().iter("node")):
+            if time.monotonic() >= deadline:
+                raise AssertionError("Deleted file was not removed from the visible directory")
+            time.sleep(0.25)
+        tv.text(FIXTURE_FILE, focused=True)
+    finally:
+        tv.adb("shell", "rm", "-f", external_file)
+    print("PASS live local folder updates from an external writer without losing D-pad focus", flush=True)
     tv.key("BACK")
     tv.text(FIXTURE_DIR, focused=True)
     output.mkdir(parents=True, exist_ok=True)
