@@ -1,7 +1,8 @@
+from pathlib import Path
 import subprocess
 import unittest
-from unittest.mock import patch
-from tv_runtime import Tv, initial_install
+from unittest.mock import Mock, patch
+from tv_runtime import Tv, initial_install, smb
 
 
 class SetupTests(unittest.TestCase):
@@ -95,3 +96,20 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(result.exception.code, 75)
         install.assert_called_once_with("hierarchy.apk")
         command.assert_any_call("shell", "settings", "delete", "global", "verifier_verify_adb_installs")
+
+    def test_smb_download_revokes_all_files_before_android_launch(self):
+        tv = Mock(spec=Tv)
+        tv.adb.side_effect = ["Success", "36", "Vireo SMB fixture\n"]
+        tv.find.return_value = {"text": "Saved & verified in Downloads: vireo-smb-fixture.txt"}
+
+        def set_access(allowed):
+            self.assertFalse(allowed)
+            self.assertFalse(tv.launch.called, "Changing all-files access while running kills the app")
+
+        tv.storage_access.side_effect = set_access
+        with patch.multiple("tv_runtime", media_playback=Mock(), video_playback=Mock(),
+                            multitrack_playback=Mock(), image_viewing=Mock()):
+            smb(tv, "release.apk", "release", "test-user", "test-password", Path("."))
+        tv.storage_access.assert_called_once_with(False)
+        tv.select.assert_any_call("vireo-smb-fixture.txt", long=True, strict=True)
+        tv.select.assert_any_call("Save to Downloads", strict=True)

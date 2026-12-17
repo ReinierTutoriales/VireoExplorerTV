@@ -572,6 +572,11 @@ def smb(tv, fixture, variant, user, password, output):
     api = int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip())
     if api >= 37:
         tv.adb("shell", "pm", "grant", PACKAGE, "android.permission.ACCESS_LOCAL_NETWORK")
+    check_download = variant == "release" and api >= 30
+    if check_download:
+        # Android can kill the package when this AppOp changes. Prepare the
+        # denied state before launch so the D-pad sequence stays in the app.
+        tv.storage_access(False)
     tv.launch()
     tv.select("Local network")
     tv.select("Manual SMB connection")
@@ -587,9 +592,7 @@ def smb(tv, fixture, variant, user, password, output):
     tv.key("BACK")
     tv.text("vireo-smb-fixture.txt")
     print(f"PASS {variant} SMB text viewer streaming", flush=True)
-    if variant == "release" and api >= 30:
-        # pm clear reset access; explicitly keep the special all-files grant disabled.
-        tv.storage_access(False)
+    if check_download:
         tv.select("vireo-smb-fixture.txt", long=True, strict=True)
         tv.select("Save to Downloads", strict=True)
         saved = tv.find(lambda node: (node.get("text") or "").startswith("Saved & verified in Downloads: "),
@@ -597,7 +600,7 @@ def smb(tv, fixture, variant, user, password, output):
         if not re.fullmatch(r"vireo-smb-fixture(?: \(\d+\))?\.txt", saved):
             raise AssertionError(f"Unexpected published filename: {saved!r}")
         actual = tv.adb("shell", "cat " + shlex.quote("/sdcard/Download/" + saved))
-        if actual.strip() != "Vireo SMB fixture":
+        if actual != "Vireo SMB fixture\n":
             raise AssertionError("Published MediaStore download differs from the source")
         print("PASS release SMB download without all-files access", flush=True)
     media_playback(tv, f"{variant} SMB", output)
