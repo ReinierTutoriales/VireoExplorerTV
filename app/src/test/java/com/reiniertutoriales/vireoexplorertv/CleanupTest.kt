@@ -30,6 +30,13 @@ class CleanupTest {
         assertNotEquals(reviewed, reviewed.copy(changeSeconds = 9))
     }
 
+    @Test fun legacyFuseInodeDoesNotInvalidateContentReview() {
+        assertEquals("1", cleanupIdentity(1, 2, api = 26))
+        assertEquals(cleanupIdentity(1, 2, api = 24), cleanupIdentity(1, 3, api = 24))
+        assertNotEquals(cleanupIdentity(1, 2, api = 24), cleanupIdentity(4, 2, api = 24))
+        assertNotEquals(cleanupIdentity(1, 2, api = 27), cleanupIdentity(1, 3, api = 27))
+    }
+
     @Test fun nanosecondChangesInvalidateDeletionConsent() {
         val reviewed = CleanupStamp(5000, "1:2", 8, changeNanos = 1, modifiedNanos = 1)
         assertNotEquals(reviewed, reviewed.copy(changeNanos = 2))

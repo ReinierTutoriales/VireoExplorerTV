@@ -40,6 +40,12 @@ data class CleanupStamp(
 internal const val CLEANUP_CONTENT_LIMIT = 64 * 1024
 private const val CONTENT_REVIEW_FILE_LIMIT = 128
 
+// Android 7.0–8.1 emulated storage served by the sdcard FUSE daemon reports a counter-assigned
+// inode that is regenerated after the kernel forgets the node, so only the device is stable there.
+// Those API levels already require a full SHA-256 of the reviewed content before deletion.
+internal fun cleanupIdentity(device: Long, inode: Long, api: Int): String =
+    if (api >= 27) "$device:$inode" else "$device"
+
 internal fun Entry.hasDeletionReview(api: Int): Boolean = cleanupStamp?.let {
     directory || (uri.scheme == "file" && api >= 27) || it.contentSha256 != null
 } == true
@@ -663,7 +669,7 @@ class Storage(private val resolver: ContentResolver) {
         if (!OsConstants.S_ISREG(stat.st_mode) && !OsConstants.S_ISDIR(stat.st_mode)) null
         else file.lastModified().takeIf { it > 0 }?.let {
             CleanupStamp(
-                it, "${stat.st_dev}:${stat.st_ino}", stat.st_ctime,
+                it, cleanupIdentity(stat.st_dev, stat.st_ino, Build.VERSION.SDK_INT), stat.st_ctime,
                 if (Build.VERSION.SDK_INT >= 27) stat.st_ctim.tv_nsec else null,
                 if (Build.VERSION.SDK_INT >= 27) stat.st_mtim.tv_nsec else null
             )
@@ -678,7 +684,7 @@ class Storage(private val resolver: ContentResolver) {
         try {
             val stat = Os.fstat(fd)
             check(OsConstants.S_ISREG(stat.st_mode) && stat.st_size == size &&
-                "${stat.st_dev}:${stat.st_ino}" == stamp.identity) { "Opened file differs from the reviewed file; scan again" }
+                cleanupIdentity(stat.st_dev, stat.st_ino, Build.VERSION.SDK_INT) == stamp.identity) { "Opened file differs from the reviewed file; scan again" }
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(8192)
             var read = 0L
