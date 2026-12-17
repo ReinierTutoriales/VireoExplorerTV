@@ -411,7 +411,14 @@ def cleanup_review(tv):
     select_candidate()
     open_confirmation()
     confirm_with_remote()
-    tv.find(lambda node: (node.get("text") or "").startswith("Deleted size:"), "cleanup result")
+    completed = tv.find(
+        lambda node: re.fullmatch(r"Deleted size: .+ \((?:1 deleted, 1 failed|0 deleted, 2 failed)\)", node.get("text") or ""),
+        "cleanup result", timeout=20,
+    )
+    if not (completed.get("text") or "").endswith("(1 deleted, 1 failed)"):
+        tv.find(lambda n: n.get("text") == Path(candidate).name, "replacement after second rejection", timeout=20)
+        reasons = [n.get("text") for n in tv.tree().iter("node") if n.get("text")]
+        raise AssertionError(f"Second cleanup rejected the renewed review: {reasons}")
     if Path(candidate).name in tv.adb("shell", "ls", "-1a", "/sdcard").splitlines():
         raise AssertionError("Confirmed cleanup did not remove the selected file")
     if tv.adb("shell", "cat", protected).strip() != "keep":

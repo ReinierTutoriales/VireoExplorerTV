@@ -106,6 +106,16 @@ class SetupTests(unittest.TestCase):
         tv.adb.side_effect = ["", "disposable", "", "keep-new!!", "keep-new!!",
                               "000-vireo-keep.txt", "keep"]
 
+        def find(predicate, label, **kwargs):
+            if label != "cleanup result":
+                return
+            earlier = ET.Element("node", text="Deleted size: 0 B (0 deleted, 1 failed)")
+            completed = ET.Element("node", text="Deleted size: 10 B (1 deleted, 1 failed)")
+            self.assertFalse(predicate(earlier), "The initial rejection is not the second outcome")
+            self.assertTrue(predicate(completed), "The fresh deletion summary must be accepted")
+            return completed
+
+        tv.find.side_effect = find
         cleanup_review(tv)
 
         self.assertEqual(tv.text.call_args_list.count(call("Cancel", focused=True)), 3)

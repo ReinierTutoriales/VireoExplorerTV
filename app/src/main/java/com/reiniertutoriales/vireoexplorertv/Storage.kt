@@ -678,7 +678,7 @@ class Storage(private val resolver: ContentResolver) {
         try {
             val stat = Os.fstat(fd)
             check(OsConstants.S_ISREG(stat.st_mode) && stat.st_size == size &&
-                "${stat.st_dev}:${stat.st_ino}" == stamp.identity) { "File changed; scan again" }
+                "${stat.st_dev}:${stat.st_ino}" == stamp.identity) { "Opened file differs from the reviewed file; scan again" }
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(8192)
             var read = 0L
@@ -691,7 +691,7 @@ class Storage(private val resolver: ContentResolver) {
                 check(read <= size) { "File changed; scan again" }
                 digest.update(buffer, 0, count)
             }
-            check(read == size && directCleanupStamp(file) == stamp) { "File changed; scan again" }
+            check(read == size && directCleanupStamp(file) == stamp) { "File changed while being read; scan again" }
             return bytesToHex(digest.digest())
         } finally {
             Os.close(fd)
@@ -714,9 +714,9 @@ class Storage(private val resolver: ContentResolver) {
         if (isFileUri(entry.uri)) {
             val file = toFile(entry.uri)
             val metadata = expected.copy(contentSha256 = null)
-            check(directCleanupStamp(file) == metadata) { "File changed; scan again" }
+            check(directCleanupStamp(file) == metadata) { "File metadata changed; scan again" }
             expected.contentSha256?.let {
-                check(directCleanupDigest(file, entry.size, metadata) == it) { "File changed; scan again" }
+                check(directCleanupDigest(file, entry.size, metadata) == it) { "File contents changed; scan again" }
             }
             return revalidate(entry)
         }

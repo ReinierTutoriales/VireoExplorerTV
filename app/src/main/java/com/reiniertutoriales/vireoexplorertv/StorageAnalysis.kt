@@ -52,6 +52,13 @@ internal fun StorageAnalysis(
     var confirmDuplicateDelete by remember { mutableStateOf<Pair<Entry, Entry>?>(null) }
     var confirmLargestDelete by remember { mutableStateOf<Entry?>(null) }
 
+    fun finishRemoval() {
+        // Retire the old review before re-enabling controls; the rescan runs asynchronously.
+        result = null
+        revision++
+        deleting = false
+    }
+
     fun recordRemoval(entry: Entry) {
         removed++
         if (!entry.directory && entry.size >= 0) {
@@ -68,7 +75,6 @@ internal fun StorageAnalysis(
     LaunchedEffect(Unit) { backFocus.requestFocus() }
     BackHandler { if (!deleting) onClose() }
     LaunchedEffect(root, revision) {
-        result = null
         try {
             val scanned = storage.scan(root)
             result = scanned
@@ -151,8 +157,7 @@ internal fun StorageAnalysis(
                         // Failed items remain visible, but a changed or inaccessible item
                         // cannot inherit the user's confirmation for the previous snapshot.
                         selected = selected - processed
-                        deleting = false
-                        revision++
+                        finishRemoval()
                     }
                 }
             },
@@ -180,8 +185,7 @@ internal fun StorageAnalysis(
                         failed++
                         error = e.localizedMessage ?: "Duplicate deletion failed"
                     } finally {
-                        deleting = false
-                        revision++
+                        finishRemoval()
                     }
                 }
             },
@@ -208,8 +212,7 @@ internal fun StorageAnalysis(
                         failed++
                         error = e.localizedMessage ?: "Delete failed"
                     } finally {
-                        deleting = false
-                        revision++
+                        finishRemoval()
                     }
                 }
             },
