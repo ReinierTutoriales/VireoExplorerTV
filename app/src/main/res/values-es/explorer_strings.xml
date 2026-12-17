@@ -177,6 +177,7 @@
     <string name="smb_clipboard_partial">Subida detenida. Archivos verificados: %1$d. Revisa el destino antes de reintentar.</string>
     <plurals name="smb_clipboard_verified">
         <item quantity="one">Se subió y verificó %1$d archivo (SHA-256)</item>
+        <item quantity="many">Se subieron y verificaron %1$d archivos (SHA-256)</item>
         <item quantity="other">Se subieron y verificaron %1$d archivos (SHA-256)</item>
     </plurals>
     <string name="smb_download">Descargar</string>
