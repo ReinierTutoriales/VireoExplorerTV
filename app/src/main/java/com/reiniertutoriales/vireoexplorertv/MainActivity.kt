@@ -1464,13 +1464,18 @@ class MainActivity : ComponentActivity() {
         var focusedUri by remember(parent) { mutableStateOf<Uri?>(null) }
         var showFolderTools by remember(parent) { mutableStateOf(false) }
         var showDetailsPanel by remember(parent) { mutableStateOf(false) }
+        val detailsToggleFocus = remember { FocusRequester() }
+        fun closeFolderDetails() {
+            showDetailsPanel = false
+            detailsToggleFocus.requestFocus()
+        }
         val detailsReady = !model.mutating && !model.busy && !listingPending && !model.multi && !openingExternalFile
         val focusedEntry = visible.firstOrNull { it.uri == focusedUri } ?: visible.firstOrNull()
 
         FolderWorkspace(
             enabled = !model.mutating,
             showDetails = showDetailsPanel,
-            onCloseDetails = { showDetailsPanel = false },
+            onCloseDetails = ::closeFolderDetails,
             onNavigate = { destination ->
                 if (destination != ExplorerPage.FILES && !model.mutating && !openingExternalFile) {
                     model.selected = null
@@ -1591,7 +1596,15 @@ class MainActivity : ComponentActivity() {
                     IconButton(enabled = !model.mutating, onClick = { showFolderTools = !showFolderTools }) {
                         ExplorerIcon(R.drawable.symbol_tune, description = stringResource(R.string.explorer_folder_tools))
                     }
-                    IconButton(enabled = !model.mutating, onClick = { showDetailsPanel = !showDetailsPanel }) {
+                    ExplorerLayoutButton(gridView, !model.mutating) {
+                        focusedUri?.let { returnEntries[parent] = it }
+                        updateSettings { preferences.toggleGrid() }
+                    }
+                    IconButton(
+                        enabled = !model.mutating,
+                        modifier = Modifier.focusRequester(detailsToggleFocus),
+                        onClick = { if (showDetailsPanel) closeFolderDetails() else showDetailsPanel = true }
+                    ) {
                         ExplorerIcon(R.drawable.symbol_info, description = stringResource(R.string.properties_title))
                     }
                 }
@@ -1609,14 +1622,6 @@ class MainActivity : ComponentActivity() {
                             leadingIcon = { ExplorerIcon(R.drawable.symbol_sort) }
                         ) {
                             Text(sortLabels[sortIndex])
-                        }
-                        ExplorerOption(
-                            selected = gridView,
-                            enabled = !model.mutating,
-                            onClick = { updateSettings { preferences.toggleGrid() } },
-                            leadingIcon = { ExplorerIcon(if (gridView) R.drawable.symbol_grid_view else R.drawable.symbol_view_list) }
-                        ) {
-                            Text(stringResource(if (gridView) R.string.explorer_grid else R.string.explorer_list))
                         }
                         ExplorerOption(
                             selected = showHidden,

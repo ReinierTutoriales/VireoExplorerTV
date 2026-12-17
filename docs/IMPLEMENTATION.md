@@ -252,3 +252,12 @@ The storage diagnostics dialog presents the official ADB test command when both 
 
 - En [CI del commit 743d92b](https://github.com/ReinierTutoriales/VireoExplorerTV/actions/runs/49933759507), los registros de API 30 y 36 muestran que Android terminó el proceso al cambiar `MANAGE_EXTERNAL_STORAGE` durante la prueba. La jerarquía de API 36 mostró el launcher. El caso no había llegado a la descarga.
 - La prueba prepara el permiso antes de abrir la app. Se conservan la pulsación larga con el mando, el acceso global deshabilitado y la comprobación del contenido, incluido el salto de línea del archivo original. Una regresión comprueba el orden de preparación. El APK no cambia. Referencia: [permisos de almacenamiento para pruebas](https://developer.android.com/training/data-storage/manage-all-files#enable-testing).
+
+### Carpetas y navegación TV · 2026-12-16
+
+La [captura de referencia API 36](https://github.com/ReinierTutoriales/VireoExplorerTV/actions/runs/49939287754/artifacts/17066395487) mostró cuatro tarjetas por fila y dos filas completas en 1080p. El espacio de ilustración crecía con el ancho de la tarjeta aun para carpetas sin miniatura; SMB también repetía su ruta en la raíz y ocultaba el cambio de vista entre acciones desplazables.
+
+- La cuadrícula adaptativa conserva los nombres de dos líneas, la vista previa local, el borde de foco y la pulsación larga nativa. La ilustración ocupa 84 dp de altura para que las tarjetas no crezcan al ensanchar la pantalla. Es una decisión de densidad de Vireo, no una medida exigida por Google. SMB reutiliza las tarjetas sin iniciar lecturas remotas para miniaturas.
+- Archivos y SMB comparten un botón TV Material que indica la vista a la que cambia. En Archivos, cambiar de vista recupera la última entrada enfocada cuando sigue visible; cerrar el panel de detalles devuelve el foco a su botón. El subtítulo de SMB muestra solo los ancestros cuando no se está en la raíz.
+- El guion TV comprueba con D-pad el cambio de vista en ambos sentidos en Archivos, la vuelta del foco desde Detalles, y conserva las pruebas de pulsación larga. La captura nueva y las pruebas de emulador son la evidencia de aceptación; no se infiere rendimiento solo del tamaño de las tarjetas.
+- Referencias: [listas y cuadrículas en Compose para TV](https://developer.android.com/training/tv/playback/compose/lists), [restauración de foco](https://developer.android.com/develop/ui/compose/touch-input/focus/focus-restoration) y [diseño de tarjetas para TV](https://developer.android.com/design/ui/tv/guides/components/cards).

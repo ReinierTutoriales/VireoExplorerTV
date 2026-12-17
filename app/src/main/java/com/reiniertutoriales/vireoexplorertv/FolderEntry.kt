@@ -13,7 +13,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
@@ -50,6 +49,17 @@ internal fun FolderEntry(
 }
 
 internal val ExplorerGridWidth = 156.dp
+private val ExplorerGridArtworkHeight = 84.dp
+
+@Composable
+internal fun ExplorerLayoutButton(grid: Boolean, enabled: Boolean, onToggle: () -> Unit) {
+    IconButton(enabled = enabled, onClick = onToggle) {
+        ExplorerIcon(
+            if (grid) R.drawable.symbol_view_list else R.drawable.symbol_grid_view,
+            description = stringResource(if (grid) R.string.explorer_list else R.string.explorer_grid)
+        )
+    }
+}
 
 @Composable
 internal fun ExplorerFileItem(
@@ -112,7 +122,7 @@ internal fun ExplorerFileItem(
                 Box(
                     Modifier
                         .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
+                        .height(ExplorerGridArtworkHeight)
                         .background(tone.container),
                     contentAlignment = Alignment.Center
                 ) {
@@ -120,7 +130,7 @@ internal fun ExplorerFileItem(
                         Icon(
                             painterResource(R.drawable.symbol_folder_filled),
                             contentDescription = null,
-                            modifier = Modifier.size(54.dp),
+                            modifier = Modifier.size(44.dp),
                             tint = tone.icon
                         )
                     } else {
@@ -150,7 +160,6 @@ internal fun ExplorerFileItem(
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 2,
                         maxLines = 2,
-                        textAlign = TextAlign.Center,
                         overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleSmall
                     )
@@ -158,7 +167,6 @@ internal fun ExplorerFileItem(
                         Text(
                             subtitle,
                             modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodySmall,

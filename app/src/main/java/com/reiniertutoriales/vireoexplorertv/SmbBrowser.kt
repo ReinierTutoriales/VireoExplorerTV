@@ -819,19 +819,22 @@ internal fun SmbBrowser(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        server?.let { (listOf(it.host, it.share) + path).joinToString(" / ") }
-                            ?: stringResource(R.string.smb_subtitle_disconnected),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (server == null || path.isNotEmpty()) {
+                        Text(
+                            server?.let { (listOf(it.host, it.share) + path.dropLast(1)).joinToString(" / ") }
+                                ?: stringResource(R.string.smb_subtitle_disconnected),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 if (server != null) {
                     IconButton(enabled = !loading, onClick = { showSearchDialog = true }) {
                         ExplorerIcon(R.drawable.symbol_search, description = stringResource(R.string.explorer_search))
                     }
+                    ExplorerLayoutButton(settings.grid, !loading && transfer == null, onToggleGrid)
                 } else if (smbModel.savedShares.isNotEmpty()) {
                     ExplorerOption(
                         selected = false,
@@ -912,14 +915,6 @@ internal fun SmbBrowser(
                         leadingIcon = { ExplorerIcon(R.drawable.symbol_upload) }
                     ) {
                         Text(stringResource(R.string.smb_upload))
-                    }
-                    ExplorerOption(
-                        selected = settings.grid,
-                        enabled = !loading,
-                        onClick = onToggleGrid,
-                        leadingIcon = { ExplorerIcon(if (settings.grid) R.drawable.symbol_grid_view else R.drawable.symbol_view_list) }
-                    ) {
-                        Text(stringResource(if (settings.grid) R.string.explorer_grid else R.string.explorer_list))
                     }
                     ExplorerOption(
                         selected = false,

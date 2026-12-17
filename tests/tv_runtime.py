@@ -133,11 +133,12 @@ class Tv:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
         return (x1 + x2) // 2, (y1 + y2) // 2
 
-    def select(self, label, long=False, strict=False):
+    def select(self, label, long=False, strict=False, description=False):
+        attribute = "content-desc" if description else "text"
         attempts = set()
         for _ in range(10):
             tree = self.tree()
-            target = next((node for node in tree.iter("node") if node.get("text") == label), None)
+            target = next((node for node in tree.iter("node") if node.get(attribute) == label), None)
             focused = next((node for node in tree.iter("node") if node.get("focused") == "true"), None)
             if target is None or focused is None:
                 break
@@ -159,7 +160,7 @@ class Tv:
         if long or strict:
             raise AssertionError(f"Cannot reach {label!r} using D-pad (long={long})")
         print(f"Touch fallback for {label!r}; not a D-pad pass", flush=True)
-        self.tap(self.text(label))
+        self.tap(self.find(lambda node: node.get(attribute) == label, label))
 
     def tap(self, node):
         x, y = self.center(node)
@@ -226,7 +227,19 @@ def storage_and_timing(tv, output):
     tv.screenshot(output / "folder-grid.png")
     tv.key("DPAD_CENTER")
     tv.text(FIXTURE_FILE, focused=True)
-    tv.key("DPAD_CENTER", long=True)
+    tv.key("DPAD_UP")
+    tv.select("List view", strict=True, description=True)
+    tv.text(FIXTURE_FILE, focused=True)
+    tv.screenshot(output / "folder-list.png")
+    tv.key("DPAD_UP")
+    tv.select("Grid view", strict=True, description=True)
+    tv.text(FIXTURE_FILE, focused=True)
+    tv.key("DPAD_UP")
+    tv.select("Properties", strict=True, description=True)
+    tv.text("Properties")
+    tv.key("BACK")
+    tv.find(lambda node: node.get("content-desc") == "Properties", "details toggle", focused=True)
+    tv.select(FIXTURE_FILE, long=True, strict=True)
     tv.text("Rename")
     tv.text("Delete")
     tv.key("BACK")
