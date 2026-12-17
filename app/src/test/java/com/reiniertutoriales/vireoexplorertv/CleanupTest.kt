@@ -30,6 +30,21 @@ class CleanupTest {
         assertNotEquals(reviewed, reviewed.copy(changeSeconds = 9))
     }
 
+    @Test fun nanosecondChangesInvalidateDeletionConsent() {
+        val reviewed = CleanupStamp(5000, "1:2", 8, changeNanos = 1, modifiedNanos = 1)
+        assertNotEquals(reviewed, reviewed.copy(changeNanos = 2))
+        assertNotEquals(reviewed, reviewed.copy(modifiedNanos = 2))
+        assertNotEquals(reviewed, reviewed.copy(contentSha256 = "different"))
+    }
+
+    @Test fun duplicateBudgetMustCoverAtLeastTwoWholeFiles() {
+        val mib = 1024L * 1024
+        assertFalse(fitsDuplicatePair(300 * mib, 512 * mib))
+        assertTrue(fitsDuplicatePair(300 * mib, 1024 * mib))
+        assertTrue(fitsDuplicatePair(256 * mib, 512 * mib))
+        assertFalse(fitsDuplicatePair(Long.MAX_VALUE, 1024 * mib))
+    }
+
     @Test fun protectsStandardAndroidRootDirectories() {
         for (dir in listOf("Download", "Podcasts", "Ringtones", "Alarms", "Notifications", "DCIM", "Movies", "Music")) {
             assertTrue(dir, isProtectedStandardFolder(dir, depth = 1))

@@ -133,7 +133,7 @@ class Tv:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
         return (x1 + x2) // 2, (y1 + y2) // 2
 
-    def select(self, label, long=False, strict=False, description=False):
+    def select(self, label, long=False, strict=False, description=False, prefer_vertical=False):
         attribute = "content-desc" if description else "text"
         attempts = set()
         for _ in range(10):
@@ -149,7 +149,8 @@ class Tv:
             tx, ty = self.center(target)
             directions = [("RIGHT" if tx > x else "LEFT", abs(tx - x)),
                           ("DOWN" if ty > y else "UP", abs(ty - y))]
-            for direction, distance in sorted(directions, key=lambda item: -item[1]):
+            order = directions[::-1] if prefer_vertical else sorted(directions, key=lambda item: -item[1])
+            for direction, distance in order:
                 attempt = (x, y, direction)
                 if distance > 8 and attempt not in attempts:
                     attempts.add(attempt)
@@ -363,25 +364,32 @@ def cleanup_review(tv):
     tv.text("Applications")
     tv.select("Cleanup")
     tv.select("Scan storage & clean files")
-    tv.select(Path(candidate).name)
-    tv.select("Delete selected (1)")
+    tv.text(Path(candidate).name)
+    tv.select("Cleanup (1)", strict=True)
+    tv.key("DPAD_DOWN")
+    tv.text(Path(candidate).name, focused=True)
+    tv.key("DPAD_CENTER")
+    tv.select("Delete selected (1)", prefer_vertical=True)
     tv.text("Delete selected items?")
     tv.select("Cancel")
     if tv.adb("shell", "cat", candidate).strip() != "disposable":
         raise AssertionError("Cancel changed the cleanup candidate")
-    tv.select("Delete selected (1)")
+    tv.select("Delete selected (1)", prefer_vertical=True)
     # Replace the reviewed file after the confirmation opens, with the same name and length.
     replacement = candidate + ".replacement"
-    tv.adb("shell", f"printf 'keep-new!!' > {replacement}; mv -f {replacement} {candidate}")
+    tv.adb("shell", f"printf 'keep-new!!' > {replacement} && mv -f {replacement} {candidate}")
+    tv.text("Delete selected items?")
+    if tv.adb("shell", "cat", candidate).strip() != "keep-new!!":
+        raise AssertionError("Replacement fixture did not reach the reviewed path")
     tv.select("Delete")
     tv.find(lambda n: "could not be deleted" in (n.get("text") or ""), "stale cleanup rejected", timeout=15)
     if tv.adb("shell", "cat", candidate).strip() != "keep-new!!":
         raise AssertionError("Cleanup deleted a replacement that was not reviewed")
     tv.find(lambda n: n.get("text") == Path(candidate).name, "replacement scanned", timeout=20)
-    tv.select(Path(candidate).name)
-    tv.select("Delete selected (1)")
+    tv.select(Path(candidate).name, prefer_vertical=True)
+    tv.select("Delete selected (1)", prefer_vertical=True)
     tv.select("Delete")
-    tv.find(lambda node: (node.get("text") or "").startswith("Freed:"), "cleanup result")
+    tv.find(lambda node: (node.get("text") or "").startswith("Deleted size:"), "cleanup result")
     if Path(candidate).name in tv.adb("shell", "ls", "-1a", "/sdcard").splitlines():
         raise AssertionError("Confirmed cleanup did not remove the selected file")
     if tv.adb("shell", "cat", protected).strip() != "keep":

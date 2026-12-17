@@ -28,7 +28,21 @@ data class Entry(val uri: Uri, val name: String, val mime: String, val size: Lon
     val directory get() = mime == D.Document.MIME_TYPE_DIR
 }
 
-data class CleanupStamp(val modifiedMs: Long, val identity: String?, val changeSeconds: Long? = null)
+data class CleanupStamp(
+    val modifiedMs: Long,
+    val identity: String?,
+    val changeSeconds: Long? = null,
+    val changeNanos: Long? = null,
+    val modifiedNanos: Long? = null,
+    val contentSha256: String? = null
+)
+
+internal const val CLEANUP_CONTENT_LIMIT = 64 * 1024
+private const val CONTENT_REVIEW_FILE_LIMIT = 128
+
+internal fun Entry.hasDeletionReview(api: Int): Boolean = cleanupStamp?.let {
+    directory || (uri.scheme == "file" && api >= 27) || it.contentSha256 != null
+} == true
 
 private val LOW_RISK_CACHE_NAMES = setOf("thumbs.db", ".ds_store")
 
@@ -174,20 +188,33 @@ class Storage(private val resolver: ContentResolver) {
         parent: Uri,
         sorted: Boolean,
         includeWriteFlags: Boolean = true,
-        reviewCleanup: Boolean = false
+        reviewCleanup: Boolean = false,
+        limit: Int = Int.MAX_VALUE
     ): List<Entry> = withContext(Dispatchers.IO) {
         requireGrant(parent)
         if (isFileUri(parent)) {
             val dir = toFile(parent)
-            val list = dir.listFiles() ?: error("Cannot read folder")
             val parentWritable = includeWriteFlags && dir.canWrite()
-            return@withContext buildList(list.size) {
-                for (f in list) {
-                    coroutineContext.ensureActive()
+            val jobContext = coroutineContext
+            fun collect(list: Sequence<File>): List<Entry> = buildList {
+                for (f in list.take(limit)) {
+                    jobContext.ensureActive()
                     val entry = entryFromFile(f, parentWritable, includeWriteFlags)
                     add(if (reviewCleanup) entry.copy(cleanupStamp = directCleanupStamp(f)) else entry)
                 }
-            }.let { if (sorted) it.sortedWith(defaultEntryComparator) else it }
+            }
+            val entries = if (reviewCleanup && Build.VERSION.SDK_INT >= 26) {
+                Files.newDirectoryStream(dir.toPath()).use { stream ->
+                    collect(stream.asSequence().map { it.toFile() })
+                }
+            } else if (reviewCleanup) {
+                val names = dir.list() ?: error("Cannot read folder")
+                collect(names.asSequence().map { File(dir, it) })
+            } else {
+                val list = dir.listFiles() ?: error("Cannot read folder")
+                collect(list.asSequence())
+            }
+            return@withContext if (sorted) entries.sortedWith(defaultEntryComparator) else entries
         }
         val uri = D.buildChildDocumentsUriUsingTree(parent, D.getDocumentId(parent))
         val columns = arrayOf(
@@ -204,7 +231,7 @@ class Storage(private val resolver: ContentResolver) {
                 runCatching { c.getColumnIndexOrThrow(D.Document.COLUMN_LAST_MODIFIED) }.getOrNull()
             } else null
             buildList {
-                while (c.moveToNext()) {
+                while (size < limit && c.moveToNext()) {
                     coroutineContext.ensureActive()
                     add(
                         Entry(
@@ -505,6 +532,7 @@ class Storage(private val resolver: ContentResolver) {
         queue.add(root to 0)
         var limited = false
         var failures = 0
+        var contentReviews = 0
         while (queue.isNotEmpty()) {
             coroutineContext.ensureActive()
             val (folder, depth) = queue.removeFirst()
@@ -513,11 +541,17 @@ class Storage(private val resolver: ContentResolver) {
             } else folder.toString()
             if (!seen.add(seenKey)) continue
             if (seen.size > 2000 || files.size >= 20000) { limited = true; break }
-            val entries = try { listChildren(folder, sorted = false, reviewCleanup = true) } catch (e: CancellationException) { throw e } catch (_: Exception) { failures++; continue }
+            // Peek at one extra row so a capped folder is never mistaken for a complete listing.
+            val remaining = (20000 - files.size) + (2000 - folders.size)
+            val entries = try { listChildren(folder, sorted = false, reviewCleanup = true, limit = remaining + 1) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { failures++; continue }
+            if (entries.size > remaining) limited = true
             if (entries.isEmpty()) {
                 folders[folder]?.takeIf { !isProtectedStandardFolder(it.name, depth) }?.let { emptyFolders.add(it) }
             }
-            for (entry in entries) {
+            for ((index, entry) in entries.withIndex()) {
+                if (index == remaining) break
                 coroutineContext.ensureActive()
                 if (isFileUri(entry.uri) && entry.cleanupStamp == null) {
                     failures++
@@ -525,8 +559,28 @@ class Storage(private val resolver: ContentResolver) {
                 }
                 if (entry.directory) {
                     if (entry.name.equals("Android", ignoreCase = true) && depth == 0) continue
-                    if (depth < 32 && queue.size < 2000) { folders[entry.uri] = entry; queue.add(entry.uri to depth + 1) } else limited = true
-                } else if (files.size < 20000) files.add(entry) else limited = true
+                    if (depth < 32 && folders.size < 2000) {
+                        folders[entry.uri] = entry
+                        queue.add(entry.uri to depth + 1)
+                    } else limited = true
+                } else if (files.size < 20000) {
+                    val stamp = entry.cleanupStamp
+                    if ((Build.VERSION.SDK_INT < 27 || !isFileUri(entry.uri)) && stamp != null &&
+                        cleanupReason(entry.name) != null && entry.size in 0L..CLEANUP_CONTENT_LIMIT.toLong() &&
+                        entry.flags and D.Document.FLAG_SUPPORTS_DELETE != 0 &&
+                        contentReviews < CONTENT_REVIEW_FILE_LIMIT) {
+                        contentReviews++
+                        val digest = try {
+                            if (isFileUri(entry.uri)) directCleanupDigest(toFile(entry.uri), entry.size, stamp)
+                            else safCleanupDigest(entry).also { currentSafCleanup(entry, stamp) }
+                        }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { failures++; null }
+                        files.add(entry.copy(cleanupStamp = stamp.copy(contentSha256 = digest)))
+                    } else {
+                        files.add(entry)
+                    }
+                } else limited = true
             }
         }
         ScanResult(
@@ -537,13 +591,13 @@ class Storage(private val resolver: ContentResolver) {
         )
     }
 
-    internal suspend fun scanDuplicates(files: List<Entry>): DuplicateScan = withContext(Dispatchers.IO) {
-        var limited = false
+    internal suspend fun scanDuplicates(files: List<Entry>, extended: Boolean = false): DuplicateScan = withContext(Dispatchers.IO) {
+        var skipped = 0
         var failures = 0
         val duplicates = ArrayList<List<Entry>>()
         val buffer = ByteArray(128 * 1024)
         var sampleBudget = 64L * 1024 * 1024
-        var budget = 512L * 1024 * 1024
+        var budget = (if (extended) 1024L else 512L) * 1024 * 1024
         for ((size, group) in files.filter { it.size > 0 }.distinctBy { it.uri }.groupBy { it.size }.toSortedMap()) {
             if (group.size < 2) continue
             val candidateGroups = if (size > 128 * 1024L) {
@@ -551,7 +605,7 @@ class Storage(private val resolver: ContentResolver) {
                 val sampleSize = 64 * 1024
                 for (entry in group) {
                     coroutineContext.ensureActive()
-                    if (sampleSize > sampleBudget) { limited = true; continue }
+                    if (sampleSize > sampleBudget) { skipped++; continue }
                     sampleBudget -= sampleSize
                     try {
                         val (prefixHash, sampledBytes) = openInput(entry.uri).use { input ->
@@ -566,21 +620,30 @@ class Storage(private val resolver: ContentResolver) {
                 listOf(group)
             }
             for (candidates in candidateGroups) {
+                // Don't spend the rest of the budget on one entry that cannot form a pair.
+                if (!fitsDuplicatePair(size, budget)) {
+                    skipped += candidates.size
+                    continue
+                }
                 val hashes = mutableMapOf<String, MutableList<Entry>>()
                 for (entry in candidates) {
                     coroutineContext.ensureActive()
-                    if (size > budget) { limited = true; continue }
+                    if (size > budget) { skipped++; continue }
                     try {
                         val md = MessageDigest.getInstance("SHA-256")
                         var read = 0L
                         openInput(entry.uri).use { input ->
                             while (true) {
                                 coroutineContext.ensureActive()
-                                val n = input.read(buffer)
+                                if (read == size) {
+                                    check(input.read() == -1) { "File changed during scan" }
+                                    break
+                                }
+                                val n = input.read(buffer, 0, minOf(buffer.size.toLong(), size - read).toInt())
                                 if (n < 0) break
+                                check(n > 0) { "File could not be read" }
                                 read += n
                                 budget -= n
-                                check(budget >= 0 && read <= size)
                                 md.update(buffer, 0, n)
                             }
                         }
@@ -592,27 +655,80 @@ class Storage(private val resolver: ContentResolver) {
                 duplicates.addAll(hashes.values.filter { it.size > 1 })
             }
         }
-        DuplicateScan(duplicates, limited, failures)
+        DuplicateScan(duplicates, skipped, failures)
     }
 
     private fun directCleanupStamp(file: File): CleanupStamp? = try {
         val stat = Os.lstat(file.absolutePath)
         if (!OsConstants.S_ISREG(stat.st_mode) && !OsConstants.S_ISDIR(stat.st_mode)) null
         else file.lastModified().takeIf { it > 0 }?.let {
-            CleanupStamp(it, "${stat.st_dev}:${stat.st_ino}", stat.st_ctime)
+            CleanupStamp(
+                it, "${stat.st_dev}:${stat.st_ino}", stat.st_ctime,
+                if (Build.VERSION.SDK_INT >= 27) stat.st_ctim.tv_nsec else null,
+                if (Build.VERSION.SDK_INT >= 27) stat.st_mtim.tv_nsec else null
+            )
         }
     } catch (_: Exception) {
         null
     }
 
-    private fun revalidateCleanup(entry: Entry): Entry {
+    private suspend fun directCleanupDigest(file: File, size: Long, stamp: CleanupStamp): String {
+        require(size in 0L..CLEANUP_CONTENT_LIMIT.toLong())
+        val fd = Os.open(file.absolutePath, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
+        try {
+            val stat = Os.fstat(fd)
+            check(OsConstants.S_ISREG(stat.st_mode) && stat.st_size == size &&
+                "${stat.st_dev}:${stat.st_ino}" == stamp.identity) { "File changed; scan again" }
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(8192)
+            var read = 0L
+            while (true) {
+                coroutineContext.ensureActive()
+                // One lookahead byte catches growth without an unbounded read.
+                val count = Os.read(fd, buffer, 0, minOf(buffer.size.toLong(), size - read + 1).toInt())
+                if (count == 0) break
+                read += count
+                check(read <= size) { "File changed; scan again" }
+                digest.update(buffer, 0, count)
+            }
+            check(read == size && directCleanupStamp(file) == stamp) { "File changed; scan again" }
+            return bytesToHex(digest.digest())
+        } finally {
+            Os.close(fd)
+        }
+    }
+
+    private suspend fun safCleanupDigest(entry: Entry): String {
+        require(entry.size in 0L..CLEANUP_CONTENT_LIMIT.toLong())
+        val jobContext = coroutineContext
+        return openInput(entry.uri).use {
+            val (digest, read) = sampledPrefixSha256(it, entry.size.toInt() + 1) { jobContext.ensureActive() }
+            check(read.toLong() == entry.size) { "File changed; scan again" }
+            digest
+        }
+    }
+
+    private suspend fun revalidateCleanup(entry: Entry): Entry {
         val expected = checkNotNull(entry.cleanupStamp) { "Cannot verify reviewed file; scan again" }
         requireGrant(entry.uri, write = false)
         if (isFileUri(entry.uri)) {
             val file = toFile(entry.uri)
-            check(directCleanupStamp(file) == expected) { "File changed; scan again" }
+            val metadata = expected.copy(contentSha256 = null)
+            check(directCleanupStamp(file) == metadata) { "File changed; scan again" }
+            expected.contentSha256?.let {
+                check(directCleanupDigest(file, entry.size, metadata) == it) { "File changed; scan again" }
+            }
             return revalidate(entry)
         }
+        val current = currentSafCleanup(entry, expected)
+        expected.contentSha256?.let {
+            check(safCleanupDigest(entry) == it) { "File changed; scan again" }
+            return currentSafCleanup(entry, expected)
+        }
+        return current
+    }
+
+    private fun currentSafCleanup(entry: Entry, expected: CleanupStamp): Entry {
         val columns = arrayOf(D.Document.COLUMN_DISPLAY_NAME, D.Document.COLUMN_SIZE, D.Document.COLUMN_FLAGS,
             D.Document.COLUMN_MIME_TYPE, D.Document.COLUMN_LAST_MODIFIED)
         return checkNotNull(resolver.query(entry.uri, columns, null, null, null)).use { c ->
@@ -631,13 +747,17 @@ class Storage(private val resolver: ContentResolver) {
         check(if (current.directory) isFileUri(current.uri) else current.size >= 0) {
             "Could not reliably verify the reviewed item"
         }
-        if (current.directory) check(children(current.uri).isEmpty()) { "Folder is no longer empty" }
+        if (current.directory) check(listChildren(current.uri, sorted = false, reviewCleanup = true, limit = 1).isEmpty()) {
+            "Folder is no longer empty"
+        }
         coroutineContext.ensureActive()
         check(deleteDocumentRaw(current.uri)) { "Could not delete reviewed item" }
     }
 
     internal suspend fun deleteReviewedLargeFile(entry: Entry) = withContext(Dispatchers.IO) {
-        require(!entry.directory)
+        require(!entry.directory && entry.hasDeletionReview(Build.VERSION.SDK_INT)) {
+            "Cannot verify reviewed file; use Files instead"
+        }
         deleteReviewed(entry)
     }
 
@@ -681,6 +801,7 @@ class Storage(private val resolver: ContentResolver) {
 
     suspend fun cleanCandidate(entry: Entry) = withContext(Dispatchers.IO) {
         check(entry.directory || cleanupReason(entry.name) != null)
+        check(entry.hasDeletionReview(Build.VERSION.SDK_INT)) { "Cannot verify reviewed file; use Files instead" }
         deleteReviewed(entry)
     }
 
@@ -978,37 +1099,55 @@ internal suspend fun measureOwnInactiveCache(context: Context): Long = withConte
 }
 
 internal fun measureInactiveCacheDir(cacheRoot: File, activeCutoffMs: Long, checkCancelled: () -> Unit = {}): Long =
-    visitInactiveCache(cacheRoot, activeCutoffMs, false, checkCancelled)
+    visitInactiveCache(cacheRoot, activeCutoffMs, false, checkCancelled).logicalBytes
 
-internal suspend fun cleanOwnInactiveCache(context: Context): Long = withContext(Dispatchers.IO) {
+internal suspend fun cleanOwnInactiveCache(context: Context): CacheCleanupResult = withContext(Dispatchers.IO) {
     cleanInactiveCacheDir(context.cacheDir, System.currentTimeMillis() - CACHE_IDLE_MS) { ensureActive() }
 }
 
-internal fun cleanInactiveCacheDir(cacheRoot: File, activeCutoffMs: Long, checkCancelled: () -> Unit = {}): Long =
+internal fun cleanInactiveCacheDir(cacheRoot: File, activeCutoffMs: Long, checkCancelled: () -> Unit = {}): CacheCleanupResult =
     visitInactiveCache(cacheRoot, activeCutoffMs, true, checkCancelled)
 
-private fun visitInactiveCache(root: File, cutoff: Long, delete: Boolean, checkCancelled: () -> Unit): Long {
-    fun visit(dir: File, depth: Int): Long {
-        if (depth > 32) return 0
-        var bytes = 0L
-        for (file in dir.listFiles().orEmpty()) {
+internal data class CacheCleanupResult(val logicalBytes: Long, val failures: Int)
+
+private fun visitInactiveCache(root: File, cutoff: Long, delete: Boolean, checkCancelled: () -> Unit): CacheCleanupResult {
+    var failures = 0
+    var bytes = 0L
+    fun visit(dir: File, depth: Int) {
+        checkCancelled()
+        if (depth > 32) {
+            failures++
+            return
+        }
+        val files = dir.listFiles()
+        if (files == null) {
+            failures++
+            return
+        }
+        for (file in files) {
             checkCancelled()
             // The producer manages image staging and FileProvider exports, which may still be in use.
             if (depth == 0 && file.name in MANAGED_CACHE_DIRECTORIES) continue
             if (isSymbolicLinkFile(file)) continue
             if (file.isDirectory) {
-                bytes += visit(file, depth + 1)
+                visit(file, depth + 1)
             } else {
                 val modified = file.lastModified()
                 if (modified in 1 until cutoff && file.isFile) {
                     val size = file.length()
-                    if (!delete || (file.lastModified() == modified && file.delete())) bytes += size
+                    if (!delete) {
+                        bytes += size
+                    } else if (file.lastModified() != modified || file.length() != size || isSymbolicLinkFile(file) || !file.delete()) {
+                        failures++
+                    } else {
+                        bytes += size
+                    }
                 }
             }
         }
-        return bytes
     }
-    return visit(root, 0)
+    visit(root, 0)
+    return CacheCleanupResult(bytes, failures)
 }
 
 fun validName(name: String) = name.isNotBlank() && name != "." && name != ".." && name.none { it == '/' || it == '\\' || it == '\u0000' }
@@ -1017,7 +1156,12 @@ internal data class ScanResult(
     val count: Int, val bytes: Long, val largest: List<Entry>, val limited: Boolean,
     val failures: Int, val candidates: List<Entry>, val files: List<Entry>
 )
-internal data class DuplicateScan(val groups: List<List<Entry>>, val limited: Boolean, val failures: Int)
+internal fun fitsDuplicatePair(fileBytes: Long, budgetBytes: Long): Boolean =
+    fileBytes > 0 && fileBytes <= budgetBytes / 2
+
+internal data class DuplicateScan(val groups: List<List<Entry>>, val skipped: Int, val failures: Int) {
+    val limited: Boolean get() = skipped > 0
+}
 
 internal fun cleanupReason(name: String): String? {
     val lower = name.lowercase(Locale.ROOT)

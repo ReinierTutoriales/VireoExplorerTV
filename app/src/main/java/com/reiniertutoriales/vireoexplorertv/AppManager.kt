@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,7 @@ internal fun AppManager(
     onRequestStorageAccess: () -> Unit
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -155,7 +157,6 @@ internal fun AppManager(
     }
     val restingBorder = Border(BorderStroke(1.dp, colors.borderVariant), shape = VireoCardShape)
     val focusBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
-    val freedOwnCacheTemplate = stringResource(R.string.cleaner_own_cache_freed)
     val cacheCleanupFailed = stringResource(R.string.cleaner_cache_failed)
     if (confirmCacheCleanup) {
         TvConfirmDialog(
@@ -166,9 +167,13 @@ internal fun AppManager(
                 cleaningOwnCache = true
                 scope.launch {
                     try {
-                        val freed = cleanOwnInactiveCache(context)
+                        val outcome = cleanOwnInactiveCache(context)
                         ownCacheBytes = measureOwnInactiveCache(context)
-                        notice = String.format(freedOwnCacheTemplate, Formatter.formatFileSize(context, freed))
+                        val deletedSize = Formatter.formatFileSize(context, outcome.logicalBytes)
+                        notice = if (outcome.failures == 0) resources.getString(R.string.cleaner_own_cache_freed, deletedSize)
+                        else resources.getQuantityString(
+                            R.plurals.cleaner_own_cache_partial, outcome.failures, deletedSize, outcome.failures
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {

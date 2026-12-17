@@ -1,6 +1,7 @@
 package com.reiniertutoriales.vireoexplorertv
 
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
@@ -18,7 +19,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,11 +42,12 @@ internal fun StorageAnalysis(
     var mode by remember { mutableIntStateOf(2) }
     var revision by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf(false) }
-    var selected by remember(root, revision) { mutableStateOf<Set<Uri>>(emptySet()) }
+    var selected by remember(root) { mutableStateOf<Set<Uri>>(emptySet()) }
     var removed by remember(root) { mutableIntStateOf(0) }
     var removedBytes by remember(root) { mutableLongStateOf(0L) }
     var failed by remember(root) { mutableIntStateOf(0) }
     var confirmBatchDelete by remember { mutableStateOf(false) }
+    var batchErrors by remember(root) { mutableStateOf<Map<Uri, String>>(emptyMap()) }
     var confirmDuplicateDelete by remember { mutableStateOf<Pair<Entry, Entry>?>(null) }
     var confirmLargestDelete by remember { mutableStateOf<Entry?>(null) }
 
@@ -56,6 +60,7 @@ internal fun StorageAnalysis(
 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     val backFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { backFocus.requestFocus() }
@@ -78,10 +83,11 @@ internal fun StorageAnalysis(
     val report = result
     var duplicates by remember(report) { mutableStateOf<DuplicateScan?>(null) }
     var duplicateError by remember(report) { mutableStateOf(false) }
-    LaunchedEffect(report, mode) {
+    var extendedDuplicateScan by remember(report) { mutableStateOf(false) }
+    LaunchedEffect(report, mode, extendedDuplicateScan) {
         if (report != null && mode == 1 && duplicates == null) {
             duplicateError = false
-            try { duplicates = storage.scanDuplicates(report.files) }
+            try { duplicates = storage.scanDuplicates(report.files, extendedDuplicateScan) }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { duplicateError = true }
         }
@@ -89,15 +95,17 @@ internal fun StorageAnalysis(
     fun canReviewDelete(entry: Entry): Boolean = writable && entry.cleanupStamp != null &&
         (if (entry.directory) entry.uri.scheme == "file" else entry.size >= 0) &&
         entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0
+    fun canDeleteReviewed(entry: Entry): Boolean = canReviewDelete(entry) &&
+        entry.hasDeletionReview(Build.VERSION.SDK_INT)
     fun location(entry: Entry): String = if (entry.uri.scheme == "file") entry.uri.path.orEmpty()
         else runCatching { DocumentsContract.getDocumentId(entry.uri) }.getOrElse { entry.uri.toString() }
     val bulkUris = remember(report, writable) {
-        report?.candidates.orEmpty().filter { canReviewDelete(it) && isConservativeCleanupCandidate(it.name, it.directory) }
+        report?.candidates.orEmpty().filter { canDeleteReviewed(it) && isConservativeCleanupCandidate(it.name, it.directory) }
             .map { it.uri }.toSet()
     }
     val targets = remember(report, selected, writable) {
         report?.candidates.orEmpty().filter {
-            it.uri in selected && canReviewDelete(it)
+            it.uri in selected && canDeleteReviewed(it)
         }
     }
 
@@ -113,7 +121,8 @@ internal fun StorageAnalysis(
             onConfirm = {
                 deleting = true
                 scope.launch {
-                    var batchFailures = 0
+                    val reviewErrors = LinkedHashMap<Uri, String>()
+                    val processed = mutableSetOf<Uri>()
                     try {
                         for (entry in targets) {
                             try {
@@ -121,13 +130,20 @@ internal fun StorageAnalysis(
                                 recordRemoval(entry)
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (_: Exception) {
+                            } catch (e: Exception) {
                                 failed++
-                                batchFailures++
+                                reviewErrors[entry.uri] = e.localizedMessage ?: "Review the file again"
                             }
+                            processed.add(entry.uri)
                         }
-                        error = if (batchFailures > 0) "$batchFailures selected items could not be deleted" else null
+                        error = if (reviewErrors.isNotEmpty()) resources.getQuantityString(
+                            R.plurals.analysis_batch_failed, reviewErrors.size, reviewErrors.size
+                        ) else null
                     } finally {
+                        batchErrors = (batchErrors - processed) + reviewErrors
+                        // Failed items remain visible, but a changed or inaccessible item
+                        // cannot inherit the user's confirmation for the previous snapshot.
+                        selected = selected - processed
                         deleting = false
                         revision++
                     }
@@ -357,7 +373,7 @@ internal fun StorageAnalysis(
                             }
                             items(report.candidates, key = { it.uri.toString() }) { entry ->
                                 val isSelected = entry.uri in selected
-                                val canDelete = !deleting && canReviewDelete(entry)
+                                val canDelete = !deleting && canDeleteReviewed(entry)
                                 ListItem(
                                     selected = isSelected,
                                     enabled = canDelete,
@@ -378,7 +394,7 @@ internal fun StorageAnalysis(
                                     },
                                     supportingContent = {
                                         Column {
-                                            Text(if (!canReviewDelete(entry)) stringResource(R.string.analysis_review_unavailable)
+                                            Text(batchErrors[entry.uri] ?: if (!canDeleteReviewed(entry)) stringResource(R.string.analysis_review_unavailable)
                                                 else if (entry.directory) stringResource(R.string.analysis_empty_folder)
                                                 else cleanupReason(entry.name).orEmpty(), color = colors.onSurfaceVariant)
                                             Text(location(entry), color = colors.onSurfaceVariant,
@@ -424,6 +440,25 @@ internal fun StorageAnalysis(
                         }
                     }
                     1 -> {
+                        val skipped = duplicates?.skipped ?: 0
+                        if (skipped > 0) {
+                            Text(
+                                pluralStringResource(R.plurals.analysis_duplicate_skipped, skipped, skipped),
+                                color = colors.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (!extendedDuplicateScan) {
+                                VireoOutlinedButton(
+                                    text = stringResource(R.string.analysis_duplicate_extend),
+                                    icon = R.drawable.symbol_search,
+                                    enabled = !deleting,
+                                    onClick = {
+                                        duplicates = null
+                                        extendedDuplicateScan = true
+                                    }
+                                )
+                            }
+                        }
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -499,7 +534,7 @@ internal fun StorageAnalysis(
                                 }
                             }
                             items(report.largest, key = { it.uri.toString() }) { entry ->
-                                val canDelete = !deleting && canReviewDelete(entry)
+                                val canDelete = !deleting && canDeleteReviewed(entry)
                                 ListItem(
                                     selected = false,
                                     enabled = canDelete,

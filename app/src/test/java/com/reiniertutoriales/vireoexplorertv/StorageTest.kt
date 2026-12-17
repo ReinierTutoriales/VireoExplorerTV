@@ -167,7 +167,7 @@ class StorageTest {
             }
             java.nio.file.Files.createSymbolicLink(java.io.File(cache, "linked").toPath(), outside.toPath())
             assertEquals(0L, measureInactiveCacheDir(cache, 2000L))
-            assertEquals(0L, cleanInactiveCacheDir(cache, 2000L))
+            assertEquals(CacheCleanupResult(0L, 0), cleanInactiveCacheDir(cache, 2000L))
             assertEquals("untouched", keep.readText())
         } finally {
             java.nio.file.Files.deleteIfExists(java.io.File(root, "cache/linked").toPath())
@@ -196,7 +196,7 @@ class StorageTest {
                 }
             }
             assertEquals(120L, measureInactiveCacheDir(cacheRoot, cutoff))
-            assertEquals(120L, cleanInactiveCacheDir(cacheRoot, cutoff))
+            assertEquals(CacheCleanupResult(120L, 0), cleanInactiveCacheDir(cacheRoot, cutoff))
             assertFalse(thumb.exists())
             assertTrue(recent.exists())
             assertTrue(managed.all { it.exists() })
@@ -204,5 +204,10 @@ class StorageTest {
         } finally {
             cacheRoot.deleteRecursively()
         }
+    }
+    @Test fun inactiveCacheReportsUnreadableListingInsteadOfEmptySuccess() {
+        val missing = java.nio.file.Files.createTempDirectory("missing-cache").toFile()
+        assertTrue(missing.delete())
+        assertEquals(CacheCleanupResult(0L, 1), cleanInactiveCacheDir(missing, 2000L))
     }
 }
