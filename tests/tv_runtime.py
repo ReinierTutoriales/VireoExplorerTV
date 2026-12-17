@@ -562,6 +562,41 @@ def image_viewing(tv, label, output, after_smb_idle=False):
     print(f"PASS {label} image decode, zoom and return", flush=True)
 
 
+def large_smb_media(tv, output):
+    image = "vireo-large-image.png"
+    tv.select(image, strict=True)
+    tv.find(lambda node: node.get("content-desc") == image, "decoded PNG larger than 32 MiB", timeout=60)
+    tv.screenshot(output / "release-smb-large-image.png")
+    tv.select("Back")
+    tv.text(image)
+    print("PASS release SMB PNG larger than 32 MiB", flush=True)
+
+    video = "vireo-large-video.mp4"
+    tv.select(video, strict=True)
+    tv.key("MEDIA_PAUSE")
+    tv.find(lambda node: node.get("text") == "Play", "large video paused", timeout=40)
+    tv.select("Info", strict=True)
+    tv.find(lambda node: node.get("text") == "Video rendered", "large video rendered", timeout=30)
+    tv.select("Info", strict=True)
+    tv.key("MEDIA_FAST_FORWARD")
+    tv.key("MEDIA_FAST_FORWARD")
+
+    def position(node):
+        match = re.fullmatch(r"0:(\d\d) / 0:40", node.get("text") or "")
+        return int(match[1]) if match else -1
+
+    seeked = position(tv.find(lambda node: 20 <= position(node) <= 35,
+                              "seek inside media above the 5 GiB offset", timeout=30))
+    tv.key("MEDIA_PLAY")
+    time.sleep(3)
+    tv.key("MEDIA_PAUSE")
+    tv.find(lambda node: position(node) > seeked, "playback advances after large-file seek", timeout=30)
+    tv.screenshot(output / "release-smb-large-video.png")
+    tv.key("BACK")
+    tv.text(video)
+    print("PASS release SMB MP4 with video samples beyond 5 GiB, including seek", flush=True)
+
+
 def local_media(tv, fixture, output):
     tv.storage_access(True)
     tv.adb("shell", "mkdir", "-p", "/sdcard/000-Vireo-media")
@@ -620,6 +655,8 @@ def smb(tv, fixture, variant, user, password, output):
     video_playback(tv, f"{variant} SMB", output)
     multitrack_playback(tv, f"{variant} SMB", output)
     image_viewing(tv, f"{variant} SMB", output, after_smb_idle=True)
+    if variant == "release" and api == 36:
+        large_smb_media(tv, output)
 
 
 def smb_write_from_clipboard(tv, fixture, user, password, server_dir):

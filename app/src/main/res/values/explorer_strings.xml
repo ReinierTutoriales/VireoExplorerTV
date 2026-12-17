@@ -285,4 +285,17 @@
     <string name="explorer_choose_storage_access">Add a folder, or choose Allow access for shared storage and USB.</string>
     <string name="smb_scoped_reconnect">Could not reach the selected SMB server. Select it again if your network changed.</string>
     <string name="smb_connection_failed">SMB connection or access failed</string>
+    <string name="image_cache_space">Not enough free space to open this network image.</string>
+    <string name="image_open_failed">Could not read or decode this image.</string>
+    <string name="player_error_network">The network connection failed. Check the connection and retry.</string>
+    <string name="player_error_remote_read">The network file could not be read. Check the share and retry.</string>
+    <string name="player_error_read">Could not read the file or reach this position.</string>
+    <string name="player_error_permission">Access to the file was denied.</string>
+    <string name="player_error_container_malformed">This media file is incomplete or malformed.</string>
+    <string name="player_error_container_unsupported">This media container cannot be opened.</string>
+    <string name="player_error_codec">This TV does not support the format of a media track.</string>
+    <string name="player_error_decoder">The TV could not start or use the decoder.</string>
+    <string name="player_error_audio">The TV could not initialize or use the audio output.</string>
+    <string name="player_error_unknown">Could not play this file.</string>
+    <string name="player_no_supported_audio">No audio track is supported on this TV.</string>
 </resources>

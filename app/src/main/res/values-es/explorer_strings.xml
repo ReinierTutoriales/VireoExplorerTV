@@ -288,4 +288,17 @@
     <string name="explorer_choose_storage_access">Añade una carpeta o elige Permitir acceso para explorar el almacenamiento compartido y USB.</string>
     <string name="smb_scoped_reconnect">No se pudo conectar al servidor SMB elegido. Vuelve a seleccionarlo si cambió la red.</string>
     <string name="smb_connection_failed">No se pudo conectar o acceder al recurso SMB.</string>
+    <string name="image_cache_space">No hay espacio libre suficiente para abrir esta imagen de red.</string>
+    <string name="image_open_failed">No se pudo leer o decodificar esta imagen.</string>
+    <string name="player_error_network">Falló la conexión de red. Compruébala y vuelve a intentar.</string>
+    <string name="player_error_remote_read">No se pudo leer el archivo de red. Comprueba la carpeta compartida y vuelve a intentar.</string>
+    <string name="player_error_read">No se pudo leer el archivo o llegar a esa posición.</string>
+    <string name="player_error_permission">Se denegó el acceso al archivo.</string>
+    <string name="player_error_container_malformed">El archivo multimedia está incompleto o dañado.</string>
+    <string name="player_error_container_unsupported">No se puede abrir este contenedor multimedia.</string>
+    <string name="player_error_codec">Este televisor no admite el formato de una de las pistas.</string>
+    <string name="player_error_decoder">El televisor no pudo iniciar o usar el decodificador.</string>
+    <string name="player_error_audio">El televisor no pudo usar la salida de audio.</string>
+    <string name="player_error_unknown">No se pudo reproducir este archivo.</string>
+    <string name="player_no_supported_audio">Este televisor no admite ninguna pista de audio.</string>
 </resources>

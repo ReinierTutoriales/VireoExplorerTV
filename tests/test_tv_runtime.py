@@ -107,9 +107,11 @@ class SetupTests(unittest.TestCase):
             self.assertFalse(tv.launch.called, "Changing all-files access while running kills the app")
 
         tv.storage_access.side_effect = set_access
+        large_media = Mock()
         with patch.multiple("tv_runtime", media_playback=Mock(), video_playback=Mock(),
-                            multitrack_playback=Mock(), image_viewing=Mock()):
+                            multitrack_playback=Mock(), image_viewing=Mock(), large_smb_media=large_media):
             smb(tv, "release.apk", "release", "test-user", "test-password", Path("."))
         tv.storage_access.assert_called_once_with(False)
         tv.select.assert_any_call("vireo-smb-fixture.txt", long=True, strict=True)
         tv.select.assert_any_call("Save to Downloads", strict=True)
+        large_media.assert_called_once_with(tv, Path("."))

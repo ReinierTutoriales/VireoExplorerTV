@@ -1,6 +1,7 @@
 package com.reiniertutoriales.vireoexplorertv
 
 import android.content.ContentResolver
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,7 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.InputStream
 
 internal sealed interface DecodedVisual {
@@ -84,21 +86,21 @@ private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
 }
 
-private fun decodeSampledBytes(bytes: ByteArray, width: Int, height: Int): Bitmap {
+private fun decodeSampledStream(openInput: () -> InputStream, width: Int, height: Int): Bitmap {
     val orientation = try {
-        ExifInterface(ByteArrayInputStream(bytes)).getAttributeInt(
+        openInput().use { ExifInterface(it).getAttributeInt(
             ExifInterface.TAG_ORIENTATION,
             ExifInterface.ORIENTATION_NORMAL
-        )
+        ) }
     } catch (_: Exception) {
         ExifInterface.ORIENTATION_NORMAL
     }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    openInput().use { BitmapFactory.decodeStream(it, null, bounds) }
     val options = BitmapFactory.Options().apply {
         inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, width, height)
     }
-    val decoded = checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)) {
+    val decoded = checkNotNull(openInput().use { BitmapFactory.decodeStream(it, null, options) }) {
         "Cannot decode image"
     }
     return applyExifOrientation(decoded, orientation)
@@ -121,36 +123,29 @@ private fun decodeSourceVisual(source: ImageDecoder.Source, width: Int, height: 
 }
 
 private suspend fun decode(
+    context: Context,
     resolver: ContentResolver?,
     entry: Entry,
     width: Int,
     height: Int,
-    openStream: (suspend (Entry) -> InputStream)? = null
+    openStream: (suspend (Entry) -> InputStream)?
 ): DecodedVisual = withContext(Dispatchers.IO) {
     coroutineContext.ensureActive()
-    val localFile = if (openStream == null && entry.uri.scheme == "file") {
-        java.io.File(requireNotNull(entry.uri.path))
-    } else null
-    if (openStream == null && Build.VERSION.SDK_INT >= 28) {
-        val source = if (localFile != null) ImageDecoder.createSource(localFile)
-        else ImageDecoder.createSource(checkNotNull(resolver), entry.uri)
-        return@withContext decodeSourceVisual(source, width, height)
-    }
-
-    val stream = when {
-        openStream != null -> openStream(entry)
-        localFile != null -> localFile.inputStream()
-        else -> checkNotNull(checkNotNull(resolver).openInputStream(entry.uri))
-    }
-    val bytes = stream.use {
-        val expected = entry.size.takeIf { openStream != null && it > 0 }
-        readBoundedImageBytes(it, expectedBytes = expected) { coroutineContext.ensureActive() }
-    }
-    coroutineContext.ensureActive()
-    if (Build.VERSION.SDK_INT >= 28) {
-        decodeSourceVisual(ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)), width, height)
+    fun decodeFile(file: File): DecodedVisual = if (Build.VERSION.SDK_INT >= 28) {
+        decodeSourceVisual(ImageDecoder.createSource(file), width, height)
     } else {
-        DecodedVisual.Static(decodeSampledBytes(bytes, width, height))
+        DecodedVisual.Static(decodeSampledStream({ file.inputStream() }, width, height))
+    }
+    if (openStream != null) {
+        return@withContext withStagedImage(File(context.cacheDir, "remote-images"),
+            entry.size.takeIf { it >= 0 }, { openStream(entry) }, ::decodeFile)
+    }
+    if (entry.uri.scheme == "file") return@withContext decodeFile(File(requireNotNull(entry.uri.path)))
+    val content = checkNotNull(resolver)
+    if (Build.VERSION.SDK_INT >= 28) {
+        decodeSourceVisual(ImageDecoder.createSource(content, entry.uri), width, height)
+    } else {
+        DecodedVisual.Static(decodeSampledStream({ checkNotNull(content.openInputStream(entry.uri)) }, width, height))
     }
 }
 
@@ -232,17 +227,21 @@ internal fun ImageViewer(
                 } else false
             }
     ) {
+        val context = LocalContext.current
         val density = LocalDensity.current
         val width = with(density) { maxWidth.roundToPx() }.coerceIn(1, 3840)
         val height = with(density) { maxHeight.roundToPx() }.coerceIn(1, 2160)
         var visual by remember(current.uri) { mutableStateOf<DecodedVisual?>(null) }
         var error by remember(current.uri) { mutableStateOf<String?>(null) }
+        val cacheSpaceMessage = stringResource(R.string.image_cache_space)
+        val openFailedMessage = stringResource(R.string.image_open_failed)
         LaunchedEffect(current.uri, width, height) {
             visual = null
             error = null
-            try { visual = decode(resolver, current, width, height, openStream) }
+            try { visual = decode(context, resolver, current, width, height, openStream) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.localizedMessage ?: "Cannot decode image" }
+            catch (_: ImageCacheSpaceException) { error = cacheSpaceMessage }
+            catch (_: Exception) { error = openFailedMessage }
         }
         LifecycleStartEffect(visual) {
             val anim = (visual as? DecodedVisual.Animated)?.drawable
