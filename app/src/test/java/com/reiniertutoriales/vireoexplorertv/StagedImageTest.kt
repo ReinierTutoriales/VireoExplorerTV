@@ -1,9 +1,11 @@
 package com.reiniertutoriales.vireoexplorertv
 
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -36,16 +38,52 @@ class StagedImageTest {
         assertTrue(dir.listFiles().orEmpty().isEmpty())
     }
 
-    @Test fun truncatedOrCancelledImageDoesNotLeaveAFile() = runBlocking {
+    @Test fun exactBytesArePreservedAndInvalidLengthsDoNotDecode() = runBlocking {
         val dir = temp.newFolder()
-        val short = runCatching {
-            withStagedImage(dir, 4, { byteArrayOf(1).inputStream() }) { error("Do not decode a partial image") }
+        val bytes = ByteArray(4096) { (it % 251).toByte() }
+        assertArrayEquals(bytes, withStagedImage(dir, bytes.size.toLong(), { bytes.inputStream() }) { it.readBytes() })
+
+        val invalid = listOf(bytes to 2048L, bytes to 8192L, ByteArray(0) to null)
+        for ((source, expected) in invalid) {
+            val failure = runCatching {
+                withStagedImage(dir, expected, { source.inputStream() }) {
+                    fail("Do not decode an incomplete or changed image")
+                }
+            }.exceptionOrNull()
+            assertTrue(failure is IOException)
+            assertTrue(dir.listFiles().orEmpty().isEmpty())
+        }
+    }
+
+    @Test fun rejectsImageThatDoesNotFitBeforeOpeningTheSource() = runBlocking {
+        val dir = temp.newFolder()
+        var opened = false
+        val failure = runCatching {
+            withStagedImage(dir, Long.MAX_VALUE, {
+                opened = true
+                byteArrayOf(1).inputStream()
+            }) { fail("Do not decode an image that does not fit") }
         }.exceptionOrNull()
-        assertTrue(short is IOException)
-        val cancelled = runCatching {
-            withStagedImage(dir, 1, { throw CancellationException("test cancel") }) { error("Do not decode") }
-        }.exceptionOrNull()
-        assertTrue(cancelled is CancellationException)
+        assertTrue(failure is ImageCacheSpaceException)
+        assertFalse(opened)
+        assertTrue(dir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test fun cancellationAfterOpeningDoesNotReadOrLeaveATemporaryFile() = runBlocking {
+        val dir = temp.newFolder()
+        val input = ByteArray(8).inputStream()
+        var opened = false
+        val transfer = launch {
+            withStagedImage(dir, 8, {
+                opened = true
+                currentCoroutineContext().job.cancel(CancellationException("test cancellation"))
+                input
+            }) { fail("Do not decode a cancelled image") }
+        }
+        transfer.join()
+        assertTrue(opened)
+        assertTrue(transfer.isCancelled)
+        assertEquals(8, input.available())
         assertTrue(dir.listFiles().orEmpty().isEmpty())
     }
 }
