@@ -110,13 +110,13 @@ class Tv:
             time.sleep(0.25)
         raise AssertionError(f"No fresh instrumentation hierarchy: {last}")
 
-    def find(self, predicate, label, focused=False, timeout=None):
+    def find(self, predicate, label, focused=False, timeout=None, *, whole_tree=False):
         deadline = time.monotonic() + timeout if timeout is not None else None
         for _ in range(120 if deadline is not None else 5):
             tree = self.tree()
             scopes = [node for node in tree.iter("node") if node.get("focused") == "true"] if focused else [tree]
             for scope in scopes:
-                for node in scope.iter("node"):
+                for node in ((scope,) if whole_tree else scope.iter("node")):
                     if predicate(node):
                         return node
             if deadline is not None and time.monotonic() >= deadline:
@@ -562,7 +562,7 @@ def image_viewing(tv, label, output, after_smb_idle=False):
     print(f"PASS {label} image decode, zoom and return", flush=True)
 
 
-def large_smb_media(tv, output):
+def large_smb_image(tv, output):
     image = "vireo-large-image.png"
     tv.select(image, strict=True)
     tv.find(lambda node: node.get("content-desc") == image, "decoded PNG larger than 32 MiB", timeout=60)
@@ -571,6 +571,8 @@ def large_smb_media(tv, output):
     tv.text(image)
     print("PASS release SMB PNG larger than 32 MiB", flush=True)
 
+
+def large_smb_video(tv, output):
     video = "vireo-large-video.mp4"
     tv.select(video, strict=True)
     tv.key("MEDIA_PAUSE")
@@ -614,14 +616,13 @@ def local_media(tv, fixture, output):
     image_viewing(tv, "local release", output)
 
 
-def smb(tv, fixture, variant, user, password, output):
-    tv.install(fixture)
+def open_smb_fixtures(tv, user, password, *, without_all_files=False):
+    """Connect to the read-only share from a clean app state."""
     tv.adb("shell", "pm", "clear", PACKAGE)
     api = int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip())
     if api >= 37:
         tv.adb("shell", "pm", "grant", PACKAGE, "android.permission.ACCESS_LOCAL_NETWORK")
-    check_download = variant == "release" and api >= 30
-    if check_download:
+    if without_all_files and api >= 30:
         # Android can kill the package when this AppOp changes. Prepare the
         # denied state before launch so the D-pad sequence stays in the app.
         tv.storage_access(False)
@@ -633,6 +634,13 @@ def smb(tv, fixture, variant, user, password, output):
         tv.edit(index, value)
     tv.submit_smb()
     tv.text("vireo-smb-fixture.txt")
+    return api
+
+
+def smb(tv, fixture, variant, user, password, output):
+    tv.install(fixture)
+    api = open_smb_fixtures(tv, user, password, without_all_files=variant == "release")
+    check_download = variant == "release" and api >= 30
     print(f"PASS {variant} authenticated SMB directory listing", flush=True)
     tv.screenshot(output / f"{variant}-smb-grid.png")
     tv.select("vireo-smb-fixture.txt")
@@ -655,8 +663,24 @@ def smb(tv, fixture, variant, user, password, output):
     video_playback(tv, f"{variant} SMB", output)
     multitrack_playback(tv, f"{variant} SMB", output)
     image_viewing(tv, f"{variant} SMB", output, after_smb_idle=True)
-    if variant == "release" and api == 36:
-        large_smb_media(tv, output)
+
+
+def run_large_smb_case(tv, user, password, output, check):
+    # Runs before debug is installed. Do not depend on the preceding case's UI.
+    open_smb_fixtures(tv, user, password, without_all_files=True)
+    check(tv, output)
+
+
+def return_from_local_copy(tv, folder, filename):
+    def has_label(root, value):
+        return any(n.get("text") == value for n in root.iter("node"))
+
+    tv.find(lambda n: n.get("text") == f"Copy: {filename}", "copy queued and action dialog closed", timeout=10)
+    tv.key("BACK")
+    tv.find(lambda root: has_label(root, folder) and not has_label(root, filename),
+            "returned to internal root", timeout=15, whole_tree=True)
+    tv.key("BACK")
+    tv.find(lambda n: n.get("text") == "Local network", "returned to explorer home", timeout=15)
 
 
 def smb_write_from_clipboard(tv, fixture, user, password, server_dir):
@@ -678,10 +702,9 @@ def smb_write_from_clipboard(tv, fixture, user, password, server_dir):
     tv.select("Internal")
     tv.select(folder)
     tv.select(name, long=True)
-    tv.select("Copy")
-    tv.key("BACK")
-    tv.key("BACK")
-    tv.select("Local network")
+    tv.select("Copy", strict=True)
+    return_from_local_copy(tv, folder, name)
+    tv.select("Local network", strict=True)
     tv.select("Manual SMB connection")
     tv.text("Server host or IP")
     for index, value in [(0, "10.0.2.2"), (1, "vireowrite"), (2, user), (4, password)]:
@@ -785,8 +808,13 @@ if __name__ == "__main__":
         ("storage mutations", lambda: storage_mutations(tv, args.output)),
         ("local media", lambda: local_media(tv, args.media_fixture, args.output)),
         ("release SMB", lambda: smb(tv, args.release, "release", args.smb_user, password, args.output)),
-        ("debug SMB", lambda: smb(tv, args.debug, "debug", args.smb_user, password, args.output)),
     ]
+    if int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip()) == 36:
+        checks.extend(
+            (label, lambda check=check: run_large_smb_case(tv, args.smb_user, password, args.output, check))
+            for label, check in (("release SMB large image", large_smb_image), ("release SMB large video", large_smb_video))
+        )
+    checks.append(("debug SMB", lambda: smb(tv, args.debug, "debug", args.smb_user, password, args.output)))
     if server_dir := os.environ.get("VIREO_SMB_WRITE_DIR"):
         checks.append(("release SMB write", lambda: smb_write_from_clipboard(
             tv, args.release, args.smb_user, password, Path(server_dir))))

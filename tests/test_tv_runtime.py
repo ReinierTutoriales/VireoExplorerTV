@@ -1,8 +1,9 @@
 from pathlib import Path
 import subprocess
 import unittest
+from xml.etree import ElementTree as ET
 from unittest.mock import Mock, patch
-from tv_runtime import Tv, initial_install, smb
+from tv_runtime import Tv, initial_install, return_from_local_copy, smb
 
 
 class SetupTests(unittest.TestCase):
@@ -97,6 +98,28 @@ class SetupTests(unittest.TestCase):
         install.assert_called_once_with("hierarchy.apk")
         command.assert_any_call("shell", "settings", "delete", "global", "verifier_verify_adb_installs")
 
+    def test_smb_clipboard_waits_for_each_screen_after_back(self):
+        def screen(*labels):
+            root = ET.Element("hierarchy")
+            for label in labels:
+                ET.SubElement(root, "node", text=label)
+            return root
+
+        tv = Tv("emulator-5554")
+        screens = iter((
+            screen("Copy"),
+            screen("write-fixtures", "clip.txt", "Copy: clip.txt"),
+            screen("write-fixtures", "clip.txt", "Copy: clip.txt"),
+            screen("Internal", "write-fixtures", "Copy: clip.txt"),
+            screen("Internal", "write-fixtures", "Copy: clip.txt"),
+            screen("Local network"),
+        ))
+        with patch.object(tv, "tree", side_effect=screens) as tree, patch.object(tv, "key") as key, \
+                patch("tv_runtime.time.sleep"):
+            return_from_local_copy(tv, "write-fixtures", "clip.txt")
+        self.assertEqual(tree.call_count, 6)
+        self.assertEqual([call.args for call in key.call_args_list], [("BACK",), ("BACK",)])
+
     def test_smb_download_revokes_all_files_before_android_launch(self):
         tv = Mock(spec=Tv)
         tv.adb.side_effect = ["Success", "36", "Vireo SMB fixture\n"]
@@ -107,11 +130,9 @@ class SetupTests(unittest.TestCase):
             self.assertFalse(tv.launch.called, "Changing all-files access while running kills the app")
 
         tv.storage_access.side_effect = set_access
-        large_media = Mock()
         with patch.multiple("tv_runtime", media_playback=Mock(), video_playback=Mock(),
-                            multitrack_playback=Mock(), image_viewing=Mock(), large_smb_media=large_media):
+                            multitrack_playback=Mock(), image_viewing=Mock()):
             smb(tv, "release.apk", "release", "test-user", "test-password", Path("."))
         tv.storage_access.assert_called_once_with(False)
         tv.select.assert_any_call("vireo-smb-fixture.txt", long=True, strict=True)
         tv.select.assert_any_call("Save to Downloads", strict=True)
-        large_media.assert_called_once_with(tv, Path("."))

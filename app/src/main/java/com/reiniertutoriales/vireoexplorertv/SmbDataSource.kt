@@ -22,6 +22,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.Closeable
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.io.IOException
 import java.util.EnumSet
 import java.util.concurrent.TimeUnit
@@ -129,6 +131,17 @@ internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
             SMB2CreateDisposition.FILE_OPEN,
             EnumSet.of(SMB2CreateOptions.FILE_NON_DIRECTORY_FILE)
         )
+    }
+
+    // SMBJ uses the negotiated buffer and reads ahead for sequential transfers.
+    // Keep positional DataSource reads for Media3 seeking, not for staging images.
+    fun openReadOnlyStream(remotePath: String): InputStream {
+        val handle = openReadOnlyFile(remotePath)
+        return object : FilterInputStream(handle.inputStream) {
+            override fun close() {
+                handle.use { super.close() }
+            }
+        }
     }
 
     private fun closeResourcesLocked() {

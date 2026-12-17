@@ -525,10 +525,7 @@ internal fun SmbBrowser(
             siblings = siblings,
             slideshowSeconds = settings.slideshowSeconds,
             openStream = { item ->
-                androidx.media3.datasource.DataSourceInputStream(
-                    SmbDataSource(activeSession, imagePaths),
-                    androidx.media3.datasource.DataSpec(item.uri)
-                )
+                activeSession.openReadOnlyStream(checkNotNull(imagePaths[item.uri]))
             },
             onClose = { returnName = imageTarget.second.name; imageViewing = null }
         )
