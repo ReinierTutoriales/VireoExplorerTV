@@ -605,6 +605,36 @@ def large_local_image(tv, fixture, output):
 def large_smb_image(tv, output):
     verify_large_image(tv, output, "release SMB", remote=True)
 
+def probe_native_png_decoders(tv, fixture):
+    """Measure APIs separately without using the app's image viewer or SMB."""
+    test_package = "com.reiniertutoriales.vireotest"
+    fixture_dir = Path(fixture).parent
+    names = (("vireo-image.png", "png-probe-small.png"),
+             ("vireo-large-image.png", "png-probe-large.png"))
+    adb = ["adb", "-s", tv.serial]
+    for source, private_name in names:
+        command = f"run-as {test_package} sh -c 'mkdir -p files && cat > files/{private_name}'"
+        with (fixture_dir / source).open("rb") as stream:
+            subprocess.run([*adb, "shell", "-T", command], stdin=stream, check=True, timeout=45)
+
+    failures = []
+    for decoder in ("factory", "region"):
+        try:
+            result = tv.setup_command("shell", "am", "instrument", "-w", "-e", "decoder", decoder,
+                                      f"{test_package}/.PngDecodeProbe", timeout=100)
+        except subprocess.TimeoutExpired:
+            failures.append(f"{decoder} exceeded 100s")
+            tv.adb("shell", "am", "force-stop", test_package)
+            continue
+        if (f"png_probe={decoder} pixels=320x180 identical=true ms=" not in result
+                or "INSTRUMENTATION_CODE: -1" not in result):
+            failures.append(f"{decoder}: {result.strip()}")
+        else:
+            print(result.strip(), flush=True)
+    if failures:
+        raise AssertionError("; ".join(failures))
+
+
 def large_smb_video(tv, output):
     video = "vireo-large-video.mp4"
     tv.select(video, strict=True)
@@ -852,6 +882,8 @@ if __name__ == "__main__":
     if server_dir := os.environ.get("VIREO_SMB_WRITE_DIR"):
         checks.append(("release SMB write", lambda: smb_write_from_clipboard(
             tv, args.release, args.smb_user, password, Path(server_dir))))
+    if int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip()) == 36:
+        checks.append(("native PNG decoders", lambda: probe_native_png_decoders(tv, args.media_fixture)))
     for label, check in checks:
         try:
             check()
