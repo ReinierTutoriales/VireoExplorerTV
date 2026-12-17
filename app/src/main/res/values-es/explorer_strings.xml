@@ -288,6 +288,10 @@
     <string name="explorer_choose_storage_access">Añade una carpeta o elige Permitir acceso para explorar el almacenamiento compartido y USB.</string>
     <string name="smb_scoped_reconnect">No se pudo conectar al servidor SMB elegido. Vuelve a seleccionarlo si cambió la red.</string>
     <string name="smb_connection_failed">No se pudo conectar o acceder al recurso SMB.</string>
+    <string name="image_remote_reading">Leyendo imagen de red…</string>
+    <string name="image_remote_progress">Leyendo imagen de red: %1$d%%</string>
+    <string name="image_remote_decoding">Decodificando imagen…</string>
+    <string name="image_remote_read_failed">No se pudo leer esta imagen de red.</string>
     <string name="image_cache_space">No hay espacio libre suficiente para abrir esta imagen de red.</string>
     <string name="image_open_failed">No se pudo leer o decodificar esta imagen.</string>
     <string name="player_error_network">Falló la conexión de red. Compruébala y vuelve a intentar.</string>

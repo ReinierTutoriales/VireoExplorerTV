@@ -16,6 +16,7 @@ internal suspend fun <T> withStagedImage(
     directory: File,
     expectedBytes: Long?,
     openSource: suspend () -> InputStream,
+    onBytesWritten: (Long) -> Unit = {},
     decode: (File) -> T
 ): T = stagingLock.withLock {
     if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Image cache unavailable")
@@ -38,6 +39,7 @@ internal suspend fun <T> withStagedImage(
                     total += n
                     if (expectedBytes != null && total > expectedBytes) throw IOException("Image size changed")
                     output.write(buffer, 0, n)
+                    onBytesWritten(total)
                 }
                 if (total == 0L || (expectedBytes != null && total != expectedBytes)) {
                     throw IOException("Image stream incomplete")

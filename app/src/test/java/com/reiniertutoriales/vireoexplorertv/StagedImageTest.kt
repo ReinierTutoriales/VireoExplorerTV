@@ -38,6 +38,17 @@ class StagedImageTest {
         assertTrue(dir.listFiles().orEmpty().isEmpty())
     }
 
+    @Test fun reportsOnlyBytesWrittenBeforeDecoding() = runBlocking {
+        val dir = temp.newFolder()
+        val size = 300 * 1024
+        val progress = mutableListOf<Long>()
+        withStagedImage(dir, size.toLong(), { ByteArray(size).inputStream() }, onBytesWritten = { progress += it }) {
+            assertEquals(size.toLong(), it.length())
+            assertEquals(listOf(131072L, 262144L, size.toLong()), progress)
+        }
+        assertTrue(dir.listFiles().orEmpty().isEmpty())
+    }
+
     @Test fun exactBytesArePreservedAndInvalidLengthsDoNotDecode() = runBlocking {
         val dir = temp.newFolder()
         val bytes = ByteArray(4096) { (it % 251).toByte() }

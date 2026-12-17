@@ -562,15 +562,48 @@ def image_viewing(tv, label, output, after_smb_idle=False):
     print(f"PASS {label} image decode, zoom and return", flush=True)
 
 
-def large_smb_image(tv, output):
+def verify_large_image(tv, output, label, *, remote=False):
     image = "vireo-large-image.png"
     tv.select(image, strict=True)
-    tv.find(lambda node: node.get("content-desc") == image, "decoded PNG larger than 32 MiB", timeout=60)
-    tv.screenshot(output / "release-smb-large-image.png")
-    tv.select("Back")
+    started = time.monotonic()
+    deadline = started + 60
+    previous = None
+    while True:
+        nodes = list(tv.tree().iter("node"))
+        if any(n.get("content-desc") == image for n in nodes):
+            break
+        labels = [n.get("text") for n in nodes if n.get("text")]
+        phase = next((value for value in labels if value.startswith((
+            "Reading network image", "Decoding image", "Loading image", "Could not read",
+            "Not enough free space"))), None)
+        if phase and phase != previous:
+            print(f"{label} at {time.monotonic() - started:.1f}s: {phase}", flush=True)
+            previous = phase
+        if phase and phase.startswith(("Could not read", "Not enough free space")):
+            raise AssertionError(f"{label}: {phase}")
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"{label}: no decoded PNG after 60s; last phase={previous!r}")
+        time.sleep(0.5)
+    print(f"PASS {label} PNG larger than 32 MiB ({time.monotonic() - started:.1f}s)", flush=True)
+    tv.screenshot(output / ("release-smb-large-image.png" if remote else "release-local-large-image.png"))
+    tv.select("Back", strict=True)
     tv.text(image)
-    print("PASS release SMB PNG larger than 32 MiB", flush=True)
 
+
+def large_local_image(tv, fixture, output):
+    tv.storage_access(True)
+    folder = "/sdcard/000-Vireo-large-image"
+    image = Path(fixture).parent / "vireo-large-image.png"
+    tv.adb("shell", "mkdir", "-p", folder)
+    tv.adb("push", str(image), f"{folder}/{image.name}")
+    tv.launch()
+    tv.select("Internal")
+    tv.select("000-Vireo-large-image", strict=True)
+    verify_large_image(tv, output, "release local")
+
+
+def large_smb_image(tv, output):
+    verify_large_image(tv, output, "release SMB", remote=True)
 
 def large_smb_video(tv, output):
     video = "vireo-large-video.mp4"
@@ -810,6 +843,7 @@ if __name__ == "__main__":
         ("release SMB", lambda: smb(tv, args.release, "release", args.smb_user, password, args.output)),
     ]
     if int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip()) == 36:
+        checks.append(("release local large image", lambda: large_local_image(tv, args.media_fixture, args.output)))
         checks.extend(
             (label, lambda check=check: run_large_smb_case(tv, args.smb_user, password, args.output, check))
             for label, check in (("release SMB large image", large_smb_image), ("release SMB large video", large_smb_video))

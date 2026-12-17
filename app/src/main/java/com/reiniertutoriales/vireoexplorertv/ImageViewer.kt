@@ -128,7 +128,8 @@ private suspend fun decode(
     entry: Entry,
     width: Int,
     height: Int,
-    openStream: (suspend (Entry) -> InputStream)?
+    openStream: (suspend (Entry) -> InputStream)?,
+    onRemoteProgress: (Int) -> Unit
 ): DecodedVisual = withContext(Dispatchers.IO) {
     coroutineContext.ensureActive()
     fun decodeFile(file: File): DecodedVisual = if (Build.VERSION.SDK_INT >= 28) {
@@ -137,8 +138,20 @@ private suspend fun decode(
         DecodedVisual.Static(decodeSampledStream({ file.inputStream() }, width, height))
     }
     if (openStream != null) {
-        return@withContext withStagedImage(File(context.cacheDir, "remote-images"),
-            entry.size.takeIf { it >= 0 }, { openStream(entry) }, ::decodeFile)
+        val expectedSize = entry.size.takeIf { it >= 0 }
+        return@withContext withStagedImage(
+            File(context.cacheDir, "remote-images"), expectedSize, { openStream(entry) },
+            onBytesWritten = { bytes ->
+                if (expectedSize != null && expectedSize > 0) {
+                    // Report in five-point increments, not on every read buffer.
+                    val progress = (20.0 * bytes / expectedSize).toInt().coerceIn(0, 19) * 5
+                    onRemoteProgress(progress)
+                }
+            }
+        ) { file ->
+            onRemoteProgress(100)
+            decodeFile(file)
+        }
     }
     if (entry.uri.scheme == "file") return@withContext decodeFile(File(requireNotNull(entry.uri.path)))
     val content = checkNotNull(resolver)
@@ -233,15 +246,25 @@ internal fun ImageViewer(
         val height = with(density) { maxHeight.roundToPx() }.coerceIn(1, 2160)
         var visual by remember(current.uri) { mutableStateOf<DecodedVisual?>(null) }
         var error by remember(current.uri) { mutableStateOf<String?>(null) }
+        var remoteProgress by remember(current.uri, width, height) { mutableIntStateOf(0) }
         val cacheSpaceMessage = stringResource(R.string.image_cache_space)
         val openFailedMessage = stringResource(R.string.image_open_failed)
+        val networkFailedMessage = stringResource(R.string.image_remote_read_failed)
         LaunchedEffect(current.uri, width, height) {
             visual = null
             error = null
-            try { visual = decode(context, resolver, current, width, height, openStream) }
-            catch (e: CancellationException) { throw e }
-            catch (_: ImageCacheSpaceException) { error = cacheSpaceMessage }
-            catch (_: Exception) { error = openFailedMessage }
+            remoteProgress = 0
+            try {
+                visual = decode(context, resolver, current, width, height, openStream) { progress ->
+                    if (remoteProgress != progress) remoteProgress = progress
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: ImageCacheSpaceException) {
+                error = cacheSpaceMessage
+            } catch (_: Exception) {
+                error = if (openStream != null && remoteProgress < 100) networkFailedMessage else openFailedMessage
+            }
         }
         LifecycleStartEffect(visual) {
             val anim = (visual as? DecodedVisual.Animated)?.drawable
@@ -325,7 +348,15 @@ internal fun ImageViewer(
                     onRelease = { view -> view.setImageDrawable(null) },
                     modifier = transformModifier
                 )
-                null -> Text(error ?: stringResource(R.string.viewer_loading_image), color = colors.onSurface)
+                null -> Text(
+                    error ?: when {
+                        openStream == null -> stringResource(R.string.viewer_loading_image)
+                        remoteProgress == 100 -> stringResource(R.string.image_remote_decoding)
+                        current.size > 0 -> stringResource(R.string.image_remote_progress, remoteProgress)
+                        else -> stringResource(R.string.image_remote_reading)
+                    },
+                    color = colors.onSurface
+                )
             }
         }
 
