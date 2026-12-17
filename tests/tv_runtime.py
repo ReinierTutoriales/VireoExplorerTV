@@ -133,7 +133,7 @@ class Tv:
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
         return (x1 + x2) // 2, (y1 + y2) // 2
 
-    def select(self, label, long=False, strict=False, description=False, prefer_vertical=False):
+    def select(self, label, long=False, strict=False, description=False):
         attribute = "content-desc" if description else "text"
         attempts = set()
         for _ in range(10):
@@ -149,8 +149,7 @@ class Tv:
             tx, ty = self.center(target)
             directions = [("RIGHT" if tx > x else "LEFT", abs(tx - x)),
                           ("DOWN" if ty > y else "UP", abs(ty - y))]
-            order = directions[::-1] if prefer_vertical else sorted(directions, key=lambda item: -item[1])
-            for direction, distance in order:
+            for direction, distance in sorted(directions, key=lambda item: -item[1]):
                 attempt = (x, y, direction)
                 if distance > 8 and attempt not in attempts:
                     attempts.add(attempt)
@@ -364,31 +363,54 @@ def cleanup_review(tv):
     tv.text("Applications")
     tv.select("Cleanup")
     tv.select("Scan storage & clean files")
-    tv.text(Path(candidate).name)
-    tv.select("Cleanup (1)", strict=True)
-    tv.key("DPAD_DOWN")
-    tv.text(Path(candidate).name, focused=True)
-    tv.key("DPAD_CENTER")
-    tv.select("Delete selected (1)", prefer_vertical=True)
-    tv.text("Delete selected items?")
-    tv.select("Cancel")
+    def select_candidate():
+        tv.text(Path(candidate).name)
+        tv.select("Cleanup (1)", strict=True)
+        tv.key("DPAD_DOWN")
+        tv.text(Path(candidate).name, focused=True)
+        tv.key("DPAD_CENTER")
+
+    def open_confirmation():
+        action = "Delete selected (1)"
+        tv.text(action)
+        tree = tv.tree()
+        focused = next((node for node in tree.iter("node") if node.get("focused") == "true"), None)
+        labels = {node.get("text") for node in focused.iter("node")} if focused is not None else set()
+        if Path(candidate).name in labels:
+            tv.key("DPAD_UP")
+        elif action not in labels:
+            tv.select("Cleanup (1)", strict=True)
+            tv.key("DPAD_DOWN")
+        tv.text(action, focused=True)
+        tv.key("DPAD_CENTER")
+        tv.text("Delete selected items?")
+        tv.text("Cancel", focused=True)
+
+    def confirm_with_remote():
+        tv.key("DPAD_RIGHT")
+        tv.text("Delete", focused=True)
+        tv.key("DPAD_CENTER")
+
+    select_candidate()
+    open_confirmation()
+    tv.key("DPAD_CENTER")  # The default action is Cancel.
     if tv.adb("shell", "cat", candidate).strip() != "disposable":
         raise AssertionError("Cancel changed the cleanup candidate")
-    tv.select("Delete selected (1)", prefer_vertical=True)
+    open_confirmation()
     # Replace the reviewed file after the confirmation opens, with the same name and length.
     replacement = candidate + ".replacement"
     tv.adb("shell", f"printf 'keep-new!!' > {replacement} && mv -f {replacement} {candidate}")
     tv.text("Delete selected items?")
     if tv.adb("shell", "cat", candidate).strip() != "keep-new!!":
         raise AssertionError("Replacement fixture did not reach the reviewed path")
-    tv.select("Delete")
+    confirm_with_remote()
     tv.find(lambda n: "could not be deleted" in (n.get("text") or ""), "stale cleanup rejected", timeout=15)
     if tv.adb("shell", "cat", candidate).strip() != "keep-new!!":
         raise AssertionError("Cleanup deleted a replacement that was not reviewed")
     tv.find(lambda n: n.get("text") == Path(candidate).name, "replacement scanned", timeout=20)
     tv.select(Path(candidate).name, prefer_vertical=True)
     tv.select("Delete selected (1)", prefer_vertical=True)
-    tv.select("Delete")
+    confirm_with_remote()
     tv.find(lambda node: (node.get("text") or "").startswith("Deleted size:"), "cleanup result")
     if Path(candidate).name in tv.adb("shell", "ls", "-1a", "/sdcard").splitlines():
         raise AssertionError("Confirmed cleanup did not remove the selected file")

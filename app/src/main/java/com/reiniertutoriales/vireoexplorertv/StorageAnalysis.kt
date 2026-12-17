@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -63,6 +64,7 @@ internal fun StorageAnalysis(
     val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     val backFocus = remember { FocusRequester() }
+    val deleteSelectedFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { backFocus.requestFocus() }
     BackHandler { if (!deleting) onClose() }
     LaunchedEffect(root, revision) {
@@ -70,6 +72,7 @@ internal fun StorageAnalysis(
         try {
             val scanned = storage.scan(root)
             result = scanned
+            if (revision > 0) backFocus.requestFocus()
             if (scanned.candidates.isEmpty() && scanned.largest.isNotEmpty() && mode == 2) {
                 mode = 0
             }
@@ -107,6 +110,10 @@ internal fun StorageAnalysis(
         report?.candidates.orEmpty().filter {
             it.uri in selected && canDeleteReviewed(it)
         }
+    }
+
+    val firstReviewableCandidate = remember(report, writable) {
+        report?.candidates?.firstOrNull { canDeleteReviewed(it) }?.uri
     }
 
     if (confirmBatchDelete && targets.isNotEmpty()) {
@@ -351,6 +358,7 @@ internal fun StorageAnalysis(
                                 if (targets.isNotEmpty()) {
                                     VireoButton(
                                         text = stringResource(R.string.analysis_delete_selected, targets.size),
+                                        modifier = Modifier.focusRequester(deleteSelectedFocus),
                                         icon = R.drawable.symbol_delete,
                                         enabled = !deleting,
                                         onClick = { confirmBatchDelete = true }
@@ -375,6 +383,10 @@ internal fun StorageAnalysis(
                                 val isSelected = entry.uri in selected
                                 val canDelete = !deleting && canDeleteReviewed(entry)
                                 ListItem(
+                                    modifier = if (canDelete && entry.uri == firstReviewableCandidate && targets.isNotEmpty()) {
+                                        // The wide list item cannot reliably find the narrower action by geometry.
+                                        Modifier.focusProperties { up = deleteSelectedFocus }
+                                    } else Modifier,
                                     selected = isSelected,
                                     enabled = canDelete,
                                     onClick = {
