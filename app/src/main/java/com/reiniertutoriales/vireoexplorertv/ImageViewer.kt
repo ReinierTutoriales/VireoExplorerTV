@@ -131,16 +131,22 @@ private suspend fun decode(
     openStream: (suspend (Entry) -> InputStream)?,
     onRemoteProgress: (Int) -> Unit
 ): DecodedVisual = withContext(Dispatchers.IO) {
-    coroutineContext.ensureActive()
-    fun decodeFile(file: File): DecodedVisual = if (Build.VERSION.SDK_INT >= 28) {
-        decodeSourceVisual(ImageDecoder.createSource(file), width, height)
-    } else {
-        DecodedVisual.Static(decodeSampledStream({ file.inputStream() }, width, height))
+    val jobContext = coroutineContext
+    jobContext.ensureActive()
+    val imageCache = File(context.cacheDir, "remote-images")
+    fun decodeFile(file: File): DecodedVisual = withPngPreview(
+        file, imageCache, checkCancelled = { jobContext.ensureActive() }
+    ) { source ->
+        if (Build.VERSION.SDK_INT >= 28) {
+            decodeSourceVisual(ImageDecoder.createSource(source), width, height)
+        } else {
+            DecodedVisual.Static(decodeSampledStream({ source.inputStream() }, width, height))
+        }
     }
     if (openStream != null) {
         val expectedSize = entry.size.takeIf { it >= 0 }
         return@withContext withStagedImage(
-            File(context.cacheDir, "remote-images"), expectedSize, { openStream(entry) },
+            imageCache, expectedSize, { openStream(entry) },
             onBytesWritten = { bytes ->
                 if (expectedSize != null && expectedSize > 0) {
                     // Report in five-point increments, not on every read buffer.
