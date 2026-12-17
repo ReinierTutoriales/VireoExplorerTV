@@ -19,7 +19,8 @@ internal data class SavedSmbSummary(
     val host: String,
     val share: String,
     val user: String,
-    val domain: String
+    val domain: String,
+    val service: SmbServiceIdentity?,
 )
 
 internal class SmbCredentials(context: Context) {
@@ -43,6 +44,12 @@ internal class SmbCredentials(context: Context) {
 
     private fun savedPort(obj: JSONObject): Int =
         obj.optInt("port", DEFAULT_SMB_PORT).takeIf { it in 1..65535 } ?: DEFAULT_SMB_PORT
+
+    private fun savedService(obj: JSONObject): SmbServiceIdentity? {
+        if (!obj.has("nsd_service")) return null
+        val nsd = obj.getJSONObject("nsd_service")
+        return SmbServiceIdentity(nsd.getString("name"), nsd.getString("type"))
+    }
 
     private fun serverId(obj: JSONObject): String =
         smbProfileId(obj.getString("host"), obj.getString("share"), obj.optString("user", ""), savedPort(obj))
@@ -110,7 +117,7 @@ internal class SmbCredentials(context: Context) {
                     val share = obj.getString("share")
                     val user = obj.optString("user", "")
                     val domain = obj.optString("domain", "")
-                    add(SavedSmbSummary(serverId(obj), formatSmbUriAuthority(host, savedPort(obj)), share, user, domain))
+                    add(SavedSmbSummary(serverId(obj), formatSmbUriAuthority(host, savedPort(obj)), share, user, domain, savedService(obj)))
                 }
             }
         } catch (_: Exception) {
@@ -130,6 +137,11 @@ internal class SmbCredentials(context: Context) {
                 .put("user", endpoint.user)
                 .put("domain", endpoint.domain)
                 .put("password", String(endpoint.password))
+                .apply {
+                    endpoint.service?.let {
+                        put("nsd_service", JSONObject().put("name", it.name).put("type", it.type))
+                    }
+                }
         )
         for (i in 0 until existing.length()) {
             if (updated.length() >= 20) break
@@ -150,6 +162,7 @@ internal class SmbCredentials(context: Context) {
                 serverId(it) == id
             } ?: return@withContext null
         }
+        val service = savedService(chosen)
         SmbEndpoint(
             chosen.getString("host"),
             chosen.getString("share"),
@@ -157,6 +170,7 @@ internal class SmbCredentials(context: Context) {
             chosen.optString("domain", ""),
             chosen.optString("password", "").toCharArray(),
             port = savedPort(chosen),
+            service = service,
         )
     }
 

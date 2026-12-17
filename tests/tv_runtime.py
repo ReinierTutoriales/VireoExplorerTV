@@ -790,6 +790,20 @@ def smb(tv, fixture, variant, user, password, output):
     video_playback(tv, f"{variant} SMB", output)
     multitrack_playback(tv, f"{variant} SMB", output)
     image_viewing(tv, f"{variant} SMB", output, after_smb_idle=True)
+    if variant == "release":
+        # A process restart exercises the encrypted saved profile, not the active SMB session.
+        tv.select("Save connection", strict=True)
+        tv.text("Connection saved encrypted")
+        tv.launch()
+        tv.select("Local network", strict=True)
+        tv.find(lambda node: (node.get("text") or "").startswith("Saved SMB shares ("),
+                "saved SMB profiles after restart", timeout=15)
+        tv.select("Reconnect saved share", strict=True)
+        tv.text("vireo-smb-fixture.txt")
+        tv.select("vireo-smb-fixture.txt", strict=True)
+        tv.text("Vireo SMB fixture")
+        tv.key("BACK")
+        print("PASS release saved manual SMB reconnect after process restart", flush=True)
 
 
 def run_large_smb_case(tv, user, password, output, check):

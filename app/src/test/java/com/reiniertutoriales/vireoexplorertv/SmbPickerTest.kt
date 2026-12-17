@@ -14,7 +14,7 @@ import org.junit.Test
 class SmbPickerTest {
     @Test fun systemDismissalCompletesWithoutSelectionOrSecondUnregister() = runBlocking {
         val result = withTimeout(1_000) {
-            awaitSmbPicker(
+            awaitSmbRoute(
                 register = {
                     it.onServiceInfoCallbackUnregistered()
                     it.onServiceInfoCallbackUnregistered()
@@ -27,7 +27,7 @@ class SmbPickerTest {
 
     @Test fun registrationFailureIsNotTreatedAsDismissal() = runBlocking {
         val failure = runCatching {
-            awaitSmbPicker(
+            awaitSmbRoute(
                 register = {
                     it.onServiceInfoCallbackRegistrationFailed(4)
                     it.onServiceInfoCallbackUnregistered()
@@ -35,14 +35,14 @@ class SmbPickerTest {
                 unregister = { error("Failed registration must not be unregistered") },
             )
         }.exceptionOrNull()
-        assertEquals("Picker failed: 4", failure?.message)
+        assertEquals("SMB discovery failed: 4", failure?.message)
     }
 
     @Test fun callerCancellationUnregistersOnceAndIgnoresLateDismissal() = runBlocking {
         lateinit var registered: NsdManager.ServiceInfoCallback
         var unregisterCount = 0
         val job = launch(start = CoroutineStart.UNDISPATCHED) {
-            awaitSmbPicker(
+            awaitSmbRoute(
                 register = { registered = it },
                 unregister = {
                     assertSame(registered, it)
@@ -54,5 +54,27 @@ class SmbPickerTest {
         job.cancelAndJoin()
         registered.onServiceInfoCallbackUnregistered()
         assertEquals(1, unregisterCount)
+    }
+
+    @Test fun lostBackgroundServiceReleasesCallbackExactlyOnce() = runBlocking {
+        var unregistered = 0
+        lateinit var registered: NsdManager.ServiceInfoCallback
+        val failure = runCatching {
+            awaitSmbRoute(
+                register = {
+                    registered = it
+                    it.onServiceLost()
+                    it.onServiceLost()
+                },
+                unregister = {
+                    assertSame(registered, it)
+                    unregistered++
+                    it.onServiceInfoCallbackUnregistered()
+                },
+                systemPicker = false,
+            )
+        }.exceptionOrNull()
+        assertEquals("Service lost", failure?.message)
+        assertEquals(1, unregistered)
     }
 }
