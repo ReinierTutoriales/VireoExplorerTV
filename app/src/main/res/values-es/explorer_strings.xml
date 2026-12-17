@@ -171,6 +171,14 @@
     <string name="smb_disconnect">Desconectar</string>
     <string name="smb_upload">Subir archivo</string>
     <string name="smb_paste_local">Pegar del portapapeles (%1$d)</string>
+    <string name="smb_clipboard_move_unsupported">No se pueden mover archivos a SMB. Elige Copiar en Archivos para conservar el original.</string>
+    <string name="smb_clipboard_folders_unsupported">Las carpetas siguen en el portapapeles. SMB solo pega archivos.</string>
+    <string name="smb_clipboard_cancelled">Subida cancelada. Archivos verificados: %1$d. Revisa el destino antes de reintentar.</string>
+    <string name="smb_clipboard_partial">Subida detenida. Archivos verificados: %1$d. Revisa el destino antes de reintentar.</string>
+    <plurals name="smb_clipboard_verified">
+        <item quantity="one">Se subió y verificó %1$d archivo (SHA-256)</item>
+        <item quantity="other">Se subieron y verificaron %1$d archivos (SHA-256)</item>
+    </plurals>
     <string name="smb_download">Descargar</string>
     <string name="smb_copy_to_clipboard">Guardar en Descargas</string>
     <string name="smb_saved_to_downloads">Guardado y verificado en Descargas: %1$s</string>

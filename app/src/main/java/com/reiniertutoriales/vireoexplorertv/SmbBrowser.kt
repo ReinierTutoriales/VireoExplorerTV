@@ -855,34 +855,43 @@ internal fun SmbBrowser(
             }
 
             if (server != null && activeSession != null) {
-                val localClipboardFiles = explorerModel.clipboard?.first?.filter { !it.directory }.orEmpty()
+                val localClipboard = explorerModel.clipboard
+                val localClipboardFiles = remember(localClipboard) {
+                    smbClipboardFiles(localClipboard, Entry::directory)
+                }
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (localClipboardFiles.isNotEmpty()) {
+                    if (localClipboard != null && localClipboardFiles.isNotEmpty()) {
                         ExplorerOption(
                             selected = true,
                             enabled = !loading && transfer == null,
-                            onClick = {
+                            onClick = paste@{
+                                if (smbModel.transferJob != null || explorerModel.clipboard !== localClipboard) return@paste
                                 val folder = path.toList()
                                 smbModel.reportProgress(0L)
                                 smbModel.transferJob = scope.launch {
+                                    var uploaded = 0
                                     try {
-                                        var uploaded = 0
-                                        for (item in localClipboardFiles) {
+                                        copySmbClipboardFiles(
+                                            localClipboard,
+                                            Entry::directory,
+                                            { explorerModel.clipboard },
+                                            { explorerModel.clipboard = it },
+                                        ) { item ->
                                             smbModel.reportProgress(0L)
                                             uploadLocalEntryToSmb(activeSession, folder, explorerModel.storage, item, smbModel::reportProgress)
                                             uploaded++
                                         }
-                                        explorerModel.clipboard = null
-                                        smbModel.status = "Uploaded $uploaded file(s) and verified (SHA-256)"
+                                        smbModel.status = resources.getQuantityString(R.plurals.smb_clipboard_verified, uploaded, uploaded)
                                     } catch (e: CancellationException) {
-                                        smbModel.status = "Upload cancelled"
+                                        smbModel.status = resources.getString(R.string.smb_clipboard_cancelled, uploaded)
                                         throw e
                                     } catch (_: Exception) {
-                                        smbModel.status = resources.getString(R.string.smb_upload_failed)
+                                        smbModel.status = if (uploaded == 0) resources.getString(R.string.smb_upload_failed)
+                                        else resources.getString(R.string.smb_clipboard_partial, uploaded)
                                     } finally {
                                         smbModel.transferJob = null
                                         smbModel.refresh++
@@ -958,6 +967,15 @@ internal fun SmbBrowser(
                     ) {
                         Text(stringResource(R.string.smb_connect_card_title))
                     }
+                }
+                val clipboardHint = when {
+                    localClipboard?.second == true -> R.string.smb_clipboard_move_unsupported
+                    localClipboard != null && localClipboardFiles.size < localClipboard.first.size ->
+                        R.string.smb_clipboard_folders_unsupported
+                    else -> null
+                }
+                clipboardHint?.let {
+                    Text(stringResource(it), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                 }
                 if (smbModel.search.isNotEmpty()) {
                     ExplorerOption(

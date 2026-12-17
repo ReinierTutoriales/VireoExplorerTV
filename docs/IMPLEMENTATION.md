@@ -295,3 +295,7 @@ La selección masiva solo incluye carpetas locales vacías y metadatos de miniat
 - Los fallos de lote quedan visibles junto a sus archivos. No se reutiliza el consentimiento de una selección fallida. El resumen muestra tamaño lógico eliminado, no espacio físico recuperado. La limpieza de caché informa recorridos o eliminaciones parciales y mantiene excluidas las rutas manejadas por los visores.
 
 El recorrido del limpiador enlaza Arriba de la primera fila habilitada con «Eliminar seleccionados» mediante [focusProperties](https://developer.android.com/develop/ui/compose/touch-input/focus/change-focus-behavior). El enlace solo existe mientras la acción esté disponible. La prueba de TV exige foco explícito con el mando y comprueba que el diálogo abre en Cancelar antes de aceptar un borrado.
+
+### Portapapeles de Archivos a SMB
+
+Pegar en SMB copia archivos locales únicamente. Una selección de Mover no inicia una copia ni elimina el origen; el aviso indica cómo cambiar a Copiar. En una selección mixta se conservan las carpetas. Se retiran del portapapeles solo los archivos publicados y verificados mediante la ruta SMBJ existente; si hay fallo o cancelación quedan el archivo no confirmado y los que no se intentaron. Una selección más reciente no se sobrescribe. El mensaje indica cuántos archivos se verificaron y pide revisar el destino antes de reintentar una subida de resultado incierto. No cambian permisos, protocolo, política de no sobrescritura ni dependencias.

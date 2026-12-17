@@ -823,10 +823,14 @@ def smb_write_from_clipboard(tv, fixture, user, password, server_dir):
     tv.find(lambda node: (node.get("text") or "").startswith("Paste from clipboard"),
             "clipboard transfer available", timeout=15)
     tv.select("Paste from clipboard (1)")
-    tv.find(lambda node: (node.get("text") or "").startswith("Uploaded 1 file(s) and verified"),
+    tv.find(lambda node: node.get("text") == "Uploaded and verified 1 file (SHA-256)",
             "verified SMB upload", timeout=30)
     if remote.read_bytes() != body.encode():
         raise AssertionError("Published SMB upload differs from the source")
+    if tv.adb("shell", "cat", f"/sdcard/{folder}/{name}").strip() != body:
+        raise AssertionError("SMB paste changed or removed the local source")
+    if any((n.get("text") or "").startswith("Paste from clipboard") for n in tv.tree().iter("node")):
+        raise AssertionError("Verified copy is still offered for upload")
     leftovers = list(server_dir.glob(".vireo-*.part"))
     if leftovers:
         raise AssertionError("Successful upload left a temporary file")

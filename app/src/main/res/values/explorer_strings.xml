@@ -171,6 +171,14 @@
     <string name="smb_disconnect">Disconnect</string>
     <string name="smb_upload">Upload file</string>
     <string name="smb_paste_local">Paste from clipboard (%1$d)</string>
+    <string name="smb_clipboard_move_unsupported">Moving to SMB is not supported. Choose Copy in Files to keep the original.</string>
+    <string name="smb_clipboard_folders_unsupported">Folders stay in the clipboard. SMB paste copies files only.</string>
+    <string name="smb_clipboard_cancelled">Upload cancelled. Verified files: %1$d. Check the destination before retrying.</string>
+    <string name="smb_clipboard_partial">Upload stopped. Verified files: %1$d. Check the destination before retrying.</string>
+    <plurals name="smb_clipboard_verified">
+        <item quantity="one">Uploaded and verified %1$d file (SHA-256)</item>
+        <item quantity="other">Uploaded and verified %1$d files (SHA-256)</item>
+    </plurals>
     <string name="smb_download">Download</string>
     <string name="smb_copy_to_clipboard">Save to Downloads</string>
     <string name="smb_saved_to_downloads">Saved &amp; verified in Downloads: %1$s</string>
