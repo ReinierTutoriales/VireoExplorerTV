@@ -3,6 +3,7 @@ package com.reiniertutoriales.vireoexplorertv
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,5 +67,16 @@ class SmbClipboardTest {
             current = newSelection
         }
         assertSame(newSelection, current)
+    }
+
+    @Test fun replacedSelectionReportsThatNothingStarted() = runBlocking {
+        val selection = listOf(first) to false
+        val newer = listOf(second) to false
+        var current: Pair<List<Item>, Boolean>? = newer
+        val started = copySmbClipboardFiles(selection, Item::directory, { current }, { current = it }) {
+            error("A replaced selection must not upload")
+        }
+        assertFalse(started)
+        assertSame(newer, current)
     }
 }

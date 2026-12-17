@@ -35,4 +35,12 @@ class SmbScopedRouteTest {
         assertFalse(canReuseScopedSmbCredentials(identity, "192.0.2.4", 445,
             SmbServiceIdentity("Otro", "_smb._tcp."), "192.0.2.4", 445))
     }
+
+    @Test fun serviceTypeDotsAndNameCaseDoNotSplitTheSameService() {
+        val leading = SmbServiceIdentity("salon", "._SMB._tcp")
+        assertTrue(identity.matches(leading))
+        assertTrue(canReuseScopedSmbCredentials(identity, "192.0.2.4", 445, leading, "192.0.2.4", 445))
+        assertEquals(SMB_SERVICE_TYPE, normalizedSmbServiceType("._smb._tcp."))
+        assertThrows(IllegalArgumentException::class.java) { SmbServiceIdentity("Salon", "_http._tcp") }
+    }
 }

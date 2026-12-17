@@ -383,15 +383,16 @@ class MainActivity : ComponentActivity() {
         }
         val writable = writeGrant && (rootUriInPath?.scheme != "file" || canCreateChildren)
 
-        LaunchedEffect(parent, model.revision) { model.load(parent) }
+        LaunchedEffect(parent, model.revision, model.folderChanges) { model.load(parent) }
         LaunchedEffect(parent, folderAccess.canRead) {
             if (!folderAccess.canRead || parent?.scheme != "file") return@LaunchedEffect
             val directory = File(parent.path ?: return@LaunchedEffect)
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 observeLocalFolderChanges(directory).collectLatest {
-                    delay(250)
+                    // Settle bursts from one writer into a single listing reload.
+                    delay(FOLDER_CHANGE_SETTLE_MS)
                     // Mutations by the explorer already refresh through the model.
-                    if (!model.mutating && model.path.lastOrNull()?.first == parent) model.revision++
+                    if (!model.mutating && model.path.lastOrNull()?.first == parent) model.folderChanges++
                 }
             }
         }

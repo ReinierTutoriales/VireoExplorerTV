@@ -948,7 +948,7 @@ internal fun SmbBrowser(
                                 smbModel.transferJob = scope.launch {
                                     var uploaded = 0
                                     try {
-                                        copySmbClipboardFiles(
+                                        val started = copySmbClipboardFiles(
                                             localClipboard,
                                             Entry::directory,
                                             { explorerModel.clipboard },
@@ -958,7 +958,9 @@ internal fun SmbBrowser(
                                             uploadLocalEntryToSmb(activeSession, folder, explorerModel.storage, item, smbModel::reportProgress)
                                             uploaded++
                                         }
-                                        smbModel.status = resources.getQuantityString(R.plurals.smb_clipboard_verified, uploaded, uploaded)
+                                        smbModel.status = if (started) {
+                                            resources.getQuantityString(R.plurals.smb_clipboard_verified, uploaded, uploaded)
+                                        } else null
                                     } catch (e: CancellationException) {
                                         smbModel.status = resources.getString(R.string.smb_clipboard_cancelled, uploaded)
                                         throw e

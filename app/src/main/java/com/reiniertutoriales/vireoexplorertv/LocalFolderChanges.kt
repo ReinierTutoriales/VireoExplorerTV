@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import java.io.File
 
+internal const val FOLDER_CHANGE_SETTLE_MS = 500L
+
 // Watch names and completed file writes, not reads or every block of a write.
 private val folderChangeEvents =
     FileObserver.CREATE or FileObserver.DELETE or FileObserver.MOVED_FROM or

@@ -58,7 +58,7 @@ internal suspend fun pickSmbServerViaSystem(
     context: Context, known: SmbServiceIdentity? = null,
 ): PickedSmbService? {
     val manager = context.getSystemService(NsdManager::class.java)
-    val request = DiscoveryRequest.Builder(known?.type ?: SMB_SERVICE_TYPE)
+    val request = DiscoveryRequest.Builder(SMB_SERVICE_TYPE)
         .setFlags(DiscoveryRequest.FLAG_SHOW_PICKER)
         .apply {
             if (known != null) {
@@ -81,7 +81,7 @@ internal suspend fun reopenScopedSmb(context: Context, service: SmbServiceIdenti
         hasGrant = { known ->
             withTimeout(5_000) {
                 suspendCancellableCoroutine { continuation ->
-                    manager.checkPermissionForService(known.name, known.type, executor) { result ->
+                    manager.checkPermissionForService(known.name, SMB_SERVICE_TYPE, executor) { result ->
                         if (continuation.isActive) {
                             continuation.resumeWith(Result.success(result == NsdManager.SERVICE_PERMISSION_GRANTED))
                         }
@@ -93,12 +93,11 @@ internal suspend fun reopenScopedSmb(context: Context, service: SmbServiceIdenti
             withTimeout(10_000) {
                 val request = NsdServiceInfo().apply {
                     serviceName = known.name
-                    serviceType = known.type
+                    serviceType = SMB_SERVICE_TYPE
                 }
                 awaitSmbRoute(
                     register = { manager.registerServiceInfoCallback(request, executor, it) },
                     unregister = manager::unregisterServiceInfoCallback,
-                    systemPicker = false,
                 )
             }
         },
@@ -112,7 +111,6 @@ internal suspend fun reopenScopedSmb(context: Context, service: SmbServiceIdenti
 internal suspend fun awaitSmbRoute(
     register: (NsdManager.ServiceInfoCallback) -> Unit,
     unregister: (NsdManager.ServiceInfoCallback) -> Unit,
-    systemPicker: Boolean = true,
 ): PickedSmbService? = suspendCancellableCoroutine { continuation ->
     val finished = AtomicBoolean(false)
     fun finish(result: Result<PickedSmbService?>): Boolean {
@@ -134,8 +132,10 @@ internal suspend fun awaitSmbRoute(
                 PickedSmbService(host, port, network,
                     SmbServiceIdentity(serviceInfo.serviceName, checkNotNull(serviceInfo.serviceType)))
             }
-            // The system removes a picker callback; one-shot resolution must unregister explicitly.
-            if (finish(result) && !systemPicker) runCatching { unregister(this) }
+            // onServiceUpdated repeats "until NsdManager.unregisterServiceInfoCallback is called".
+            // Automatic removal after a picker selection appears only in sample comments, and
+            // unregistering again is documented as safe on SDK extension 22+.
+            if (finish(result)) runCatching { unregister(this) }
         }
         override fun onServiceLost() {
             if (finish(Result.failure(IllegalStateException("Service lost")))) {

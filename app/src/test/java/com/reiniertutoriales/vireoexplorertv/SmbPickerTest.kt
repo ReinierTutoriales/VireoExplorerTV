@@ -71,7 +71,6 @@ class SmbPickerTest {
                     unregistered++
                     it.onServiceInfoCallbackUnregistered()
                 },
-                systemPicker = false,
             )
         }.exceptionOrNull()
         assertEquals("Service lost", failure?.message)

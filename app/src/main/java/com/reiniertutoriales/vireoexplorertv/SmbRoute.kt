@@ -19,13 +19,18 @@ internal fun smbProfileId(host: String, share: String, user: String, port: Int):
 
 internal const val SMB_SERVICE_TYPE = "_smb._tcp"
 
+// NsdServiceInfo.getServiceType() documents no dot convention, so leading and trailing dots are
+// tolerated. DNS-SD names compare case-insensitively, as DiscoveryRequest.Builder.setServiceNameFilter does.
+internal fun normalizedSmbServiceType(type: String): String = type.trim('.').lowercase(Locale.ROOT)
+
 internal data class SmbServiceIdentity(val name: String, val type: String) {
     init {
-        require(name.isNotBlank() && type.removeSuffix(".").equals(SMB_SERVICE_TYPE, ignoreCase = true))
+        require(name.isNotBlank() && normalizedSmbServiceType(type) == SMB_SERVICE_TYPE)
     }
 
     fun matches(other: SmbServiceIdentity): Boolean =
-        name == other.name && type.removeSuffix(".").equals(other.type.removeSuffix("."), ignoreCase = true)
+        name.equals(other.name, ignoreCase = true) &&
+            normalizedSmbServiceType(type) == normalizedSmbServiceType(other.type)
 }
 
 internal suspend fun <T> findScopedSmbService(

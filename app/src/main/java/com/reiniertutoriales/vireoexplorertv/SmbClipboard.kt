@@ -14,8 +14,9 @@ internal suspend fun <T> copySmbClipboardFiles(
     currentClipboard: () -> Pair<List<T>, Boolean>?,
     updateClipboard: (Pair<List<T>, Boolean>?) -> Unit,
     upload: suspend (T) -> Unit,
-) {
-    if (currentClipboard() !== clipboard) return
+): Boolean {
+    // False when a newer selection replaced this one before the upload started.
+    if (currentClipboard() !== clipboard) return false
     val verified = mutableSetOf<T>()
     try {
         for (entry in smbClipboardFiles(clipboard, isDirectory)) {
@@ -30,4 +31,5 @@ internal suspend fun <T> copySmbClipboardFiles(
             updateClipboard(pending.takeIf { it.isNotEmpty() }?.let { it to false })
         }
     }
+    return true
 }

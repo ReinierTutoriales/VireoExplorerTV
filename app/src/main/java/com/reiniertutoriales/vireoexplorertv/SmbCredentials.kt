@@ -112,12 +112,15 @@ internal class SmbCredentials(context: Context) {
             val array = readDecryptedArray()
             buildList {
                 for (i in 0 until array.length()) {
-                    val obj = array.getJSONObject(i)
-                    val host = obj.getString("host")
-                    val share = obj.getString("share")
-                    val user = obj.optString("user", "")
-                    val domain = obj.optString("domain", "")
-                    add(SavedSmbSummary(serverId(obj), formatSmbUriAuthority(host, savedPort(obj)), share, user, domain, savedService(obj)))
+                    // One unreadable profile must not hide the others.
+                    runCatching {
+                        val obj = array.getJSONObject(i)
+                        val host = obj.getString("host")
+                        val share = obj.getString("share")
+                        val user = obj.optString("user", "")
+                        val domain = obj.optString("domain", "")
+                        SavedSmbSummary(serverId(obj), formatSmbUriAuthority(host, savedPort(obj)), share, user, domain, savedService(obj))
+                    }.getOrNull()?.let(::add)
                 }
             }
         } catch (_: Exception) {
