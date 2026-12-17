@@ -10,10 +10,15 @@ import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
 import android.os.storage.StorageVolume
+import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import java.io.File
 
 internal data class VolumeInfo(
@@ -69,33 +74,48 @@ private fun resolveVolumeDirectory(volume: StorageVolume): File? {
     return null
 }
 
-internal fun observeVolumes(context: Context) = callbackFlow<List<VolumeInfo>> {
+internal fun observeVolumes(context: Context): Flow<List<VolumeInfo>> {
     val manager = context.getSystemService(StorageManager::class.java)
-    fun refresh() {
-        trySend(
-            manager.storageVolumes.map { volume ->
-                VolumeInfo(
-                    label = volume.getDescription(context),
-                    state = volume.state,
-                    removable = volume.isRemovable,
-                    volume = volume,
-                    directory = resolveVolumeDirectory(volume)
-                )
-            }
-        )
+    return callbackFlow<Unit> {
+        val notify = { trySend(Unit); Unit }
+        val unregister = if (Build.VERSION.SDK_INT >= 30) registerVolumeCallback(context, manager, notify)
+            else registerVolumeReceiver(context, notify)
+        trySend(Unit)
+        awaitClose { unregister() }
+    }.conflate().map {
+        manager.storageVolumes.map { volume ->
+            VolumeInfo(
+                label = volume.getDescription(context),
+                state = volume.state,
+                removable = volume.isRemovable,
+                volume = volume,
+                directory = resolveVolumeDirectory(volume),
+            )
+        }
+    }.flowOn(Dispatchers.IO)
+}
+
+@RequiresApi(30)
+private fun registerVolumeCallback(context: Context, manager: StorageManager, notify: () -> Unit): () -> Unit {
+    val callback = object : StorageManager.StorageVolumeCallback() {
+        override fun onStateChanged(volume: StorageVolume) { notify() }
     }
+    manager.registerStorageVolumeCallback(context.mainExecutor, callback)
+    return { manager.unregisterStorageVolumeCallback(callback) }
+}
+
+private fun registerVolumeReceiver(context: Context, notify: () -> Unit): () -> Unit {
     val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) { refresh() }
+        override fun onReceive(context: Context, intent: Intent) { notify() }
     }
     val filter = IntentFilter().apply {
         addAction(Intent.ACTION_MEDIA_MOUNTED)
         addAction(Intent.ACTION_MEDIA_UNMOUNTED)
         addAction(Intent.ACTION_MEDIA_REMOVED)
+        addAction(Intent.ACTION_MEDIA_BAD_REMOVAL)
         addAction(Intent.ACTION_MEDIA_EJECT)
         addDataScheme("file")
     }
-    if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-    else context.registerReceiver(receiver, filter)
-    refresh()
-    awaitClose { context.unregisterReceiver(receiver) }
-}.conflate()
+    ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+    return { context.unregisterReceiver(receiver) }
+}

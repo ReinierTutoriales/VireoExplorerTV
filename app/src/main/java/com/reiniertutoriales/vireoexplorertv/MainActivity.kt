@@ -233,7 +233,8 @@ class MainActivity : ComponentActivity() {
         }
 
         val volumeFlow = remember { observeVolumes(applicationContext) }
-        val volumes by volumeFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+        val observedVolumes by volumeFlow.collectAsStateWithLifecycle(initialValue = null)
+        val volumes = observedVolumes.orEmpty()
 
         val internalCapacity by produceState<Pair<Long, Long>?>(null, directStorageGranted, model.revision, resumeRevision) {
             value = withContext(Dispatchers.IO) {
@@ -389,6 +390,64 @@ class MainActivity : ComponentActivity() {
 
         var externalOpenJob by remember { mutableStateOf<Job?>(null) }
         val openingExternalFile = externalOpenJob != null
+        var previousUsb by remember { mutableStateOf(emptyList<UsbLocation>()) }
+
+        LaunchedEffect(observedVolumes) {
+            val snapshot = observedVolumes ?: return@LaunchedEffect
+            val mounted = snapshot.filter { it.removable && it.isMounted }.map {
+                UsbLocation(it.volume.uuid, it.directory?.absolutePath)
+            }
+            val previous = previousUsb
+            previousUsb = mounted
+            if (previous.isEmpty() || previous == mounted) return@LaunchedEffect
+
+            val removed = UsbRemoval(previous, mounted)
+            fun onRemovedUsb(uri: Uri?): Boolean = when (uri?.scheme) {
+                "file" -> uri.path?.let(removed::containsFile) == true
+                "content" -> DocumentsContract.isTreeUri(uri) &&
+                    removed.containsTree(uri.authority, DocumentsContract.getTreeDocumentId(uri))
+                else -> false
+            }
+            if (onRemovedUsb(lastDrawerFolder.firstOrNull()?.first)) lastDrawerFolder = emptyList()
+
+            val lostFolder = onRemovedUsb(model.path.firstOrNull()?.first)
+            val lostMedia = onRemovedUsb(model.viewing?.uri)
+            val lostText = onRemovedUsb(model.textViewing?.uri)
+            val lostCleanup = onRemovedUsb(cleanupRoot)
+            if (onRemovedUsb(propertiesItemDialog?.uri)) propertiesItemDialog = null
+            if (onRemovedUsb(browseZipItemDialog?.uri)) browseZipItemDialog = null
+            if (onRemovedUsb(installApkConsentDialog?.uri)) installApkConsentDialog = null
+            if (onRemovedUsb(apkAwaitingSettings?.uri)) apkAwaitingSettings = null
+
+            if (lostFolder) {
+                model.transferJob?.cancel()
+                externalOpenJob?.cancel()
+                showFolderSearchDialog = false
+                showNewFolderDialog = false
+                renameItemDialog = null
+                deleteItemDialog = null
+                confirmBatchDeleteDialog = null
+                createZipItemDialog = null
+                createZipBatchDialog = null
+                extractZipItemDialog = null
+                model.scanOpen = false
+                model.path = emptyList()
+                model.load(null)
+            }
+            if (lostMedia || lostFolder) model.viewing = null
+            if (lostText || lostFolder) model.textViewing = null
+            if (lostCleanup) {
+                cleanupRoot = null
+                model.appsOpen = false
+            }
+            if (lostFolder || lostMedia || lostText || lostCleanup) {
+                category = null
+                homeSearch = ""
+                page = ExplorerPage.FILES
+                usbOnly = true
+                folderPickerNotice = getString(R.string.explorer_usb_removed)
+            }
+        }
 
         fun navigate(destination: ExplorerPage) {
             if (model.mutating || openingExternalFile) return
@@ -672,7 +731,7 @@ class MainActivity : ComponentActivity() {
             val visibleVolumes = volumes.filter { !usbOnly || it.removable }
             val mountedUsb = volumes.filter { it.removable && it.isMounted }
             val authorizedFolders = model.roots.filter { uri ->
-                !usbOnly || visibleVolumes.any { volume ->
+                !usbOnly || mountedUsb.any { volume ->
                     volume.volume.uuid?.equals(DocumentsContract.getTreeDocumentId(uri).substringBefore(':'), true) == true
                 }
             }
