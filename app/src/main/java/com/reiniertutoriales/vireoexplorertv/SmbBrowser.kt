@@ -301,6 +301,7 @@ internal fun SmbBrowser(
     val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     val scope = smbModel.viewModelScope
+    val pickerScope = rememberCoroutineScope()
     var credentialBusy by remember { mutableStateOf(false) }
     var discovering by remember { mutableStateOf(false) }
     var services by remember { mutableStateOf<List<SmbService>>(emptyList()) }
@@ -1103,12 +1104,14 @@ internal fun SmbBrowser(
                                 onClick = {
                                     if (!resolving && transfer == null) {
                                         resolving = true
-                                        scope.launch {
+                                        smbModel.status = null
+                                        pickerScope.launch {
                                             try {
-                                                val selection = withTimeout(120_000) { pickSmbServerViaSystem(context) }
-                                                pickedService = selection
-                                                discoveredHost = selection.host
-                                                showConnectDialog = true
+                                                withTimeout(120_000) { pickSmbServerViaSystem(context) }?.let { selection ->
+                                                    pickedService = selection
+                                                    discoveredHost = selection.host
+                                                    showConnectDialog = true
+                                                }
                                             } catch (_: TimeoutCancellationException) {
                                                 smbModel.status = resources.getString(R.string.smb_picker_unavailable)
                                             } catch (e: CancellationException) {

@@ -50,43 +50,60 @@ internal fun discoverSmb(context: Context) = callbackFlow<List<SmbService>> {
 }
 
 @RequiresApi(37)
-internal suspend fun pickSmbServerViaSystem(context: Context): PickedSmbService =
-    suspendCancellableCoroutine { continuation ->
-        val manager = context.getSystemService(NsdManager::class.java)
-        val finished = AtomicBoolean(false)
-        val request = DiscoveryRequest.Builder("_smb._tcp")
-            .setFlags(DiscoveryRequest.FLAG_SHOW_PICKER)
-            .build()
-        val callback = object : NsdManager.ServiceInfoCallback {
-            override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
-                if (finished.compareAndSet(false, true)) {
-                    continuation.resumeWith(Result.failure(IllegalStateException("Picker failed: $errorCode")))
-                }
-            }
-            override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
-                val host = serviceInfo.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress
-                    ?: serviceInfo.hostAddresses.firstOrNull()?.hostAddress
-                val network = serviceInfo.network
-                val port = serviceInfo.port
-                if (host != null && network != null && port in 1..65535 && finished.compareAndSet(false, true)) {
-                    runCatching { manager.unregisterServiceInfoCallback(this) }
-                    continuation.resumeWith(Result.success(PickedSmbService(host, port, network)))
-                }
-            }
-            override fun onServiceLost() {
-                if (finished.compareAndSet(false, true)) {
-                    continuation.resumeWith(Result.failure(IllegalStateException("Service lost")))
-                }
-                runCatching { manager.unregisterServiceInfoCallback(this) }
-            }
-            override fun onServiceInfoCallbackUnregistered() {}
+internal suspend fun pickSmbServerViaSystem(context: Context): PickedSmbService? {
+    val manager = context.getSystemService(NsdManager::class.java)
+    val request = DiscoveryRequest.Builder("_smb._tcp")
+        .setFlags(DiscoveryRequest.FLAG_SHOW_PICKER)
+        .build()
+    return awaitSmbPicker(
+        register = { manager.registerServiceInfoCallback(request, Executor { it.run() }, it) },
+        unregister = manager::unregisterServiceInfoCallback,
+    )
+}
+
+@RequiresApi(37)
+internal suspend fun awaitSmbPicker(
+    register: (NsdManager.ServiceInfoCallback) -> Unit,
+    unregister: (NsdManager.ServiceInfoCallback) -> Unit,
+): PickedSmbService? = suspendCancellableCoroutine { continuation ->
+    val finished = AtomicBoolean(false)
+    fun finish(result: Result<PickedSmbService?>): Boolean {
+        if (!finished.compareAndSet(false, true)) return false
+        continuation.resumeWith(result)
+        return true
+    }
+    val callback = object : NsdManager.ServiceInfoCallback {
+        override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
+            finish(Result.failure(IllegalStateException("Picker failed: $errorCode")))
         }
-        manager.registerServiceInfoCallback(request, Executor { it.run() }, callback)
-        continuation.invokeOnCancellation {
-            finished.set(true)
-            runCatching { manager.unregisterServiceInfoCallback(callback) }
+        override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
+            val host = serviceInfo.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress
+                ?: serviceInfo.hostAddresses.firstOrNull()?.hostAddress
+            val network = serviceInfo.network
+            val port = serviceInfo.port
+            val result = if (host != null && network != null && port in 1..65535) {
+                Result.success(PickedSmbService(host, port, network))
+            } else {
+                Result.failure(IllegalStateException("Picker returned an incomplete SMB endpoint"))
+            }
+            // FLAG_SHOW_PICKER unregisters the callback itself after delivering the selected service.
+            finish(result)
+        }
+        override fun onServiceLost() {
+            if (finish(Result.failure(IllegalStateException("Service lost")))) {
+                runCatching { unregister(this) }
+            }
+        }
+        override fun onServiceInfoCallbackUnregistered() {
+            // Android also calls this when the picker is dismissed without any selection.
+            finish(Result.success(null))
         }
     }
+    register(callback)
+    continuation.invokeOnCancellation {
+        if (finished.compareAndSet(false, true)) runCatching { unregister(callback) }
+    }
+}
 
 @Suppress("DEPRECATION")
 internal suspend fun resolveSmb(context: Context, service: SmbService): String =
