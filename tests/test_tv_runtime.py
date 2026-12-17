@@ -2,8 +2,8 @@ from pathlib import Path
 import subprocess
 import unittest
 from xml.etree import ElementTree as ET
-from unittest.mock import Mock, patch
-from tv_runtime import Tv, initial_install, return_from_local_copy, smb
+from unittest.mock import Mock, call, create_autospec, patch
+from tv_runtime import Tv, cleanup_review, initial_install, return_from_local_copy, smb
 
 
 class SetupTests(unittest.TestCase):
@@ -97,6 +97,25 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(result.exception.code, 75)
         install.assert_called_once_with("hierarchy.apk")
         command.assert_any_call("shell", "settings", "delete", "global", "verifier_verify_adb_installs")
+
+    def test_cleanup_review_reopens_confirmation_with_remote_after_rescan(self):
+        tv = create_autospec(Tv, instance=True)
+        tv.tree.return_value = ET.fromstring(
+            '<hierarchy><node focused="true"><node text="000-vireo-review.tmp"/></node></hierarchy>'
+        )
+        tv.adb.side_effect = ["", "disposable", "", "keep-new!!", "keep-new!!",
+                              "000-vireo-keep.txt", "keep"]
+
+        cleanup_review(tv)
+
+        self.assertEqual(tv.text.call_args_list.count(call("Cancel", focused=True)), 3)
+        self.assertEqual(tv.text.call_args_list.count(call("Delete", focused=True)), 2)
+        self.assertEqual(tv.key.call_args_list.count(call("DPAD_RIGHT")), 2)
+        self.assertEqual(tv.select.call_args_list.count(call("Cleanup (1)", strict=True)), 2)
+        self.assertEqual(tv.adb.call_args_list[-2:], [
+            call("shell", "ls", "-1a", "/sdcard"),
+            call("shell", "cat", "/sdcard/000-vireo-keep.txt"),
+        ])
 
     def test_smb_clipboard_waits_for_each_screen_after_back(self):
         def screen(*labels):

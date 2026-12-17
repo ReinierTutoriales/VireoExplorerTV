@@ -408,8 +408,8 @@ def cleanup_review(tv):
     if tv.adb("shell", "cat", candidate).strip() != "keep-new!!":
         raise AssertionError("Cleanup deleted a replacement that was not reviewed")
     tv.find(lambda n: n.get("text") == Path(candidate).name, "replacement scanned", timeout=20)
-    tv.select(Path(candidate).name, prefer_vertical=True)
-    tv.select("Delete selected (1)", prefer_vertical=True)
+    select_candidate()
+    open_confirmation()
     confirm_with_remote()
     tv.find(lambda node: (node.get("text") or "").startswith("Deleted size:"), "cleanup result")
     if Path(candidate).name in tv.adb("shell", "ls", "-1a", "/sdcard").splitlines():
