@@ -832,6 +832,7 @@ private fun playbackTime(ms: Long): String {
     else String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun describeTrack(format: Format): String = buildList {
     add(format.sampleMimeType ?: "Unknown format")
     format.codecs?.let { add(it) }
