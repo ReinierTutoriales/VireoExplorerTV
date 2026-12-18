@@ -360,3 +360,6 @@ Ajuste de la frecuencia de la TV a la del vídeo según la guía oficial de fram
 
 ## Revisión de vídeo y limpieza (2026-12-18)
 Media3 1.11.1 estable según https://developer.android.com/jetpack/androidx/releases/media3. Se conserva minSdk 24, target 37 y compile 37.2. Sin permisos ni dependencias nuevos. Véanse PLAYER y APP_MANAGEMENT para las rutas vigentes. La revisión elimina la reserva de espacio como método de limpieza. Un búfer de hash por análisis y actualizaciones de progreso por porcentaje. Se comprueban el contenido y la copia conservada antes de solicitar el borrado. El ensayo de API 24 reconoce exclusivamente el aviso de ConfigUpdater observado en 50267954085. Validación física HDMI, HDR, SMB y caché de fabricante pendiente.
+
+## Exploración con mando (2026-12-18)
+Compose Foundation 1.13.1 y TV Material 1.1.0, sin cambios de dependencias. Menú lateral superpuesto, carpetas horizontales, miniaturas 16:9, foco menta y rutas abreviadas. Paginación según filas visibles en local y SMB. Al volver de una subcarpeta SMB se busca su nombre en el nuevo listado. Se conserva Pegar cuando hay archivos en el portapapeles. Referencias en UI.md. Pruebas nuevas de límites, rutas y mando. Pendiente de comprobación visual y de ejecución en TV.

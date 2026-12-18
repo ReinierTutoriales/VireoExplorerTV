@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -435,6 +436,11 @@ internal fun SmbBrowser(
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
     var returnName by remember { mutableStateOf<String?>(null) }
+    var pendingFocus by remember(server, path, settings.grid) { mutableStateOf<String?>(null) }
+    var focusedName by remember(server, path) { mutableStateOf<String?>(null) }
+    var listingReady by remember(activeSession, path, smbModel.refresh) { mutableStateOf(false) }
+    var showTools by remember(server, path) { mutableStateOf(false) }
+    val toolsFocus = remember { FocusRequester() }
 
     val visibleEntries = remember(entries, smbModel.search, settings.sort, settings.showHidden) {
         filterAndSortItems(
@@ -497,7 +503,12 @@ internal fun SmbBrowser(
     fun back() {
         if (smbModel.transferJob != null) return
         when {
-            path.isNotEmpty() -> { returnName = null; smbModel.path = path.dropLast(1) }
+            showTools -> {
+                showTools = false
+                toolsFocus.requestFocus()
+            }
+            smbModel.search.isNotEmpty() -> smbModel.search = ""
+            path.isNotEmpty() -> { returnName = path.last(); smbModel.path = path.dropLast(1) }
             server != null -> { smbModel.disconnect(); smbModel.status = null }
             else -> onClose()
         }
@@ -521,6 +532,7 @@ internal fun SmbBrowser(
                 else resources.getString(R.string.smb_connection_failed)
             } finally {
                 smbModel.loading = false
+                listingReady = true
             }
         }
     }
@@ -729,7 +741,10 @@ internal fun SmbBrowser(
                             Button(onClick = {
                                 actionTarget = null
                                 when {
-                                    selectedSmbItem.directory -> smbModel.path = path + selectedSmbItem.name
+                                    selectedSmbItem.directory -> {
+                                        returnName = null
+                                        smbModel.path = path + selectedSmbItem.name
+                                    }
                                     playable -> playback = remotePath to selectedSmbItem
                                     viewableImage -> imageViewing = remotePath to selectedSmbItem
                                     viewableText -> textViewing = remotePath to selectedSmbItem
@@ -839,17 +854,23 @@ internal fun SmbBrowser(
         stringResource(R.string.explorer_sort_smallest)
     )
 
-    LaunchedEffect(server, path, visibleEntries, returnName, loading, transfer, settings.grid) {
+    LaunchedEffect(server, path, visibleEntries, listingReady, loading, transfer, settings.grid) {
         if (server == null) {
             returnName = null
             primaryFocus.requestFocus()
-        } else if (!loading && transfer == null) {
-            val index = visibleEntries.indexOfFirst { it.name == returnName }
-            if (index >= 0) {
-                if (settings.grid) gridState.scrollToItem(index) else listState.scrollToItem(index)
-            } else {
-                returnName = null
+        } else if (listingReady && !loading && transfer == null) {
+            if (visibleEntries.isEmpty()) {
                 primaryFocus.requestFocus()
+            } else {
+                val target = returnName ?: focusedName
+                val index = visibleEntries.indexOfFirst { it.name == target }.coerceAtLeast(0)
+                pendingFocus = visibleEntries[index].name
+                returnName = null
+                if (settings.grid) {
+                    if (gridState.layoutInfo.visibleItemsInfo.none { it.index == index }) gridState.scrollToItem(index)
+                } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == index }) {
+                    listState.scrollToItem(index)
+                }
             }
         }
     }
@@ -885,13 +906,13 @@ internal fun SmbBrowser(
                         server?.let { path.lastOrNull() ?: "${it.host} / ${it.share}" }
                             ?: stringResource(R.string.smb_title),
                         style = MaterialTheme.typography.headlineSmall,
-                        color = colors.primary,
+                        color = colors.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (server == null || path.isNotEmpty()) {
                         Text(
-                            server?.let { (listOf(it.host, it.share) + path.dropLast(1)).joinToString(" / ") }
+                            server?.let { compactFolderPath(listOf(it.host, it.share) + path.dropLast(1)) }
                                 ?: stringResource(R.string.smb_subtitle_disconnected),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.onSurfaceVariant,
@@ -904,7 +925,17 @@ internal fun SmbBrowser(
                     IconButton(enabled = !loading, onClick = { showSearchDialog = true }) {
                         ExplorerIcon(R.drawable.symbol_search, description = stringResource(R.string.explorer_search))
                     }
-                    ExplorerLayoutButton(settings.grid, !loading && transfer == null, onToggleGrid)
+                    IconButton(
+                        modifier = Modifier.focusRequester(toolsFocus),
+                        enabled = !loading && transfer == null,
+                        onClick = { showTools = !showTools }
+                    ) {
+                        ExplorerIcon(R.drawable.symbol_tune, description = stringResource(R.string.explorer_folder_tools))
+                    }
+                    ExplorerLayoutButton(settings.grid, !loading && transfer == null) {
+                        returnName = focusedName
+                        onToggleGrid()
+                    }
                 } else if (smbModel.savedShares.isNotEmpty()) {
                     ExplorerOption(
                         selected = false,
@@ -932,7 +963,7 @@ internal fun SmbBrowser(
                 val localClipboardFiles = remember(localClipboard) {
                     smbClipboardFiles(localClipboard, Entry::directory)
                 }
-                Row(
+                if (showTools || (localClipboard != null && localClipboardFiles.isNotEmpty())) Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -978,69 +1009,71 @@ internal fun SmbBrowser(
                             Text(stringResource(R.string.smb_paste_local, localClipboardFiles.size))
                         }
                     }
-                    ExplorerOption(
-                        selected = false,
-                        enabled = !loading && transfer == null,
-                        onClick = { newFolderDialog = true },
-                        leadingIcon = { ExplorerIcon(R.drawable.symbol_create_new_folder) }
-                    ) {
-                        Text(stringResource(R.string.explorer_new_folder))
-                    }
-                    ExplorerOption(
-                        selected = false,
-                        enabled = !loading && transfer == null && pending == null,
-                        onClick = {
-                            try { upload.launch(arrayOf("*/*")) }
-                            catch (_: Exception) { smbModel.status = "Copy local files in Files, then choose Paste from clipboard here." }
-                        },
-                        leadingIcon = { ExplorerIcon(R.drawable.symbol_upload) }
-                    ) {
-                        Text(stringResource(R.string.smb_upload))
-                    }
-                    ExplorerOption(
-                        selected = false,
-                        enabled = !loading,
-                        onClick = onNextSort,
-                        leadingIcon = { ExplorerIcon(R.drawable.symbol_sort) }
-                    ) {
-                        Text(sortLabels[settings.sort])
-                    }
-                    ExplorerOption(
-                        selected = false,
-                        enabled = !loading && transfer == null && !credentialBusy,
-                        onClick = {
-                            val snapshot = SmbEndpoint(server.host, server.share, server.user, server.domain,
-                                server.password.copyOf(), server.port, service = server.service)
-                            credentialBusy = true
-                            scope.launch {
-                                try {
-                                    smbModel.credentials.save(snapshot)
-                                    smbModel.refreshSavedShares()
-                                    smbModel.status = "Connection saved encrypted"
-                                } catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { smbModel.status = "Could not save credentials" }
-                                finally { snapshot.password.fill('\u0000'); credentialBusy = false }
-                            }
-                        },
-                        leadingIcon = { ExplorerIcon(R.drawable.symbol_star) }
-                    ) {
-                        Text(stringResource(R.string.smb_remember))
-                    }
-                    ExplorerOption(
-                        selected = false,
-                        enabled = !loading && transfer == null,
-                        onClick = { smbModel.refresh++ },
-                        leadingIcon = { ExplorerIcon(R.drawable.symbol_refresh) }
-                    ) {
-                        Text(stringResource(R.string.explorer_refresh))
-                    }
-                    ExplorerOption(
-                        selected = false,
-                        enabled = !loading && transfer == null,
-                        onClick = { showConnectDialog = true },
-                        leadingIcon = { ExplorerIcon(R.drawable.symbol_lan) }
-                    ) {
-                        Text(stringResource(R.string.smb_connect_card_title))
+                    if (showTools) {
+                        ExplorerOption(
+                            selected = false,
+                            enabled = !loading && transfer == null,
+                            onClick = { newFolderDialog = true },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_create_new_folder) }
+                        ) {
+                            Text(stringResource(R.string.explorer_new_folder))
+                        }
+                        ExplorerOption(
+                            selected = false,
+                            enabled = !loading && transfer == null && pending == null,
+                            onClick = {
+                                try { upload.launch(arrayOf("*/*")) }
+                                catch (_: Exception) { smbModel.status = "Copy local files in Files, then choose Paste from clipboard here." }
+                            },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_upload) }
+                        ) {
+                            Text(stringResource(R.string.smb_upload))
+                        }
+                        ExplorerOption(
+                            selected = false,
+                            enabled = !loading,
+                            onClick = onNextSort,
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_sort) }
+                        ) {
+                            Text(sortLabels[settings.sort])
+                        }
+                        ExplorerOption(
+                            selected = false,
+                            enabled = !loading && transfer == null && !credentialBusy,
+                            onClick = {
+                                val snapshot = SmbEndpoint(server.host, server.share, server.user, server.domain,
+                                    server.password.copyOf(), server.port, service = server.service)
+                                credentialBusy = true
+                                scope.launch {
+                                    try {
+                                        smbModel.credentials.save(snapshot)
+                                        smbModel.refreshSavedShares()
+                                        smbModel.status = "Connection saved encrypted"
+                                    } catch (e: CancellationException) { throw e }
+                                    catch (_: Exception) { smbModel.status = "Could not save credentials" }
+                                    finally { snapshot.password.fill('\u0000'); credentialBusy = false }
+                                }
+                            },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_star) }
+                        ) {
+                            Text(stringResource(R.string.smb_remember))
+                        }
+                        ExplorerOption(
+                            selected = false,
+                            enabled = !loading && transfer == null,
+                            onClick = { smbModel.refresh++ },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_refresh) }
+                        ) {
+                            Text(stringResource(R.string.explorer_refresh))
+                        }
+                        ExplorerOption(
+                            selected = false,
+                            enabled = !loading && transfer == null,
+                            onClick = { showConnectDialog = true },
+                            leadingIcon = { ExplorerIcon(R.drawable.symbol_lan) }
+                        ) {
+                            Text(stringResource(R.string.smb_connect_card_title))
+                        }
                     }
                 }
                 val clipboardHint = when {
@@ -1339,6 +1372,16 @@ internal fun SmbBrowser(
                         color = colors.onSurfaceVariant
                     )
                 }
+                val pagingScope = rememberCoroutineScope()
+                val contentModifier = Modifier.weight(1f).focusRestorer().explorerPaging(
+                    settings.grid, gridState, listState, visibleEntries.size,
+                    focusedIndex = { visibleEntries.indexOfFirst { it.name == focusedName } }
+                ) { index ->
+                    pendingFocus = visibleEntries[index].name
+                    pagingScope.launch {
+                        if (settings.grid) gridState.scrollToItem(index) else listState.scrollToItem(index)
+                    }
+                }
                 val renderSmbEntry: @Composable (SmbEntry) -> Unit = { entry ->
                     val mime = mediaMime(entry.name)
                     val video = mime.startsWith("video/")
@@ -1349,7 +1392,7 @@ internal fun SmbBrowser(
                     val viewableImage = !entry.directory && image
                     val viewableText = !entry.directory && text
                     val remotePath = (path + entry.name).joinToString("\\")
-                    val entryAvailable = !loading && transfer == null
+                    val entryAvailable = listingReady && !loading && transfer == null
                     val canDownload = entryAvailable && pending == null && entry.bytes >= 0
                     val extLabel = entry.name.substringAfterLast('.', "").uppercase(Locale.ROOT)
                         .takeIf { !entry.directory && it.length in 1..8 }.orEmpty()
@@ -1364,9 +1407,11 @@ internal fun SmbBrowser(
                         }
                     }
 
-                    val restoring = entry.name == returnName && entryAvailable
-                    LaunchedEffect(restoring) {
-                        if (restoring) returnFocus.requestFocus()
+                    val restoring = entry.name == pendingFocus && entryAvailable
+                    if (restoring) {
+                        LaunchedEffect(entry.name) {
+                            if (returnFocus.requestFocus()) pendingFocus = null
+                        }
                     }
                     ExplorerFileItem(
                         name = entry.name,
@@ -1376,7 +1421,9 @@ internal fun SmbBrowser(
                         grid = settings.grid,
                         selected = false,
                         enabled = entryAvailable && (entry.directory || playable || viewableImage || viewableText || canDownload),
-                        modifier = Modifier.fillMaxWidth().then(if (restoring) Modifier.focusRequester(returnFocus) else Modifier),
+                        modifier = Modifier.fillMaxWidth().onFocusChanged {
+                            if (it.hasFocus) focusedName = entry.name
+                        }.then(if (restoring) Modifier.focusRequester(returnFocus) else Modifier),
                         onClick = {
                             when {
                                 entry.directory -> { returnName = null; smbModel.path = path + entry.name }
@@ -1413,20 +1460,20 @@ internal fun SmbBrowser(
                 if (settings.grid) {
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(ExplorerGridWidth),
-                        modifier = Modifier.weight(1f).focusRestorer(),
+                        modifier = contentModifier,
                         state = gridState,
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(8.dp)
                     ) {
                         items(visibleEntries, key = { it.name }, contentType = { if (it.directory) "folder" else "file" }) { renderSmbEntry(it) }
                     }
                 } else {
                     LazyColumn(
-                        modifier = Modifier.weight(1f).focusRestorer(),
+                        modifier = contentModifier,
                         state = listState,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(8.dp)
                     ) {
                         items(visibleEntries, key = { it.name }, contentType = { if (it.directory) "folder" else "file" }) { renderSmbEntry(it) }
                     }

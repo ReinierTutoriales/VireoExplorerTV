@@ -1310,6 +1310,8 @@ class MainActivity : ComponentActivity() {
         }
 
         val primaryFocus = remember { FocusRequester() }
+        val toolsFocus = remember { FocusRequester() }
+        var showFolderTools by remember(parent) { mutableStateOf(false) }
         val deletingPair = deleteItemDialog
         if (deletingPair != null) {
             val (deleting, tree) = deletingPair
@@ -1409,6 +1411,11 @@ class MainActivity : ComponentActivity() {
                 openingExternalFile -> externalOpenJob?.cancel()
                 actionsOpen -> model.selected = null
                 model.multi -> { model.multi = false; model.marked = emptySet() }
+                showFolderTools -> {
+                    showFolderTools = false
+                    toolsFocus.requestFocus()
+                }
+                model.search.isNotEmpty() -> model.search = ""
                 else -> model.path = model.path.dropLast(1)
             }
         }
@@ -1539,7 +1546,6 @@ class MainActivity : ComponentActivity() {
 
         val isFavorite = parent.toString() in settings.favorites
         var focusedUri by remember(parent) { mutableStateOf<Uri?>(null) }
-        var showFolderTools by remember(parent) { mutableStateOf(false) }
         var showDetailsPanel by remember(parent) { mutableStateOf(false) }
         val detailsToggleFocus = remember { FocusRequester() }
         fun closeFolderDetails() {
@@ -1603,20 +1609,6 @@ class MainActivity : ComponentActivity() {
                                     true
                                 } else false
                             }
-                            Key.PageDown, Key.ChannelDown -> {
-                                settingsScope.launch {
-                                    if (gridView) gridState.scrollToItem((gridState.firstVisibleItemIndex + 12).coerceAtLeast(0))
-                                    else listState.scrollToItem((listState.firstVisibleItemIndex + 10).coerceAtLeast(0))
-                                }
-                                true
-                            }
-                            Key.PageUp, Key.ChannelUp -> {
-                                settingsScope.launch {
-                                    if (gridView) gridState.scrollToItem((gridState.firstVisibleItemIndex - 12).coerceAtLeast(0))
-                                    else listState.scrollToItem((listState.firstVisibleItemIndex - 10).coerceAtLeast(0))
-                                }
-                                true
-                            }
                             else -> false
                         }
                     },
@@ -1645,15 +1637,10 @@ class MainActivity : ComponentActivity() {
                         val freeFormatted = model.freeBytes?.let { free ->
                             stringResource(R.string.explorer_free_space, Formatter.formatFileSize(this@MainActivity, free))
                         }
-                        val breadcrumb = buildString {
-                            if (model.path.size > 1) {
-                                append(model.path.dropLast(1).joinToString(" / ") { it.second })
-                            }
-                            if (freeFormatted != null) {
-                                if (isNotEmpty()) append(" · ")
-                                append(freeFormatted)
-                            }
-                        }
+                        val breadcrumb = listOfNotNull(
+                            compactFolderPath(model.path.dropLast(1).map { it.second }).ifEmpty { null },
+                            freeFormatted
+                        ).joinToString("  ·  ")
                         if (breadcrumb.isNotEmpty()) {
                             Text(
                                 breadcrumb,
@@ -1670,7 +1657,8 @@ class MainActivity : ComponentActivity() {
                     ) {
                         ExplorerIcon(R.drawable.symbol_search, description = stringResource(R.string.explorer_search))
                     }
-                    IconButton(enabled = !model.mutating, onClick = { showFolderTools = !showFolderTools }) {
+                    IconButton(modifier = Modifier.focusRequester(toolsFocus), enabled = !model.mutating,
+                        onClick = { showFolderTools = !showFolderTools }) {
                         ExplorerIcon(R.drawable.symbol_tune, description = stringResource(R.string.explorer_folder_tools))
                     }
                     ExplorerLayoutButton(gridView, !model.mutating) {
@@ -1935,20 +1923,34 @@ class MainActivity : ComponentActivity() {
 
                 val entryFocus = remember { FocusRequester() }
                 var restoreFocus by remember(parent, gridView, actionsOpen) { mutableStateOf(true) }
-                val restoreEntry = remember(parent, gridView) { returnEntries[parent] }
-                val restoreIndex = if (restoreEntry == null) -1 else visible.indexOfFirst { it.uri == restoreEntry }
-                val focusTarget = if (restoreIndex >= 0) restoreEntry else visible.firstOrNull()?.uri
-                LaunchedEffect(parent, restoreIndex, gridView) {
-                    if (restoreIndex >= 0) {
-                        if (gridView) gridState.scrollToItem(restoreIndex)
-                        else listState.scrollToItem(restoreIndex)
+                var restoreEntry by remember(parent, gridView, actionsOpen) { mutableStateOf(returnEntries[parent]) }
+                val restoreIndex = remember(visible, restoreEntry) {
+                    visible.indexOfFirst { it.uri == restoreEntry }.coerceAtLeast(0)
+                }
+                val focusTarget = visible.getOrNull(restoreIndex)?.uri
+                val canRestore = restoreFocus && itemReady && !actionsOpen && focusTarget != null
+                LaunchedEffect(parent, canRestore, restoreIndex, gridView) {
+                    if (!canRestore) return@LaunchedEffect
+                    if (gridView) {
+                        if (gridState.layoutInfo.visibleItemsInfo.none { it.index == restoreIndex }) gridState.scrollToItem(restoreIndex)
+                    } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == restoreIndex }) {
+                        listState.scrollToItem(restoreIndex)
+                    }
+                }
+                val contentModifier = Modifier.weight(1f).focusRestorer().explorerPaging(
+                    gridView, gridState, listState, visible.size,
+                    focusedIndex = { visible.indexOfFirst { it.uri == focusedUri } }
+                ) { index ->
+                    if (itemReady) {
+                        restoreEntry = visible[index].uri
+                        restoreFocus = true
                     }
                 }
                 val renderEntry: @Composable (Entry) -> Unit = { entry ->
                     val restoring = entry.uri == focusTarget
-                    if (restoring && restoreFocus && !actionsOpen) {
-                        LaunchedEffect(entry.uri, model.busy, listingPending) {
-                            if (!model.busy && !listingPending && entryFocus.requestFocus()) {
+                    if (restoring && canRestore) {
+                        LaunchedEffect(entry.uri) {
+                            if (entryFocus.requestFocus()) {
                                 restoreFocus = false
                                 returnEntries.remove(parent)
                             }
@@ -1975,12 +1977,12 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 }
-                val padding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                val padding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                 if (gridView) {
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Adaptive(ExplorerGridWidth),
-                        modifier = Modifier.weight(1f).focusRestorer(),
+                        modifier = contentModifier,
                         contentPadding = padding,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1989,7 +1991,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     LazyColumn(
-                        Modifier.weight(1f).focusRestorer(),
+                        contentModifier,
                         state = listState,
                         contentPadding = padding,
                         verticalArrangement = Arrangement.spacedBy(8.dp)

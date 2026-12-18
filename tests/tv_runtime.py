@@ -242,6 +242,14 @@ def storage_and_timing(tv, output):
     tv.key("DPAD_CENTER")
     tv.text(FIXTURE_DIR, focused=True)
     tv.screenshot(output / "folder-grid.png")
+    tv.key("PAGE_DOWN")
+    # A page of compact folders can span more rows than a page of previews.
+    for _ in range(6):
+        tv.key("PAGE_UP")
+        if any(n.get("focused") == "true" and any(c.get("text") == FIXTURE_DIR for c in n.iter("node"))
+               for n in tv.tree().iter("node")):
+            break
+    tv.text(FIXTURE_DIR, focused=True)
     tv.key("DPAD_CENTER")
     tv.text(FIXTURE_FILE, focused=True)
     tv.key("DPAD_UP")
@@ -798,7 +806,7 @@ def smb(tv, fixture, variant, user, password, output):
     tv.select("vireo-smb-fixture.txt")
     tv.text("Vireo SMB fixture")
     tv.key("BACK")
-    tv.text("vireo-smb-fixture.txt")
+    tv.text("vireo-smb-fixture.txt", focused=True)
     print(f"PASS {variant} SMB text viewer streaming", flush=True)
     if check_download:
         tv.select("vireo-smb-fixture.txt", long=True, strict=True)
@@ -817,6 +825,7 @@ def smb(tv, fixture, variant, user, password, output):
     image_viewing(tv, f"{variant} SMB", output, after_smb_idle=True)
     if variant == "release":
         # A process restart exercises the encrypted saved profile, not the active SMB session.
+        tv.select("Folder tools", strict=True, description=True)
         tv.select("Save connection", strict=True)
         tv.text("Connection saved encrypted")
         tv.launch()

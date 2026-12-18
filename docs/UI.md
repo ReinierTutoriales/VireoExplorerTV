@@ -33,4 +33,15 @@ Apply AGENTS.md modernization gate. All screens must follow current TV-specific 
 Use native TV Material typography and action hierarchy for viewers and dialogs; use local vector symbols instead of text glyphs. CI exports resolved debug/release runtime dependency graphs and Compose dependencyInsight, plus actual screenshots from runtime checks. Inspect artifacts before accepting design; capture does not prove visual quality. Official references: https://developer.android.com/training/tv/playback/compose/layouts ; https://developer.android.com/design/ui/tv/guides/components/buttons ; https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html .
 
 ## Shared file presentation
-Local and connected SMB content share ExplorerFileItem, with standard adaptive LazyVerticalGrid, centered folder symbols, two-line file names and no redundant folder/type labels. Local list preference remains available; connected SMB uses the grid. Remote artwork uses type symbols without eager network reads. Filters are disclosed with folder tools; active filters remain removable. 156dp is an application design choice, not a Google-mandated value. Capture active playback and listing states in CI. Official design: https://developer.android.com/design/ui/tv/guides/components/cards ; https://developer.android.com/training/tv/playback/compose/lists ; https://developer.android.com/design/ui/tv/guides/styles/focus-system . Visual acceptance pending actual artifact review.
+Local and connected SMB listings share compact horizontal folder tiles, 16:9 file previews and a full-width list. The mint focus surface and check mark distinguish focus from selection. The grid uses a minimum cell width of 180 dp and measures visible rows for page keys. Long paths keep the root and two nearest ancestors. SMB tools open from the header. Clipboard paste stays visible when applicable. Back closes tools before leaving the folder. Remote items use type symbols without network reads for artwork.
+
+References checked 2026-12-18
+- https://developer.android.com/design/ui/tv/guides/components/cards
+- https://developer.android.com/design/ui/tv/guides/styles/focus-system
+- https://developer.android.com/training/tv/playback/compose/lists
+- https://developer.android.com/develop/ui/compose/touch-input/focus/request-focus
+
+The TV Material modal drawer reserves 80 dp at the start, keeping the content measure stable when expanded.
+https://developer.android.com/reference/kotlin/androidx/tv/material3/ModalNavigationDrawer.composable
+
+Visual acceptance and physical remote testing pending.
