@@ -12,7 +12,6 @@ import android.graphics.drawable.Drawable
 import android.os.Build
 import android.widget.ImageView
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -31,12 +31,16 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.tv.material3.Icon
+import androidx.tv.material3.IconButton
+import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.coroutines.CancellationException
@@ -239,6 +243,16 @@ internal fun ImageViewer(
             .background(Color.Black)
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) interaction++
+                // With the HUD hidden, Left/Right page through the folder like a TV gallery.
+                val step = when (event.key) {
+                    Key.DirectionLeft -> -1
+                    Key.DirectionRight -> 1
+                    else -> 0
+                }
+                if (!hudVisible && step != 0 && images.size > 1) {
+                    if (event.type == KeyEventType.KeyUp) currentIndex = (currentIndex + step).mod(images.size)
+                    return@onPreviewKeyEvent true
+                }
                 if (!hudVisible && event.type == KeyEventType.KeyUp) {
                     slideshow = false
                     hudVisible = true
@@ -369,104 +383,122 @@ internal fun ImageViewer(
         if (!hudVisible) {
             Box(Modifier.fillMaxSize().focusRequester(hiddenSurfaceFocus).focusable())
         } else {
-            // Top translucent title pill
-            Box(
+            var actionHint by remember { mutableStateOf<String?>(null) }
+            val hint: (String) -> Modifier = { label ->
+                Modifier.onFocusChanged { if (it.isFocused) actionHint = label }
+            }
+            Column(
                 Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 20.dp, start = 40.dp, end = 40.dp)
-                    .background(colors.surface.copy(alpha = 0.90f), VireoPillShape)
-                    .border(BorderStroke(1.dp, colors.borderVariant), VireoPillShape)
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)))
+                    .padding(start = 48.dp, end = 48.dp, top = 28.dp, bottom = 40.dp)
             ) {
                 Text(
-                    if (images.size > 1) "${current.name} (${currentIndex + 1}/${images.size})" else current.name,
-                    style = MaterialTheme.typography.titleMedium,
+                    current.name,
+                    style = MaterialTheme.typography.titleLarge,
                     color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (images.size > 1) {
+                    Text(
+                        stringResource(R.string.player_playlist_position, currentIndex + 1, images.size),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant
+                    )
+                }
             }
 
-            // Bottom AMOLED translucent HUD
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 32.dp, vertical = 20.dp)
-                    .background(colors.surface.copy(alpha = 0.94f), VireoCardShape)
-                    .border(BorderStroke(1.dp, colors.borderVariant), VireoCardShape)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))))
+                    .padding(start = 48.dp, end = 48.dp, top = 48.dp, bottom = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (viewportFocused) {
-                    Text(stringResource(R.string.viewer_panning_hint), color = colors.primary, style = MaterialTheme.typography.bodySmall)
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Text(
+                    if (viewportFocused) stringResource(R.string.viewer_panning_hint) else actionHint.orEmpty(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (viewportFocused) colors.primary else colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    VireoButton(
-                        text = stringResource(R.string.explorer_back),
-                        icon = R.drawable.symbol_arrow_back,
-                        modifier = Modifier.focusRequester(backFocus),
-                        onClick = onClose
-                    )
+                    val back = stringResource(R.string.explorer_back)
+                    ViewerAction(R.drawable.symbol_arrow_back, back, hint(back).focusRequester(backFocus), onClick = onClose)
                     if (images.size > 1) {
-                        VireoOutlinedButton(
-                            text = stringResource(R.string.player_previous),
-                            icon = R.drawable.symbol_skip_previous,
-                            enabled = currentIndex > 0,
-                            onClick = { slideshow = false; currentIndex = (currentIndex - 1).coerceAtLeast(0) }
-                        )
-                        VireoOutlinedButton(
-                            text = stringResource(R.string.player_next),
-                            icon = R.drawable.symbol_skip_next,
-                            enabled = currentIndex < images.lastIndex,
-                            onClick = { slideshow = false; currentIndex = (currentIndex + 1).coerceAtMost(images.lastIndex) }
-                        )
-                        VireoOutlinedButton(
-                            text = stringResource(if (slideshow) R.string.viewer_stop_slideshow else R.string.viewer_slideshow),
-                            icon = if (slideshow) R.drawable.symbol_pause else R.drawable.symbol_play_arrow,
-                            onClick = { slideshow = !slideshow }
-                        )
-                    }
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.viewer_zoom_out),
-                        icon = R.drawable.symbol_zoom_out,
-                        enabled = visual != null && zoom > 1f,
-                        onClick = {
-                            zoom = (zoom - .5f).coerceAtLeast(1f)
-                            panX = clampPanOffset(panX, 0f, width, zoom)
-                            panY = clampPanOffset(panY, 0f, height, zoom)
+                        Spacer(Modifier.width(12.dp))
+                        val previous = stringResource(R.string.player_previous)
+                        ViewerAction(R.drawable.symbol_skip_previous, previous, hint(previous), enabled = currentIndex > 0) {
+                            slideshow = false
+                            currentIndex = (currentIndex - 1).coerceAtLeast(0)
                         }
-                    )
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.viewer_zoom_in),
-                        icon = R.drawable.symbol_zoom_in,
-                        enabled = visual != null && zoom < 3f,
-                        onClick = { zoom = (zoom + .5f).coerceAtMost(3f) }
-                    )
-                    if (zoom > 1f) {
-                        VireoOutlinedButton(
-                            text = stringResource(R.string.viewer_pan),
-                            icon = R.drawable.symbol_open_with,
-                            onClick = { viewportFocus.requestFocus() }
-                        )
+                        val show = stringResource(if (slideshow) R.string.viewer_stop_slideshow else R.string.viewer_slideshow)
+                        ViewerAction(
+                            if (slideshow) R.drawable.symbol_pause else R.drawable.symbol_play_arrow,
+                            show,
+                            hint(show),
+                            primary = true
+                        ) { slideshow = !slideshow }
+                        val next = stringResource(R.string.player_next)
+                        ViewerAction(R.drawable.symbol_skip_next, next, hint(next), enabled = currentIndex < images.lastIndex) {
+                            slideshow = false
+                            currentIndex = (currentIndex + 1).coerceAtMost(images.lastIndex)
+                        }
                     }
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.viewer_rotate),
-                        icon = R.drawable.symbol_rotate_right,
-                        enabled = visual != null,
-                        onClick = { rotation = (rotation + 90f) % 360f }
-                    )
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.viewer_reset),
-                        icon = R.drawable.symbol_restart_alt,
-                        enabled = visual != null,
-                        onClick = { zoom = 1f; rotation = 0f; panX = 0f; panY = 0f }
-                    )
+                    Spacer(Modifier.width(12.dp))
+                    val zoomOut = stringResource(R.string.viewer_zoom_out)
+                    ViewerAction(R.drawable.symbol_zoom_out, zoomOut, hint(zoomOut), enabled = visual != null && zoom > 1f) {
+                        zoom = (zoom - .5f).coerceAtLeast(1f)
+                        panX = clampPanOffset(panX, 0f, width, zoom)
+                        panY = clampPanOffset(panY, 0f, height, zoom)
+                    }
+                    val zoomIn = stringResource(R.string.viewer_zoom_in)
+                    ViewerAction(R.drawable.symbol_zoom_in, zoomIn, hint(zoomIn), enabled = visual != null && zoom < 3f) {
+                        zoom = (zoom + .5f).coerceAtMost(3f)
+                    }
+                    if (zoom > 1f) {
+                        val pan = stringResource(R.string.viewer_pan)
+                        ViewerAction(R.drawable.symbol_open_with, pan, hint(pan)) { viewportFocus.requestFocus() }
+                    }
+                    val rotate = stringResource(R.string.viewer_rotate)
+                    ViewerAction(R.drawable.symbol_rotate_right, rotate, hint(rotate), enabled = visual != null) {
+                        rotation = (rotation + 90f) % 360f
+                    }
+                    val reset = stringResource(R.string.viewer_reset)
+                    ViewerAction(R.drawable.symbol_restart_alt, reset, hint(reset), enabled = visual != null) {
+                        zoom = 1f; rotation = 0f; panX = 0f; panY = 0f
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ViewerAction(
+    icon: Int,
+    description: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.size(if (primary) 60.dp else 52.dp),
+        enabled = enabled,
+        colors = if (primary) {
+            IconButtonDefaults.colors(containerColor = colors.primary, contentColor = colors.onPrimary)
+        } else IconButtonDefaults.colors()
+    ) {
+        Icon(painterResource(icon), contentDescription = description, modifier = Modifier.size(if (primary) 30.dp else 26.dp))
     }
 }

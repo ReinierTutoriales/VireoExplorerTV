@@ -164,6 +164,15 @@ jobs:
           printf '%s\n%s\n' "$VIREO_TEST_SMB_PASSWORD" "$VIREO_TEST_SMB_PASSWORD" |
             sudo smbpasswd -c /tmp/vireo-ci-smb.conf -s -a "$(id -un)"
           sudo smbd --daemon --configfile=/tmp/vireo-ci-smb.conf
+      - name: Delay SMB replies like a home Wi-Fi link
+        # Loopback hides per-request latency. A 4 ms delay on replies from port 445 reproduces
+        # the round-trip cost that stalled Matroska playback on a TV over Wi-Fi.
+        run: |
+          sudo modprobe sch_netem
+          sudo tc qdisc add dev lo root handle 1: prio bands 4 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1
+          sudo tc qdisc add dev lo parent 1:4 handle 40: netem delay 4ms
+          sudo tc filter add dev lo parent 1: protocol ip prio 1 u32 match ip sport 445 0xffff flowid 1:4
+          tc qdisc show dev lo
       - name: Run Android TV storage and SMB checks
         env:
           TV_API: ${{ matrix.api }}

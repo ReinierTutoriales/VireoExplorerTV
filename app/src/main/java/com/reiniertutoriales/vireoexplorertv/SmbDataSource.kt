@@ -173,15 +173,33 @@ internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
     }
 }
 
+// Media3 extractors issue many small reads (Matroska element headers are a few bytes). SMBJ's
+// File.read sends one SMB2 READ per call, so each small read cost a network round trip and a
+// signed request: about 300 requests/s and 120 KB/s on a Wi-Fi TV. File.getInputStream reads
+// blocks of the negotiated read size (up to SmbConfig's 1 MiB default) and keeps the next READ in
+// flight. A seek reopens the DataSource at the new position; skip() before the first read only
+// moves the stream offset without network I/O.
+internal class SmbRangeReader(private val stream: java.io.InputStream, private var remaining: Long) : Closeable {
+    fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (remaining == 0L) return C.RESULT_END_OF_INPUT
+        val n = stream.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
+        if (n <= 0) throw IOException("Unexpected SMB end of file")
+        remaining -= n
+        return n
+    }
+
+    override fun close() = stream.close()
+}
+
 @UnstableApi
 internal class SmbDataSource(
     private val session: SmbShareSession,
     private val allowedPaths: Map<Uri, String>
 ) : BaseDataSource(true) {
     private var file: File? = null
+    private var reader: SmbRangeReader? = null
     private var uri: Uri? = null
-    private var offset = 0L
-    private var remaining = 0L
     private var started = false
 
     override fun open(dataSpec: DataSpec): Long {
@@ -191,13 +209,16 @@ internal class SmbDataSource(
             val f = session.openReadOnlyFile(path)
             file = f
             val size = f.fileInformation.standardInformation.endOfFile
-            offset = dataSpec.position
-            if (offset > size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
-            remaining = if (dataSpec.length == C.LENGTH_UNSET.toLong()) size - offset else minOf(dataSpec.length, size - offset)
+            val position = dataSpec.position
+            if (position > size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+            val length = if (dataSpec.length == C.LENGTH_UNSET.toLong()) size - position else minOf(dataSpec.length, size - position)
+            val stream = f.inputStream
+            check(stream.skip(position) == position) { "SMB stream could not reach the requested position" }
+            reader = SmbRangeReader(stream, length)
             uri = dataSpec.uri
             started = true
             transferStarted(dataSpec)
-            return if (dataSpec.length == C.LENGTH_UNSET.toLong()) remaining else dataSpec.length
+            return if (dataSpec.length == C.LENGTH_UNSET.toLong()) length else dataSpec.length
         } catch (e: Exception) {
             close()
             if (e is DataSourceException) throw e
@@ -206,28 +227,25 @@ internal class SmbDataSource(
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        if (length == 0) return 0
-        if (remaining == 0L) return C.RESULT_END_OF_INPUT
         val n = try {
-            checkNotNull(file).read(buffer, this.offset, offset, minOf(length.toLong(), remaining).toInt())
+            checkNotNull(reader).read(buffer, offset, length)
+        } catch (e: IOException) {
+            throw e
         } catch (e: Exception) {
             throw IOException("SMB read failed", e)
         }
-        if (n <= 0) throw IOException("Unexpected SMB end of file")
-        this.offset += n
-        remaining -= n
-        bytesTransferred(n)
+        if (n > 0) bytesTransferred(n)
         return n
     }
 
     override fun getUri(): Uri? = uri
 
     override fun close() {
+        try { reader?.close() } catch (_: Exception) {}
         try { file?.close() } catch (_: Exception) {}
+        reader = null
         file = null
         uri = null
-        offset = 0L
-        remaining = 0L
         if (started) {
             started = false
             transferEnded()
