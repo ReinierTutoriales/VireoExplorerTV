@@ -71,7 +71,7 @@ internal suspend fun awaitDisplayChange(view: View, timeoutMs: Long): Boolean {
     val displayId = view.display?.displayId ?: return false
     val manager = view.context.getSystemService(DisplayManager::class.java)
     return withTimeoutOrNull(timeoutMs) {
-        suspendCancellableCoroutine { continuation ->
+        suspendCancellableCoroutine<Boolean> { continuation ->
             val listener = object : DisplayManager.DisplayListener {
                 override fun onDisplayAdded(id: Int) = Unit
                 override fun onDisplayRemoved(id: Int) = Unit
