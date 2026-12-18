@@ -27,4 +27,14 @@ class FrameRateMatchTest {
         assertEquals(FrameRateSwitch.NONE, frameRateSwitch(29, 2, long, 23.976f))
         assertEquals(FrameRateSwitch.NONE, frameRateSwitch(31, 2, long, 0f))
     }
+
+    @Test
+    fun avoidUnnecessaryInterruptionsAndRejectInvalidRates() {
+        assertFalse(needsInterruption(60f, floatArrayOf(48f), 24f))
+        assertFalse(needsInterruption(120f, floatArrayOf(), 24f))
+        assertTrue(needsInterruption(60f, floatArrayOf(50f), 23.976f))
+        assertFalse(refreshFits(24f, 23.976f))
+        assertFalse(refreshFits(60f, Float.NaN))
+        assertEquals(FrameRateSwitch.NONE, frameRateSwitch(31, 0, LONG_VIDEO_MS, 24f))
+    }
 }

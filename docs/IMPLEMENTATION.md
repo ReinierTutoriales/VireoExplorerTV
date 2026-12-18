@@ -357,3 +357,6 @@ Aviso persistente cuando ninguna pista de audio es reproducible en la TV, y pist
 
 ## Reproductor: frecuencia de pantalla y fluidez (2026-12-18)
 Ajuste de la frecuencia de la TV a la del vídeo según la guía oficial de frame rate: Surface.setFrameRate desde la app y cambio no continuo solo en vídeos de 10 minutos o más cuando el usuario eligió "Siempre". Contadores de fotogramas perdidos y de fps de vídeo frente a Hz de pantalla en Info y en METRICS. Corregida la lectura del allocator (Media3 1.11 solo expone getAllocator(PlayerId)). Pendiente: validación física en TV.
+
+## Revisión de vídeo y limpieza (2026-12-18)
+Media3 1.11.1 estable según https://developer.android.com/jetpack/androidx/releases/media3. Se conserva minSdk 24, target 37 y compile 37.2. Sin permisos ni dependencias nuevos. Véanse PLAYER y APP_MANAGEMENT para las rutas vigentes. La revisión elimina la reserva de espacio como método de limpieza. Un búfer de hash por análisis y actualizaciones de progreso por porcentaje. Se comprueban el contenido y la copia conservada antes de solicitar el borrado. El ensayo de API 24 reconoce exclusivamente el aviso de ConfigUpdater observado en 50267954085. Validación física HDMI, HDR, SMB y caché de fabricante pendiente.

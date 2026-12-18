@@ -98,6 +98,7 @@ class Tv:
     def tree(self):
         # Instrumentation runs in a separate package; no fixed idle wait or stale XML.
         last = ""
+        dismissed_updater = False
         for _ in range(5):
             last = self.adb("shell", "am", "instrument", "-w",
                             "com.reiniertutoriales.vireotest/.Hierarchy")
@@ -105,6 +106,14 @@ class Tv:
                               last, re.MULTILINE)
             if match and "INSTRUMENTATION_CODE: -1" in last:
                 root = ET.fromstring(base64.b64decode(match[1], validate=True))
+                labels = {n.get("text") for n in root.iter("node") if n.get("text")}
+                if (not dismissed_updater and labels == {"ConfigUpdater has stopped", "Close app", "Send feedback"}
+                        and self.adb("shell", "getprop", "ro.build.version.sdk").strip() == "24"):
+                    print("API 24 emulator: dismissing ConfigUpdater crash dialog once", flush=True)
+                    dismissed_updater = True
+                    self.key("BACK")
+                    time.sleep(0.25)
+                    continue
                 if next(root.iter("node"), None) is not None:
                     return root
             time.sleep(0.25)

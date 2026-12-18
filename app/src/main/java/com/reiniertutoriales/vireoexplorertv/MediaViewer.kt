@@ -215,7 +215,9 @@ internal fun MediaViewer(
             active?.let {
                 val resume = if (it.playbackState == Player.STATE_ENDED) 0L else it.currentPosition.coerceAtLeast(0L)
                 saveBoundedResumePosition(prefs, activeEntry.uri.toString(), resume)
-                wantsPlayback = it.playWhenReady && it.playbackState != Player.STATE_ENDED
+                wantsPlayback = (modeSwitching || it.playWhenReady) && it.playbackState != Player.STATE_ENDED
+                modeSwitching = false
+                if (playerView?.player === it) playerView?.player = null
                 savedTrackParameters = it.trackSelectionParameters
                 session?.release()
                 session = null
@@ -223,6 +225,8 @@ internal fun MediaViewer(
             }
             active = null
             player = null
+            allocator = null
+            throughput = null
             playing = false
             buffering = false
             seekable = false
@@ -234,6 +238,8 @@ internal fun MediaViewer(
         fun start() {
             if (active != null) return
             val startedAt = SystemClock.elapsedRealtime()
+            firstFrameMs = -1L
+            droppedFrames = 0
             val meter = ActiveThroughput()
             // Same allocator DefaultLoadControl creates by default, kept to read its size.
             val bufferAllocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
@@ -245,8 +251,6 @@ internal fun MediaViewer(
             val builder = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
                 .setSeekBackIncrementMs(10000)
                 .setSeekForwardIncrementMs(10000)
-                // The app calls Surface.setFrameRate itself so it can honour "Match content frame rate: Always".
-                .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
                 .setLoadControl(load)
                 .setMediaSourceFactory(
                     androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context).setDataSourceFactory(measured)
@@ -266,7 +270,10 @@ internal fun MediaViewer(
                     if (ended) controlsVisible = true
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
-                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { wantsPlayback = playWhenReady }
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (playWhenReady) modeSwitching = false
+                    if (!modeSwitching) wantsPlayback = playWhenReady
+                }
                 override fun onEvents(player: Player, events: Player.Events) {
                     seekable = player.isCurrentMediaItemSeekable
                     durationMs = player.duration
@@ -398,32 +405,33 @@ internal fun MediaViewer(
     LaunchedEffect(unsupportedAudio) {
         if (unsupportedAudio != null) { controlsVisible = true; interaction++ }
     }
-    // Play at the video's native rate: 23.976 fps film on a 60 Hz output judders from 3:2 pulldown.
-    LaunchedEffect(player, firstFrame) {
+    // Leave ordinary frame pacing, speed and surface changes to Media3.
+    LaunchedEffect(player, playerView, firstFrame, ended, durationMs, speedIndex) {
         val p = player ?: return@LaunchedEffect
         val view = playerView ?: return@LaunchedEffect
-        if (!firstFrame) return@LaunchedEffect
-        val fps = p.videoFormat?.frameRate?.takeIf { it > 0f } ?: return@LaunchedEffect
-        val switch = frameRateSwitch(Build.VERSION.SDK_INT, userFrameRatePreference(context), p.duration, fps)
-        if (switch == FrameRateSwitch.NONE) return@LaunchedEffect
-        val surface = (view.videoSurfaceView as? SurfaceView)?.holder?.surface
-        val heavy = switch == FrameRateSwitch.ALWAYS && displayNeedsModeSwitch(view.display, fps)
-        val resume = heavy && p.playWhenReady
-        if (heavy) { modeSwitching = true; p.pause() }
-        setSurfaceFrameRate(surface, fps, switch)
-        if (heavy) {
-            // HDMI resynchronises after a mode change; the guide waits for the change plus 2 s.
-            try {
-                awaitDisplayChange(view, 5000L)
-                delay(2000L)
-            } finally {
-                modeSwitching = false
-            }
-            if (resume) p.play()
+        if (Build.VERSION.SDK_INT < 31 || !firstFrame || ended || !p.playWhenReady || speeds[speedIndex] != 1f) {
+            return@LaunchedEffect
         }
-    }
-    LaunchedEffect(ended, player) {
-        if (ended) setSurfaceFrameRate((playerView?.videoSurfaceView as? SurfaceView)?.holder?.surface, 0f, FrameRateSwitch.SEAMLESS)
+        val fps = p.videoFormat?.frameRate ?: return@LaunchedEffect
+        val surface = (view.videoSurfaceView as? SurfaceView)?.holder?.surface ?: return@LaunchedEffect
+        try {
+            val manager = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+            val preference = manager?.matchContentFrameRateUserPreference ?: return@LaunchedEffect
+            if (frameRateSwitch(Build.VERSION.SDK_INT, preference, p.duration, fps) != FrameRateSwitch.ALWAYS) return@LaunchedEffect
+            if (requestMovieMode(view, surface, fps) {
+                    modeSwitching = true
+                    p.pause()
+                }) delay(2000L)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            // A removed display or surface must not break playback.
+        } finally {
+            if (player === p && modeSwitching) {
+                modeSwitching = false
+                if (wantsPlayback && p.playerError == null && p.playbackState != Player.STATE_ENDED) p.play()
+            }
+        }
     }
     var videoFps by remember(activeEntry.uri) { mutableFloatStateOf(0f) }
     var displayHz by remember(activeEntry.uri) { mutableFloatStateOf(0f) }
@@ -460,7 +468,13 @@ internal fun MediaViewer(
                     true
                 }
                 Key.MediaPause -> {
-                    if (isFirstDown) { p?.pause(); controlsVisible = true; interaction++ }
+                    if (isFirstDown) {
+                        modeSwitching = false
+                        wantsPlayback = false
+                        p?.pause()
+                        controlsVisible = true
+                        interaction++
+                    }
                     true
                 }
                 Key.MediaFastForward -> {

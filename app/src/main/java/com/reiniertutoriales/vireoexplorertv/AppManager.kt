@@ -65,12 +65,8 @@ internal fun AppManager(
     var ownCacheBytes by remember { mutableLongStateOf(0L) }
     var cleaningOwnCache by remember { mutableStateOf(false) }
     var confirmCacheCleanup by remember { mutableStateOf(false) }
-    var systemCache by remember { mutableStateOf<CacheEstimate?>(null) }
     var mediaDuplicatesOpen by rememberSaveable { mutableStateOf(false) }
     var releasingSystemCache by remember { mutableStateOf(false) }
-    var confirmSystemCache by remember { mutableStateOf(false) }
-    var systemFreedBytes by remember { mutableLongStateOf(0L) }
-    var systemFreeBefore by remember { mutableLongStateOf(0L) }
     var applicationsPage by rememberSaveable { mutableStateOf(true) }
     var chosenApp by remember { mutableStateOf<InstalledApp?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -144,7 +140,6 @@ internal fun AppManager(
                 fs.totalBytes to fs.availableBytes
             }
             ownCacheBytes = measureOwnInactiveCache(context)
-            if (Build.VERSION.SDK_INT >= 26) systemCache = withContext(Dispatchers.IO) { estimateSystemCache(context) }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -171,52 +166,26 @@ internal fun AppManager(
     val restingBorder = Border(BorderStroke(1.dp, colors.borderVariant), shape = VireoCardShape)
     val focusBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
     val cacheCleanupFailed = stringResource(R.string.cleaner_cache_failed)
-    fun reportSystemCache(freed: Long) {
-        notice = if (freed > 0L) resources.getString(R.string.cleaner_system_cache_freed, Formatter.formatFileSize(context, freed))
-        else resources.getString(R.string.cleaner_system_cache_nothing)
+    fun manageStorage() {
+        if (Build.VERSION.SDK_INT >= 25) {
+            try {
+                context.startActivity(Intent(android.os.storage.StorageManager.ACTION_MANAGE_STORAGE))
+                return
+            } catch (_: android.content.ActivityNotFoundException) {
+                // TV builds may omit the storage manager.
+            } catch (_: SecurityException) {
+                // Some vendors restrict this activity to system apps.
+            }
+        }
+        open(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
+    }
+
+    val externalCacheLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         releasingSystemCache = false
+        notice = resources.getString(cacheResultMessage(result.resultCode))
         revision++
     }
-    // Second, optional step on Android 11+: the system dialog for apps' external cache folders.
-    val externalCacheLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        scope.launch {
-            val after = if (Build.VERSION.SDK_INT >= 26) withContext(Dispatchers.IO) { internalFreeBytes(context) } else 0L
-            reportSystemCache((after - systemFreeBefore).coerceAtLeast(0L).coerceAtLeast(systemFreedBytes))
-        }
-    }
-    if (confirmSystemCache) {
-        TvConfirmDialog(
-            title = stringResource(R.string.cleaner_system_cache_title),
-            message = stringResource(R.string.cleaner_system_cache_confirm),
-            confirmLabel = stringResource(R.string.cleaner_own_cache_clean),
-            onConfirm = {
-                confirmSystemCache = false
-                if (Build.VERSION.SDK_INT < 26) {
-                    open(Intent(if (Build.VERSION.SDK_INT >= 25) android.os.storage.StorageManager.ACTION_MANAGE_STORAGE else Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
-                } else scope.launch {
-                    releasingSystemCache = true
-                    try {
-                        systemFreeBefore = withContext(Dispatchers.IO) { internalFreeBytes(context) }
-                        systemFreedBytes = withContext(Dispatchers.IO) { releaseSystemCache(context) }
-                        if (Build.VERSION.SDK_INT >= 30 && canClearExternalAppCaches()) {
-                            try {
-                                externalCacheLauncher.launch(Intent(android.os.storage.StorageManager.ACTION_CLEAR_APP_CACHE))
-                            } catch (_: Exception) {
-                                reportSystemCache(systemFreedBytes)
-                            }
-                        } else reportSystemCache(systemFreedBytes)
-                    } catch (e: CancellationException) {
-                        releasingSystemCache = false
-                        throw e
-                    } catch (_: Exception) {
-                        notice = cacheCleanupFailed
-                        releasingSystemCache = false
-                    }
-                }
-            },
-            onDismiss = { confirmSystemCache = false }
-        )
-    }
+    val canClear = remember(revision) { canClearExternalAppCaches() }
     if (confirmCacheCleanup) {
         TvConfirmDialog(
             title = stringResource(R.string.cleaner_own_cache_title),
@@ -227,7 +196,7 @@ internal fun AppManager(
                 scope.launch {
                     try {
                         val outcome = cleanOwnInactiveCache(context)
-                        ownCacheBytes = measureOwnInactiveCache(context)
+                        revision++
                         val deletedSize = Formatter.formatFileSize(context, outcome.logicalBytes)
                         notice = if (outcome.failures == 0) resources.getString(R.string.cleaner_own_cache_freed, deletedSize)
                         else resources.getQuantityString(
@@ -446,7 +415,18 @@ internal fun AppManager(
                             ListItem(
                                 selected = false,
                                 enabled = !releasingSystemCache,
-                                onClick = { confirmSystemCache = true },
+                                onClick = {
+                                    notice = null
+                                    if (Build.VERSION.SDK_INT >= 30 && canClearExternalAppCaches()) {
+                                        try {
+                                            releasingSystemCache = true
+                                            externalCacheLauncher.launch(Intent(android.os.storage.StorageManager.ACTION_CLEAR_APP_CACHE))
+                                        } catch (_: Exception) {
+                                            releasingSystemCache = false
+                                            manageStorage()
+                                        }
+                                    } else manageStorage()
+                                },
                                 leadingContent = {
                                     Box(Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
                                         ExplorerIcon(R.drawable.symbol_cleaning_services)
@@ -454,19 +434,18 @@ internal fun AppManager(
                                 },
                                 headlineContent = { Text(stringResource(R.string.cleaner_system_cache_title)) },
                                 supportingContent = {
-                                    val estimate = systemCache
                                     Text(
                                         when {
                                             releasingSystemCache -> stringResource(R.string.cleaner_system_cache_running)
-                                            estimate != null -> stringResource(R.string.cleaner_system_cache_subtitle,
-                                                Formatter.formatFileSize(context, estimate.reclaimableBytes))
+                                            canClear -> stringResource(R.string.cleaner_system_cache_subtitle)
                                             else -> stringResource(R.string.cleaner_system_cache_settings)
                                         },
                                         color = colors.onSurfaceVariant
                                     )
                                 },
                                 trailingContent = {
-                                    Text(stringResource(R.string.cleaner_own_cache_clean), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                                    Text(stringResource(if (canClear) R.string.cleaner_own_cache_clean else R.string.cleaner_system_manage),
+                                        color = colors.primary, style = MaterialTheme.typography.labelLarge)
                                 },
                                 shape = ListItemDefaults.shape(VireoCardShape),
                                 colors = ListItemDefaults.colors(

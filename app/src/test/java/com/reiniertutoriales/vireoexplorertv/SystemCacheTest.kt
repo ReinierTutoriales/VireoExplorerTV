@@ -5,8 +5,10 @@ import org.junit.Test
 
 class SystemCacheTest {
     @Test
-    fun reclaimableIsAllocatableAboveFreeSpace() {
-        assertEquals(300L, reclaimableBytes(allocatable = 1300L, free = 1000L))
-        assertEquals(0L, reclaimableBytes(allocatable = 900L, free = 1000L))
+    fun onlyConfirmedSuccessReportsClearedCaches() {
+        assertEquals(R.string.cleaner_system_cache_done, cacheResultMessage(-1))
+        assertEquals(R.string.cleaner_system_cache_cancelled, cacheResultMessage(0))
+        assertEquals(R.string.cleaner_cache_failed, cacheResultMessage(5))
+        assertEquals(R.string.cleaner_cache_failed, cacheResultMessage(42))
     }
 }

@@ -23,4 +23,13 @@ class MediaDuplicatesTest {
             mediaReadPermissions(29)
         )
     }
+
+    @Test
+    fun onlyCompleteNonEmptyStreamsAreComparable() = kotlinx.coroutines.runBlocking {
+        suspend fun hash(size: Long) = hashMediaStream("abc".byteInputStream(), size, ByteArray(2)) {}
+        assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hash(3))
+        org.junit.Assert.assertNull(hash(4))
+        org.junit.Assert.assertNull(hash(2))
+        org.junit.Assert.assertNull(hashMediaStream("".byteInputStream(), 0, ByteArray(1)) {})
+    }
 }
