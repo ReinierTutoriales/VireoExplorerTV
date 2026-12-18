@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,6 +151,7 @@ internal suspend fun findMediaDuplicates(context: Context, progress: (MediaScanP
 @Composable
 internal fun MediaDuplicates(onClose: () -> Unit) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     var granted by remember { mutableStateOf(hasMediaAccess(context)) }
@@ -171,7 +173,7 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
     fun finishDeletion(deletedBytes: Long?) {
         deleting = false
         notice = if (deletedBytes == null) failedMessage
-        else context.getString(R.string.media_duplicates_deleted, Formatter.formatFileSize(context, deletedBytes))
+        else resources.getString(R.string.media_duplicates_deleted, Formatter.formatFileSize(context, deletedBytes))
         groups = null
         revision++
     }
