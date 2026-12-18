@@ -382,3 +382,8 @@ Se mantienen SDK 37.2, Media3 1.11.1 y Foundation 1.13.1. Las bibliotecas direct
 
 ## Acceso parcial a multimedia (2026-12-18)
 En API 34 o posterior el limpiador solo consideraba los tres permisos completos. Ahora admite la selección visual de Android, permite modificarla y vuelve a consultar MediaStore al regresar con acceso parcial. Descarta confirmaciones obsoletas al cambiar los permisos. La verificación del espacio recuperado excluye las categorías donde una fila puede desaparecer por un cambio de selección. Pruebas de permisos de API 29 a 35 y referencia oficial en PERMISSIONS.md.
+
+## Soporte y actualizaciones
+La pestaña Soporte permite consultar bajo demanda la [última publicación estable](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) del repositorio. La consulta se ejecuta en IO con límites de conexión y lectura. Se compara la etiqueta numérica con BuildConfig.VERSION_NAME, también usado en Ajustes. Se comprobó la etiqueta 0.1.2 y su APK en GitHub. La descarga y la instalación quedan a cargo del usuario.
+
+Los enlaces a versiones, incidencias y aportes voluntarios de PayPal usan [ACTION_VIEW](https://developer.android.com/guide/components/intents-common#Browser). Los tres QR se generaron localmente con qrcode 8.3.1 y se decodificaron con ZXing para verificar los destinos. No se incluye ninguna biblioteca QR en la app. La prueba de mando recorre los destinos y regresa al inicio sin abrir enlaces externos.

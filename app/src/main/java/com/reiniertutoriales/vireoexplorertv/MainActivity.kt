@@ -1254,7 +1254,7 @@ class MainActivity : ComponentActivity() {
                                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(stringResource(R.string.settings_about_title), style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        stringResource(R.string.settings_about_subtitle, "0.1.0"),
+                                        stringResource(R.string.settings_about_subtitle, BuildConfig.VERSION_NAME),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.onSurfaceVariant
                                     )

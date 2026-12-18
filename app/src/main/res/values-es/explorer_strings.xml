@@ -378,4 +378,18 @@
     <string name="media_duplicates_verify">Verificando las copias…</string>
     <string name="media_duplicates_limit">Selecciona como máximo 2000 copias por operación.</string>
     <string name="media_duplicates_unreadable">Archivos sin verificar y excluidos del borrado · %1$d</string>
+    <string name="support_tab">Soporte</string>
+    <string name="support_title">Soporte y actualizaciones</string>
+    <string name="support_releases">Ver versiones en GitHub</string>
+    <string name="support_issues">Informar de un problema</string>
+    <string name="support_paypal">Apoyar al desarrollador con PayPal</string>
+    <string name="support_check">Buscar actualizaciones</string>
+    <string name="support_check_hint">Compara tu versión con la última publicada en GitHub.</string>
+    <string name="support_checking">Consultando GitHub…</string>
+    <string name="support_new">La versión %1$s está disponible en GitHub.</string>
+    <string name="support_current">Tienes la versión más reciente.</string>
+    <string name="support_failed">No se pudo consultar GitHub. Inténtalo más tarde.</string>
+    <string name="support_scan">Escanea con el móvil</string>
+    <string name="support_no_browser">Sin navegador disponible. Escanea con el móvil.</string>
+    <string name="support_optional">El aporte es voluntario. ¡Gracias!</string>
 </resources>

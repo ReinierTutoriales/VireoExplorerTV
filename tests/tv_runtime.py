@@ -227,6 +227,36 @@ def picker_cancellation(tv):
     print("PASS SAF dismissal returns to Files", flush=True)
 
 
+def support_navigation(tv, output):
+    tv.launch()
+    tv.text("Internal", focused=True)
+    tv.key("DPAD_LEFT")
+    # The drawer can initially focus the row nearest to the storage tile.
+    for _ in range(7):
+        if any(node.get("focused") == "true" and
+               any(child.get("text") == "Support" for child in node.iter("node"))
+               for node in tv.tree().iter("node")):
+            break
+        tv.key("DPAD_DOWN")
+    tv.text("Support", focused=True)
+    tv.key("DPAD_CENTER")
+    tv.text("Check for updates", focused=True)
+    tv.text("https://github.com/ReinierTutoriales/VireoExplorerTV/releases/latest")
+    tv.screenshot(output / "support-updates.png")
+    tv.key("DPAD_DOWN")
+    tv.text("View releases on GitHub", focused=True)
+    tv.key("DPAD_DOWN")
+    tv.text("Report an issue", focused=True)
+    tv.text("https://github.com/ReinierTutoriales/VireoExplorerTV/issues")
+    tv.key("DPAD_DOWN")
+    tv.text("Support the developer via PayPal", focused=True)
+    tv.text("https://www.paypal.com/paypalme/ReinierTutoriales")
+    tv.screenshot(output / "support-paypal.png")
+    tv.key("BACK")
+    tv.text("Internal", focused=True)
+    print("PASS support links, remote focus and Back", flush=True)
+
+
 def storage_and_timing(tv, output):
     tv.storage_access(True)
     tv.adb("shell", f"mkdir -p /sdcard/{FIXTURE_DIR}; touch /sdcard/{FIXTURE_DIR}/{FIXTURE_FILE}")
@@ -998,6 +1028,7 @@ if __name__ == "__main__":
     failures = []
     checks = [
         ("picker", lambda: picker_cancellation(tv)),
+        ("support", lambda: support_navigation(tv, args.output)),
         ("storage", lambda: storage_and_timing(tv, args.output)),
         ("search", lambda: search_pagination(tv, args.output)),
         ("cleanup review", lambda: cleanup_review(tv, args.output)),

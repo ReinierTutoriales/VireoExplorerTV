@@ -374,4 +374,18 @@
     <string name="media_duplicates_verify">Verifying copies…</string>
     <string name="media_duplicates_limit">Select up to 2000 copies per operation.</string>
     <string name="media_duplicates_unreadable">Files not verified and excluded from deletion · %1$d</string>
+    <string name="support_tab">Support</string>
+    <string name="support_title">Support and updates</string>
+    <string name="support_releases">View releases on GitHub</string>
+    <string name="support_issues">Report an issue</string>
+    <string name="support_paypal">Support the developer via PayPal</string>
+    <string name="support_check">Check for updates</string>
+    <string name="support_check_hint">Compare your version with the latest release on GitHub.</string>
+    <string name="support_checking">Checking GitHub…</string>
+    <string name="support_new">Version %1$s is available on GitHub.</string>
+    <string name="support_current">You have the latest version.</string>
+    <string name="support_failed">Could not check for updates. Try again later.</string>
+    <string name="support_scan">Scan with your phone</string>
+    <string name="support_no_browser">No browser available. Scan with your phone.</string>
+    <string name="support_optional">Contributions are optional. Thank you!</string>
 </resources>

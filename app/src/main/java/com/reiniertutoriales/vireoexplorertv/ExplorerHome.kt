@@ -29,6 +29,7 @@ internal enum class ExplorerPage(val label: Int, val icon: Int) {
     TRANSFERS(R.string.explorer_transfers, R.drawable.symbol_swap_horiz),
     FAVORITES(R.string.explorer_favorites, R.drawable.symbol_star),
     SETTINGS(R.string.explorer_settings, R.drawable.symbol_settings),
+    SUPPORT(R.string.support_tab, R.drawable.symbol_info),
 }
 
 internal enum class FileCategory(val label: Int, val icon: Int) {
@@ -81,6 +82,10 @@ internal fun ExplorerHome(
     val colors = MaterialTheme.colorScheme
 
     ExplorerNavigation(page = page, onNavigate = onPage) {
+        if (page == ExplorerPage.SUPPORT) {
+            SupportScreen(initialFocus)
+            return@ExplorerNavigation
+        }
         Column(
             Modifier
                 .fillMaxSize()
