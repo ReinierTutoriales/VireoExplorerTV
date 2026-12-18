@@ -372,3 +372,10 @@ Se usa la carpeta azul con la firma circular del propietario. PNG fuente de 1254
 - Verificadas las dimensiones de 15 PNG y el encaje circular de los símbolos en cinco densidades. Pendiente de verificar en un lanzador físico.
 - https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines
 - https://developer.android.com/develop/ui/compose/system/icon_design_adaptive
+
+## Foco del limpiador y pausa HDMI (2026-12-18)
+En la [ejecución 50274551364](https://github.com/ReinierTutoriales/VireoExplorerTV/actions/runs/50274551364), API 28, 30 y 36 mostraron el inventario sin la pestaña Applications. El foco inicial ahora se solicita en la pestaña activa y deja de depender de la carga y composición de la primera fila. Al abrir duplicados se retiran el foco y el controlador Atrás del padre. La prueba de TV exige mando para entrar, volver de duplicados y abrir el análisis. Guarda capturas de las tres vistas.
+
+Durante el cambio HDMI, la pausa temporal de Media3 ya no invierte la acción del mando. La pausa explícita cancela la reanudación automática. Se añaden casos unitarios para pausa, cambio de modo y fin del vídeo. Queda pendiente la comprobación física del cambio de frecuencia.
+
+Se mantienen SDK 37.2, Media3 1.11.1 y Foundation 1.13.1. Las bibliotecas directas coinciden con Google Maven y Maven Central. Se mantiene la excepción de Kotlin 2.4.21 frente a 2.5.0 descrita en UPSTREAM_VERIFICATION.md para Gradle 9.9.3. Referencias de Android sobre [foco](https://developer.android.com/develop/ui/compose/touch-input/focus/request-focus), [frecuencia](https://developer.android.com/media/optimize/performance/frame-rate) y [MediaStore](https://developer.android.com/reference/android/provider/MediaStore).

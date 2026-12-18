@@ -7,6 +7,14 @@ import org.junit.Test
 
 class FrameRateMatchTest {
     @Test
+    fun togglePausesDuringHdmiSwitchAndReplaysAfterEnd() {
+        assertTrue(playbackRequested(playWhenReady = false, modeSwitching = true, ended = false))
+        assertTrue(playbackRequested(playWhenReady = true, modeSwitching = false, ended = false))
+        assertFalse(playbackRequested(playWhenReady = false, modeSwitching = false, ended = false))
+        assertFalse(playbackRequested(playWhenReady = true, modeSwitching = true, ended = true))
+    }
+
+    @Test
     fun filmNeedsA24HzFamilyMode() {
         assertFalse(refreshFits(60f, 23.976f))
         assertFalse(refreshFits(59.94f, 23.976f))

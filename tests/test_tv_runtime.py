@@ -132,8 +132,13 @@ class SetupTests(unittest.TestCase):
             return completed
 
         tv.find.side_effect = find
-        cleanup_review(tv)
+        cleanup_review(tv, Path("evidence"))
 
+        tv.text.assert_any_call("Applications", focused=True)
+        tv.select.assert_any_call("Cleanup", strict=True)
+        tv.text.assert_any_call("Duplicate photos, videos and music", focused=True)
+        self.assertEqual(tv.text.call_args_list.count(call("Cleanup", focused=True)), 2)
+        self.assertEqual(tv.text.call_args_list.count(call("Scan storage & clean files", focused=True)), 2)
         self.assertEqual(tv.text.call_args_list.count(call("Cancel", focused=True)), 3)
         self.assertEqual(tv.text.call_args_list.count(call("Delete", focused=True)), 2)
         self.assertEqual(tv.key.call_args_list.count(call("DPAD_RIGHT")), 2)

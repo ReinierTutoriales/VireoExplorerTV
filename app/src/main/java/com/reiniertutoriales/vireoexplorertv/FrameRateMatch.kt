@@ -17,6 +17,10 @@ internal enum class FrameRateSwitch { NONE, SEAMLESS, ALWAYS }
 
 internal const val LONG_VIDEO_MS = 10 * 60 * 1000L
 
+// A pause requested by the renderer during an HDMI change is invisible to the user.
+internal fun playbackRequested(playWhenReady: Boolean, modeSwitching: Boolean, ended: Boolean): Boolean =
+    !ended && (playWhenReady || modeSwitching)
+
 // DisplayManager.MATCH_CONTENT_FRAMERATE_ALWAYS.
 private const val MATCH_ALWAYS = 2
 

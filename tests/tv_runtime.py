@@ -393,7 +393,7 @@ def storage_mutations(tv, output):
     print("PASS release rename, copy, ZIP creation/extraction, delete/cancel and move", flush=True)
 
 
-def cleanup_review(tv):
+def cleanup_review(tv, output):
     tv.storage_access(True)
     candidate = "/sdcard/000-vireo-review.tmp"
     protected = "/sdcard/000-vireo-keep.txt"
@@ -402,9 +402,26 @@ def cleanup_review(tv):
     tv.text("Internal", focused=True)
     tv.key("DPAD_LEFT")
     tv.select("Cleaner", strict=True)
-    tv.text("Applications")
-    tv.select("Cleanup")
-    tv.select("Scan storage & clean files")
+    tv.text("Applications", focused=True)
+    tv.screenshot(output / "applications-tab.png")
+    tv.select("Cleanup", strict=True)
+    tv.text("Cleanup", focused=True)
+    tv.key("DPAD_DOWN")
+    tv.text("Scan storage & clean files", focused=True)
+    tv.screenshot(output / "cleanup-scan.png")
+    tv.key("DPAD_DOWN")
+    duplicates = "Duplicate photos, videos and music"
+    tv.text(duplicates, focused=True)
+    tv.key("DPAD_CENTER")
+    tv.find(lambda root: duplicates in {n.get("text") for n in root.iter("node")}
+            and not any(n.get("text") == "Cleanup" for n in root.iter("node")),
+            "duplicate review", whole_tree=True)
+    tv.screenshot(output / "media-duplicates.png")
+    tv.key("BACK")
+    tv.text("Cleanup", focused=True)
+    tv.key("DPAD_DOWN")
+    tv.text("Scan storage & clean files", focused=True)
+    tv.key("DPAD_CENTER")
     def select_candidate():
         tv.text(Path(candidate).name)
         tv.select("Cleanup (1)", strict=True)
@@ -983,7 +1000,7 @@ if __name__ == "__main__":
         ("picker", lambda: picker_cancellation(tv)),
         ("storage", lambda: storage_and_timing(tv, args.output)),
         ("search", lambda: search_pagination(tv, args.output)),
-        ("cleanup review", lambda: cleanup_review(tv)),
+        ("cleanup review", lambda: cleanup_review(tv, args.output)),
         ("storage mutations", lambda: storage_mutations(tv, args.output)),
         ("local media", lambda: local_media(tv, args.media_fixture, args.output)),
         ("release SMB", lambda: smb(tv, args.release, "release", args.smb_user, password, args.output)),

@@ -225,7 +225,7 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val primaryFocus = remember { FocusRequester() }
-    BackHandler(enabled = !deleting, onBack = onClose)
+    BackHandler { if (!deleting) onClose() }
 
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         granted = hasMediaAccess(context)

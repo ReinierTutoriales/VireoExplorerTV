@@ -94,15 +94,14 @@ internal fun AppManager(
         catch (_: Exception) { error = "System action unavailable on this TV" }
     }
 
-    val primaryFocus = remember { FocusRequester() }
-    LaunchedEffect(applicationsPage, loading, showSystem) {
-        if (!applicationsPage || !loading) primaryFocus.requestFocus()
-    }
-    BackHandler(onBack = onClose)
     if (mediaDuplicatesOpen) {
         MediaDuplicates(onClose = { mediaDuplicatesOpen = false; revision++ })
         return
     }
+    BackHandler(onBack = onClose)
+    // The selected tab stays composed even when the first app is off screen.
+    val primaryFocus = remember { FocusRequester() }
+    LaunchedEffect(applicationsPage) { primaryFocus.requestFocus() }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         statsJob?.cancel()
@@ -260,6 +259,7 @@ internal fun AppManager(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ExplorerOption(
+                    modifier = if (applicationsPage) Modifier.focusRequester(primaryFocus) else Modifier,
                     selected = applicationsPage,
                     onClick = { applicationsPage = true },
                     leadingIcon = { ExplorerIcon(R.drawable.symbol_android) }
@@ -267,6 +267,7 @@ internal fun AppManager(
                     Text(stringResource(R.string.manager_applications))
                 }
                 ExplorerOption(
+                    modifier = if (!applicationsPage) Modifier.focusRequester(primaryFocus) else Modifier,
                     selected = !applicationsPage,
                     onClick = { applicationsPage = false },
                     leadingIcon = { ExplorerIcon(R.drawable.symbol_cleaning_services) }
@@ -360,7 +361,7 @@ internal fun AppManager(
                                     if (directInternalUri != null) onAnalyze(directInternalUri)
                                     else onRequestStorageAccess()
                                 },
-                                modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
+                                modifier = Modifier.fillMaxWidth(),
                                 shape = CardDefaults.shape(VireoCardShape),
                                 colors = CardDefaults.colors(
                                     containerColor = colors.surface,
@@ -601,7 +602,6 @@ internal fun AppManager(
                         if (!loading && visibleApps.isEmpty()) {
                             item {
                                 OutlinedButton(
-                                    modifier = Modifier.focusRequester(primaryFocus),
                                     onClick = { showSystem = !showSystem }
                                 ) {
                                     Text(stringResource(R.string.cleaner_show_system))
@@ -616,9 +616,6 @@ internal fun AppManager(
                             ListItem(
                                 selected = false,
                                 onClick = { chosenApp = app },
-                                modifier = Modifier.then(
-                                    if (app == visibleApps.firstOrNull()) Modifier.focusRequester(primaryFocus) else Modifier
-                                ),
                                 leadingContent = { InstalledAppIcon(app.pkg, revision) },
                                 headlineContent = {
                                     Text(app.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)

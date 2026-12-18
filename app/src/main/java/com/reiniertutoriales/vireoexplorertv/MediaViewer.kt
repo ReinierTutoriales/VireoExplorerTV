@@ -215,7 +215,7 @@ internal fun MediaViewer(
             active?.let {
                 val resume = if (it.playbackState == Player.STATE_ENDED) 0L else it.currentPosition.coerceAtLeast(0L)
                 saveBoundedResumePosition(prefs, activeEntry.uri.toString(), resume)
-                wantsPlayback = (modeSwitching || it.playWhenReady) && it.playbackState != Player.STATE_ENDED
+                wantsPlayback = playbackRequested(it.playWhenReady, modeSwitching, it.playbackState == Player.STATE_ENDED)
                 modeSwitching = false
                 if (playerView?.player === it) playerView?.player = null
                 savedTrackParameters = it.trackSelectionParameters
@@ -313,11 +313,20 @@ internal fun MediaViewer(
         onStopOrDispose { stop() }
     }
     var interaction by remember(activeEntry.uri) { mutableIntStateOf(0) }
+    fun pausePlayback(p: Player?) {
+        // Media3 sends no state change if the HDMI switch already paused the player.
+        modeSwitching = false
+        wantsPlayback = false
+        p?.pause()
+    }
     fun togglePlayback(p: Player) {
-        if (p.playbackState == Player.STATE_ENDED) {
-            p.seekToDefaultPosition()
+        val atEnd = p.playbackState == Player.STATE_ENDED
+        if (playbackRequested(p.playWhenReady, modeSwitching, atEnd)) {
+            pausePlayback(p)
+        } else {
+            if (atEnd) p.seekToDefaultPosition()
             p.play()
-        } else if (p.playWhenReady) p.pause() else p.play()
+        }
     }
     fun stepSeek(p: Player?, forward: Boolean, repeatCount: Int) {
         if (p == null || !p.isCurrentMediaItemSeekable) return
@@ -481,9 +490,7 @@ internal fun MediaViewer(
                 }
                 Key.MediaPause -> {
                     if (isFirstDown) {
-                        modeSwitching = false
-                        wantsPlayback = false
-                        p?.pause()
+                        pausePlayback(p)
                         controlsVisible = true
                         interaction++
                     }

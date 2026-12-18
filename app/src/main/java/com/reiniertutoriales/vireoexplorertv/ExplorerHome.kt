@@ -282,12 +282,14 @@ internal fun ExplorerOption(
     onClick: () -> Unit,
     enabled: Boolean = true,
     leadingIcon: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val restingBorder = Border(BorderStroke(1.dp, if (selected) colors.primary else colors.border), shape = VireoPillShape)
     val focus = Border(BorderStroke(2.dp, colors.primary), shape = VireoPillShape)
     Surface(
+        modifier = modifier,
         selected = selected,
         onClick = onClick,
         enabled = enabled,
