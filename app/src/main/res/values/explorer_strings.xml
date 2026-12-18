@@ -340,4 +340,9 @@
     <string name="smb_saved_requires_android17">This saved connection uses Android 17 network permissions. Open it on Android 17 or select Manual connection separately.</string>
     <string name="smb_scoped_address_changed">The destination changed to %1$s. Verify it is your server and enter the password again.</string>
     <string name="smb_scoped_fixed_address">Use the address from the system picker, or close this dialog and select Manual connection.</string>
+    <string name="player_audio_unsupported_notice">This TV cannot play the audio of this file (%1$s). Video plays without sound.</string>
+    <string name="player_track_unsupported">Not supported by this TV · %1$s</string>
+    <string name="player_stat_first_frame">First frame after %1$d ms</string>
+    <string name="player_stat_read_speed">Read speed: %1$s/s</string>
+    <string name="player_stat_buffer">Buffer: %1$d s · %2$s</string>
 </resources>

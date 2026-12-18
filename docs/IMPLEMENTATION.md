@@ -351,3 +351,6 @@ Al retirar el USB mientras se navega, el explorador cancela el listado y las tra
 
 ## Visor de imágenes: controles (2026-12-18)
 Barra de botones FlowRow con texto sustituida por barra de iconos TV Material con degradados, nombre de la acción enfocada y paso de imagen con Izquierda/Derecha cuando el HUD está oculto. tests/tv_runtime.py usa content-desc para Zoom +, Pan, Rotate y Back. Pendiente: aceptación visual en TV real y CI tv-runtime.
+
+## Reproductor: audio no compatible y métricas (2026-12-18)
+Aviso persistente cuando ninguna pista de audio es reproducible en la TV, y pistas no compatibles mostradas deshabilitadas. El panel Info muestra el tiempo hasta el primer fotograma, la velocidad de lectura activa y el búfer (segundos y bytes). tv_runtime imprime líneas `METRICS` con estos valores y el PSS de la app. No se limita el búfer: queda pendiente de datos. El decodificador FFmpeg queda pendiente de decisión del dueño (licencia LGPL y compilación nativa).

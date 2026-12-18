@@ -344,4 +344,9 @@
     <string name="smb_saved_requires_android17">Esta conexión guardada usa los permisos de Android 17. Ábrela en Android 17 o elige Conexión manual por separado.</string>
     <string name="smb_scoped_address_changed">El destino cambió a %1$s. Verifica que sea tu servidor y vuelve a introducir la contraseña.</string>
     <string name="smb_scoped_fixed_address">Usa la dirección del selector del sistema o cierra este cuadro y elige Conexión manual.</string>
+    <string name="player_audio_unsupported_notice">Este televisor no puede reproducir el audio de este archivo (%1$s). El vídeo se reproduce sin sonido.</string>
+    <string name="player_track_unsupported">No compatible con este televisor · %1$s</string>
+    <string name="player_stat_first_frame">Primer fotograma tras %1$d ms</string>
+    <string name="player_stat_read_speed">Velocidad de lectura: %1$s/s</string>
+    <string name="player_stat_buffer">Búfer: %1$d s · %2$s</string>
 </resources>

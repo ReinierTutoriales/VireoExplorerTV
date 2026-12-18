@@ -498,6 +498,16 @@ def media_playback(tv, label, output):
     print(f"PASS {label} audio playback, pause, seek, resume and exit", flush=True)
 
 
+def report_playback_numbers(tv, label):
+    # Diagnostics only: record measured numbers from the open Info panel and the app's memory.
+    time.sleep(1.5)
+    labels = tv.labels()
+    numbers = [text for text in labels if text.startswith(("First frame after", "Read speed:", "Buffer:"))]
+    memory = tv.adb("shell", "dumpsys", "meminfo", PACKAGE)
+    total = next((line.strip() for line in memory.splitlines() if line.strip().startswith(("TOTAL PSS:", "TOTAL:"))), "TOTAL n/a")
+    print(f"METRICS {label}: {' | '.join(numbers) or 'no Info numbers'} | {' '.join(total.split()[:3])}", flush=True)
+
+
 def video_playback(tv, label, output):
     tv.select("vireo-video.mp4", strict=True)
     # The first hierarchy dump can finish after the four-second auto-hide.
@@ -526,6 +536,7 @@ def video_playback(tv, label, output):
             raise AssertionError(f"{label} first frame exceeded 30s: {labels}")
         time.sleep(0.25)
     print(f"{label} first frame observation after opening Info: {time.monotonic() - started:.2f}s", flush=True)
+    report_playback_numbers(tv, label)
     tv.select("Info", strict=True)
     tv.select("Subtitles", strict=True)
     tv.text("Subtitles off", focused=True)
@@ -710,6 +721,7 @@ def large_smb_video(tv, output):
     tv.find(lambda node: node.get("content-desc") == "Play", "large video paused", timeout=40)
     tv.select("Info", strict=True)
     tv.find(lambda node: node.get("text") == "Video rendered", "large video rendered", timeout=30)
+    report_playback_numbers(tv, "release SMB large video")
     tv.select("Info", strict=True)
     tv.key("MEDIA_FAST_FORWARD")
     tv.key("MEDIA_FAST_FORWARD")
