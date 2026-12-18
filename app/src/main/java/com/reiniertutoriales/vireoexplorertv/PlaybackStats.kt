@@ -29,7 +29,7 @@ internal class ActiveThroughput(private val idleGapNanos: Long = 250_000_000L) :
     }
 
     @Synchronized
-    fun bytesPerSecond(): Long = if (activeNanos > 0) bytes * 1_000_000_000L / activeNanos else 0L
+    fun bytesPerSecond(): Long = if (activeNanos > 0) (bytes.toDouble() * 1_000_000_000.0 / activeNanos).toLong() else 0L
 
     override fun onTransferInitializing(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit
     override fun onTransferStart(source: DataSource, dataSpec: DataSpec, isNetwork: Boolean) = Unit

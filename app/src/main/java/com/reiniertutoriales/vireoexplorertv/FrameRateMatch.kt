@@ -39,7 +39,7 @@ internal fun needsInterruption(current: Float, alternatives: FloatArray, fps: Fl
 
 // Register before voting so a fast change cannot be missed. Ignore unrelated HDMI events.
 @androidx.annotation.RequiresApi(31)
-internal suspend fun requestMovieMode(view: View, surface: Surface, fps: Float, pause: () -> Unit): Boolean {
+internal suspend fun requestMovieMode(view: View, surface: Surface, fps: Float, pause: suspend () -> Boolean): Boolean {
     val display = view.display ?: return false
     val current = display.mode
     if (!surface.isValid || !needsInterruption(current.refreshRate, current.alternativeRefreshRates, fps)) return false
@@ -57,7 +57,7 @@ internal suspend fun requestMovieMode(view: View, surface: Surface, fps: Float, 
     }
     manager.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
     try {
-        pause()
+        if (!pause() || !surface.isValid) return false
         surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE, Surface.CHANGE_FRAME_RATE_ALWAYS)
         return fits(display.mode) || withTimeoutOrNull(5000L) { matched.await() } != null
     } finally {

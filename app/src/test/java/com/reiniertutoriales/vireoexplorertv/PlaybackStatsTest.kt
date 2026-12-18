@@ -16,6 +16,14 @@ class PlaybackStatsTest {
     }
 
     @Test
+    fun throughputDoesNotOverflowOnLargeMovies() {
+        val meter = ActiveThroughput()
+        meter.record(1, 0L)
+        for (i in 1..1000) meter.record(10_000_000, i * 100_000_000L)
+        assertEquals(100_000_000L, meter.bytesPerSecond())
+    }
+
+    @Test
     fun throughputIsZeroWithoutActiveIntervals() {
         val meter = ActiveThroughput()
         meter.record(4096, 0L)

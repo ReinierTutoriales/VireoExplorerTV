@@ -149,46 +149,58 @@ private suspend fun sha256(context: Context, file: MediaFile, buffer: ByteArray,
 
 internal data class MediaScanProgress(val doneBytes: Long, val totalBytes: Long)
 
-internal suspend fun findMediaDuplicates(context: Context, progress: (MediaScanProgress) -> Unit): List<MediaDuplicateGroup> =
+private data class MediaScan(val groups: List<MediaDuplicateGroup>, val unreadable: Int)
+
+private suspend fun findMediaDuplicates(context: Context, progress: (MediaScanProgress) -> Unit): MediaScan =
     withContext(Dispatchers.IO) {
         val bySize = groupsOfTwoOrMore(queryMedia(context)) { it.size }
         val total = bySize.sumOf { group -> group.sumOf { it.size } }
         var done = 0L
         val buffer = ByteArray(256 * 1024)
         var lastPercent = -1L
+        var unreadable = 0
         val groups = ArrayList<MediaDuplicateGroup>()
         for (sameSize in bySize) {
             val hashed = sameSize.mapNotNull { file ->
-                sha256(context, file, buffer) {
+                val hash = sha256(context, file, buffer) {
                     done += it
                     val percent = done * 100 / total
                     if (percent != lastPercent) {
                         lastPercent = percent
                         progress(MediaScanProgress(done, total))
                     }
-                }?.let { it to file }
+                }
+                if (hash == null) unreadable++
+                hash?.let { it to file }
             }
             for (match in groupsOfTwoOrMore(hashed) { it.first }) {
                 groups.add(MediaDuplicateGroup(sameSize.first().size, match.map { it.second }, match.first().first))
             }
         }
-        groups.sortedByDescending { it.size * (it.files.size - 1) }
+        MediaScan(groups.sortedByDescending { it.size * (it.files.size - 1) }, unreadable)
     }
 
-// Reopen both sides after confirmation and reject a stale scan.
+// Fail closed if every copy was marked, or if either side changed after scanning.
+internal suspend fun <T> verifyGroup(files: List<T>, marked: (T) -> Boolean, unchanged: suspend (T) -> Boolean) {
+    val copies = files.filter(marked)
+    if (copies.isEmpty()) return
+    val survivor = files.firstOrNull { !marked(it) } ?: error("No retained copy")
+    check(unchanged(survivor))
+    for (copy in copies) check(unchanged(copy))
+}
+
 private suspend fun verifySelection(context: Context, groups: List<MediaDuplicateGroup>, selected: Set<Uri>) {
     val buffer = ByteArray(256 * 1024)
     for (group in groups) {
-        val copies = group.files.filter { it.uri in selected }
-        if (copies.isEmpty()) continue
-        val survivor = group.files.first { it.uri !in selected }
-        check(sha256(context, survivor, buffer) == group.digest)
-        for (copy in copies) check(sha256(context, copy, buffer) == group.digest)
+        verifyGroup(group.files, { it.uri in selected }) {
+            sha256(context, it, buffer) == group.digest
+        }
     }
 }
 
 private fun removed(context: Context, file: MediaFile): Boolean = try {
-    hasMediaAccess(context) && context.contentResolver.query(
+    hasMediaAccess(context) && collections(context).any { file.uri.toString().substringBeforeLast('/') == it.toString() } &&
+        context.contentResolver.query(
         file.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null
     )?.use { !it.moveToFirst() } == true
 } catch (_: Exception) {
@@ -209,6 +221,7 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
     var progress by remember { mutableStateOf(MediaScanProgress(0L, 0L)) }
     var selected by remember { mutableStateOf<Set<Uri>>(emptySet()) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var unreadable by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val primaryFocus = remember { FocusRequester() }
@@ -248,11 +261,13 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
     LaunchedEffect(granted, revision) {
         if (!granted) return@LaunchedEffect
         groups = null
+        unreadable = 0
         progress = MediaScanProgress(0L, 0L)
         try {
             val found = findMediaDuplicates(context) { value -> progress = value }
-            groups = found
-            selected = found.asSequence().flatMap { it.copies.asSequence() }.take(MAX_DELETE).map { it.uri }.toSet()
+            unreadable = found.unreadable
+            groups = found.groups
+            selected = found.groups.asSequence().flatMap { it.copies.asSequence() }.take(MAX_DELETE).map { it.uri }.toSet()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -329,6 +344,7 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
             Text(stringResource(R.string.media_duplicates_title), style = MaterialTheme.typography.headlineMedium, color = colors.primary)
         }
         notice?.let { Text(it, color = colors.primary, style = MaterialTheme.typography.bodyLarge) }
+        if (unreadable > 0) Text(stringResource(R.string.media_duplicates_unreadable, unreadable))
         if (deleting) Text(stringResource(R.string.media_duplicates_verify))
         when {
             !granted -> {
@@ -343,7 +359,11 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
                 Text(stringResource(R.string.media_duplicates_scanning, share), style = MaterialTheme.typography.titleMedium)
                 VireoProgressBar(progress = share / 100f)
             }
-            current.isEmpty() -> if (notice != failedMessage) Text(stringResource(R.string.media_duplicates_none), style = MaterialTheme.typography.titleMedium) else Unit
+            current.isEmpty() -> {
+                if (notice != failedMessage && unreadable == 0) {
+                    Text(stringResource(R.string.media_duplicates_none), style = MaterialTheme.typography.titleMedium)
+                }
+            }
             else -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     VireoButton(

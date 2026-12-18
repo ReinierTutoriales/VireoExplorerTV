@@ -414,19 +414,31 @@ internal fun MediaViewer(
         }
         val fps = p.videoFormat?.frameRate ?: return@LaunchedEffect
         val surface = (view.videoSurfaceView as? SurfaceView)?.holder?.surface ?: return@LaunchedEffect
+        var manual = false
         try {
             val manager = context.getSystemService(android.hardware.display.DisplayManager::class.java)
             val preference = manager?.matchContentFrameRateUserPreference ?: return@LaunchedEffect
             if (frameRateSwitch(Build.VERSION.SDK_INT, preference, p.duration, fps) != FrameRateSwitch.ALWAYS) return@LaunchedEffect
-            if (requestMovieMode(view, surface, fps) {
-                    modeSwitching = true
-                    p.pause()
-                }) delay(2000L)
+            val changed = requestMovieMode(view, surface, fps) {
+                modeSwitching = true
+                // Drain the renderer command before the app votes on the same surface.
+                p.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+                manual = true
+                p.pause()
+                val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+                p.createMessage { _, _ -> ready.complete(Unit) }.send()
+                kotlinx.coroutines.withTimeoutOrNull(1000L) { ready.await() } != null &&
+                    modeSwitching && player === p && p.playerError == null
+            }
+            if (changed) delay(2000L)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (_: RuntimeException) {
             // A removed display or surface must not break playback.
         } finally {
+            if (player === p && manual) {
+                p.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+            }
             if (player === p && modeSwitching) {
                 modeSwitching = false
                 if (wantsPlayback && p.playerError == null && p.playbackState != Player.STATE_ENDED) p.play()

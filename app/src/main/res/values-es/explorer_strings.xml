@@ -376,4 +376,5 @@
     <string name="media_duplicates_partial">Eliminación parcial o sin verificar. Tamaño confirmado %1$s.</string>
     <string name="media_duplicates_verify">Verificando las copias…</string>
     <string name="media_duplicates_limit">Selecciona como máximo 2000 copias por operación.</string>
+    <string name="media_duplicates_unreadable">Archivos sin verificar y excluidos del borrado · %1$d</string>
 </resources>

@@ -25,6 +25,20 @@ class MediaDuplicatesTest {
     }
 
     @Test
+    fun deletionRequiresUnchangedSurvivorAndSelectedCopies() = kotlinx.coroutines.runBlocking {
+        val files = listOf(1, 2, 3)
+        val checked = mutableListOf<Int>()
+        verifyGroup(files, { it != 2 }) { checked.add(it) }
+        assertEquals(listOf(2, 1, 3), checked)
+        for (changed in files) {
+            val failure = runCatching { verifyGroup(files, { it != 2 }) { it != changed } }
+            org.junit.Assert.assertTrue(failure.isFailure)
+        }
+        val allMarked = runCatching { verifyGroup(files, { true }) { true } }
+        org.junit.Assert.assertTrue(allMarked.isFailure)
+    }
+
+    @Test
     fun onlyCompleteNonEmptyStreamsAreComparable() = kotlinx.coroutines.runBlocking {
         suspend fun hash(size: Long) = hashMediaStream("abc".byteInputStream(), size, ByteArray(2)) {}
         assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", hash(3))

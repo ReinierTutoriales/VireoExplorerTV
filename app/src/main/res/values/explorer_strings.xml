@@ -372,4 +372,5 @@
     <string name="media_duplicates_partial">Deletion incomplete or unverified. Confirmed size %1$s.</string>
     <string name="media_duplicates_verify">Verifying copies…</string>
     <string name="media_duplicates_limit">Select up to 2000 copies per operation.</string>
+    <string name="media_duplicates_unreadable">Files not verified and excluded from deletion · %1$d</string>
 </resources>
