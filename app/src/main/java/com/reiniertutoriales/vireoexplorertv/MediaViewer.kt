@@ -2,8 +2,10 @@ package com.reiniertutoriales.vireoexplorertv
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.text.format.Formatter
+import android.view.SurfaceView
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,6 +49,8 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -138,7 +142,10 @@ internal fun MediaViewer(
     // Diagnostics for the Info panel and the TV runtime tests; they do not change playback.
     var firstFrameMs by remember(activeEntry.uri) { mutableLongStateOf(-1L) }
     var throughput by remember(activeEntry.uri) { mutableStateOf<ActiveThroughput?>(null) }
-    var loadControl by remember(activeEntry.uri) { mutableStateOf<DefaultLoadControl?>(null) }
+    var allocator by remember(activeEntry.uri) { mutableStateOf<DefaultAllocator?>(null) }
+    var droppedFrames by remember(activeEntry.uri) { mutableIntStateOf(0) }
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    var modeSwitching by remember(activeEntry.uri) { mutableStateOf(false) }
     var metadata by remember(activeEntry.uri) { mutableStateOf(MediaMetadata.EMPTY) }
     var captionSize by remember(defaultCaptionSize) { mutableIntStateOf(defaultCaptionSize.coerceIn(0, 2)) }
     val captionFractions = listOf(0.04f, 0.0533f, 0.07f)
@@ -228,7 +235,9 @@ internal fun MediaViewer(
             if (active != null) return
             val startedAt = SystemClock.elapsedRealtime()
             val meter = ActiveThroughput()
-            val load = DefaultLoadControl.Builder().build()
+            // Same allocator DefaultLoadControl creates by default, kept to read its size.
+            val bufferAllocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
+            val load = DefaultLoadControl.Builder().setAllocator(bufferAllocator).build()
             val base = sourceFactory ?: androidx.media3.datasource.DefaultDataSource.Factory(context)
             val measured = androidx.media3.datasource.DataSource.Factory {
                 base.createDataSource().apply { addTransferListener(meter) }
@@ -236,13 +245,14 @@ internal fun MediaViewer(
             val builder = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
                 .setSeekBackIncrementMs(10000)
                 .setSeekForwardIncrementMs(10000)
-                .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+                // The app calls Surface.setFrameRate itself so it can honour "Match content frame rate: Always".
+                .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
                 .setLoadControl(load)
                 .setMediaSourceFactory(
                     androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context).setDataSourceFactory(measured)
                 )
             throughput = meter
-            loadControl = load
+            allocator = bufferAllocator
             val p = builder.build()
             active = p
             p.setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -273,6 +283,11 @@ internal fun MediaViewer(
                 override fun onPlayerError(value: PlaybackException) {
                     playbackFailure = value
                     error = value.errorCodeName
+                }
+            })
+            p.addAnalyticsListener(object : AnalyticsListener {
+                override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, count: Int, elapsedMs: Long) {
+                    droppedFrames += count
                 }
             })
             session = MediaSession.Builder(context, p).build()
@@ -383,6 +398,35 @@ internal fun MediaViewer(
     LaunchedEffect(unsupportedAudio) {
         if (unsupportedAudio != null) { controlsVisible = true; interaction++ }
     }
+    // Play at the video's native rate: 23.976 fps film on a 60 Hz output judders from 3:2 pulldown.
+    LaunchedEffect(player, firstFrame) {
+        val p = player ?: return@LaunchedEffect
+        val view = playerView ?: return@LaunchedEffect
+        if (!firstFrame) return@LaunchedEffect
+        val fps = p.videoFormat?.frameRate?.takeIf { it > 0f } ?: return@LaunchedEffect
+        val switch = frameRateSwitch(Build.VERSION.SDK_INT, userFrameRatePreference(context), p.duration, fps)
+        if (switch == FrameRateSwitch.NONE) return@LaunchedEffect
+        val surface = (view.videoSurfaceView as? SurfaceView)?.holder?.surface
+        val heavy = switch == FrameRateSwitch.ALWAYS && displayNeedsModeSwitch(view.display, fps)
+        val resume = heavy && p.playWhenReady
+        if (heavy) { modeSwitching = true; p.pause() }
+        setSurfaceFrameRate(surface, fps, switch)
+        if (heavy) {
+            // HDMI resynchronises after a mode change; the guide waits for the change plus 2 s.
+            try {
+                awaitDisplayChange(view, 5000L)
+                delay(2000L)
+            } finally {
+                modeSwitching = false
+            }
+            if (resume) p.play()
+        }
+    }
+    LaunchedEffect(ended, player) {
+        if (ended) setSurfaceFrameRate((playerView?.videoSurfaceView as? SurfaceView)?.holder?.surface, 0f, FrameRateSwitch.SEAMLESS)
+    }
+    var videoFps by remember(activeEntry.uri) { mutableFloatStateOf(0f) }
+    var displayHz by remember(activeEntry.uri) { mutableFloatStateOf(0f) }
     var bufferedMs by remember(activeEntry.uri) { mutableLongStateOf(0L) }
     var bufferBytes by remember(activeEntry.uri) { mutableLongStateOf(0L) }
     var readRate by remember(activeEntry.uri) { mutableLongStateOf(0L) }
@@ -390,8 +434,10 @@ internal fun MediaViewer(
         val active = player ?: return@LaunchedEffect
         while (panel == PlayerPanel.INFO) {
             bufferedMs = active.totalBufferedDuration
-            bufferBytes = loadControl?.allocator?.totalBytesAllocated?.toLong() ?: 0L
+            bufferBytes = allocator?.totalBytesAllocated?.toLong() ?: 0L
             readRate = throughput?.bytesPerSecond() ?: 0L
+            videoFps = active.videoFormat?.frameRate ?: 0f
+            displayHz = playerView?.display?.mode?.refreshRate ?: 0f
             delay(1000L)
         }
     }
@@ -481,6 +527,7 @@ internal fun MediaViewer(
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
+                    playerView = this
                     useController = false
                     isFocusable = false
                     layoutParams = ViewGroup.LayoutParams(-1, -1)
@@ -498,7 +545,7 @@ internal fun MediaViewer(
                 if (it.resizeMode != aspectModes[aspect]) it.resizeMode = aspectModes[aspect]
                 it.subtitleView?.setFractionalTextSize(captionFractions[captionSize])
             },
-            onRelease = { it.player = null; it.keepScreenOn = false },
+            onRelease = { it.player = null; it.keepScreenOn = false; playerView = null },
             modifier = Modifier.fillMaxSize()
         )
         if (!video) {
@@ -552,6 +599,7 @@ internal fun MediaViewer(
         // Loading state stays centered and visible even while the controls are hidden.
         val status = when {
             error != null -> null
+            modeSwitching -> stringResource(R.string.player_matching_refresh)
             buffering -> stringResource(R.string.player_buffering)
             video && !firstFrame && !ended -> stringResource(R.string.player_waiting_video)
             else -> null
@@ -753,7 +801,7 @@ internal fun MediaViewer(
                 when (panel) {
                     PlayerPanel.INFO -> PlayerInfo(
                         tracks, video, firstFrame, captionPresent, selectedDesc,
-                        PlaybackNumbers(firstFrameMs, readRate, bufferedMs, bufferBytes)
+                        PlaybackNumbers(firstFrameMs, readRate, bufferedMs, bufferBytes, droppedFrames, videoFps, displayHz)
                     )
                     PlayerPanel.SUBTITLES -> if (p != null) {
                         val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -873,7 +921,10 @@ private data class PlaybackNumbers(
     val firstFrameMs: Long,
     val readBytesPerSecond: Long,
     val bufferedMs: Long,
-    val bufferBytes: Long
+    val bufferBytes: Long,
+    val droppedFrames: Int,
+    val videoFps: Float,
+    val displayHz: Float
 )
 
 @Composable
@@ -952,6 +1003,13 @@ private fun PlayerInfo(
             Text(stringResource(R.string.player_stat_read_speed, Formatter.formatShortFileSize(context, numbers.readBytesPerSecond)))
         }
         Text(stringResource(R.string.player_stat_buffer, numbers.bufferedMs / 1000, Formatter.formatShortFileSize(context, numbers.bufferBytes)))
+        if (video) {
+            Text(stringResource(R.string.player_stat_dropped, numbers.droppedFrames))
+            if (numbers.videoFps > 0f && numbers.displayHz > 0f) {
+                Text(stringResource(R.string.player_stat_frame_rate,
+                    String.format(Locale.ROOT, "%.3f", numbers.videoFps), String.format(Locale.ROOT, "%.2f", numbers.displayHz)))
+            }
+        }
         if (video) {
             Text(stringResource(if (firstFrame) R.string.player_video_rendered else R.string.player_video_not_rendered))
         }

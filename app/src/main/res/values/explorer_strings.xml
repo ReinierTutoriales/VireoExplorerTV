@@ -345,4 +345,7 @@
     <string name="player_stat_first_frame">First frame after %1$d ms</string>
     <string name="player_stat_read_speed">Read speed: %1$s/s</string>
     <string name="player_stat_buffer">Buffer: %1$d s · %2$s</string>
+    <string name="player_matching_refresh">Adjusting the TV refresh rate…</string>
+    <string name="player_stat_dropped">Dropped frames: %1$d</string>
+    <string name="player_stat_frame_rate">Video %1$s fps · Display %2$s Hz</string>
 </resources>

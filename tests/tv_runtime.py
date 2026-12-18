@@ -502,7 +502,7 @@ def report_playback_numbers(tv, label):
     # Diagnostics only: record measured numbers from the open Info panel and the app's memory.
     time.sleep(1.5)
     labels = tv.labels()
-    numbers = [text for text in labels if text.startswith(("First frame after", "Read speed:", "Buffer:"))]
+    numbers = [text for text in labels if text.startswith(("First frame after", "Read speed:", "Buffer:", "Dropped frames:", "Video "))]
     memory = tv.adb("shell", "dumpsys", "meminfo", PACKAGE)
     total = next((line.strip() for line in memory.splitlines() if line.strip().startswith(("TOTAL PSS:", "TOTAL:"))), "TOTAL n/a")
     print(f"METRICS {label}: {' | '.join(numbers) or 'no Info numbers'} | {' '.join(total.split()[:3])}", flush=True)

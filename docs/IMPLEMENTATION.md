@@ -354,3 +354,6 @@ Barra de botones FlowRow con texto sustituida por barra de iconos TV Material co
 
 ## Reproductor: audio no compatible y métricas (2026-12-18)
 Aviso persistente cuando ninguna pista de audio es reproducible en la TV, y pistas no compatibles mostradas deshabilitadas. El panel Info muestra el tiempo hasta el primer fotograma, la velocidad de lectura activa y el búfer (segundos y bytes). tv_runtime imprime líneas `METRICS` con estos valores y el PSS de la app. No se limita el búfer: queda pendiente de datos. El decodificador FFmpeg queda pendiente de decisión del dueño (licencia LGPL y compilación nativa).
+
+## Reproductor: frecuencia de pantalla y fluidez (2026-12-18)
+Ajuste de la frecuencia de la TV a la del vídeo según la guía oficial de frame rate: Surface.setFrameRate desde la app y cambio no continuo solo en vídeos de 10 minutos o más cuando el usuario eligió "Siempre". Contadores de fotogramas perdidos y de fps de vídeo frente a Hz de pantalla en Info y en METRICS. Corregida la lectura del allocator (Media3 1.11 solo expone getAllocator(PlayerId)). Pendiente: validación física en TV.

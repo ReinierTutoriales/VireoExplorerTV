@@ -349,4 +349,7 @@
     <string name="player_stat_first_frame">Primer fotograma tras %1$d ms</string>
     <string name="player_stat_read_speed">Velocidad de lectura: %1$s/s</string>
     <string name="player_stat_buffer">Búfer: %1$d s · %2$s</string>
+    <string name="player_matching_refresh">Ajustando la frecuencia de la TV…</string>
+    <string name="player_stat_dropped">Fotogramas perdidos: %1$d</string>
+    <string name="player_stat_frame_rate">Vídeo %1$s fps · Pantalla %2$s Hz</string>
 </resources>
