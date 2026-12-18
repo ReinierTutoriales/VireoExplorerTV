@@ -227,6 +227,24 @@ def picker_cancellation(tv):
     print("PASS SAF dismissal returns to Files", flush=True)
 
 
+def usb_navigation(tv, output):
+    # A stock AVD cannot establish physical USB compatibility. Exercise the permission-free path.
+    tv.storage_access(False)
+    tv.launch()
+    tv.text("Internal", focused=True)
+    tv.key("DPAD_RIGHT")
+    tv.text("USB", focused=True)
+    tv.key("DPAD_CENTER")
+    tv.text("System storage")
+    tv.select("Refresh", strict=True)
+    tv.text("Refresh", focused=True)
+    tv.text("Add folder")
+    tv.screenshot(output / "usb-storage.png")
+    tv.key("BACK")
+    tv.text("Internal", focused=True)
+    print("PASS USB screen, refresh and Back without all-files access", flush=True)
+
+
 def support_navigation(tv, output):
     tv.launch()
     tv.text("Internal", focused=True)
@@ -1029,6 +1047,7 @@ if __name__ == "__main__":
     checks = [
         ("picker", lambda: picker_cancellation(tv)),
         ("support", lambda: support_navigation(tv, args.output)),
+        ("usb", lambda: usb_navigation(tv, args.output)),
         ("storage", lambda: storage_and_timing(tv, args.output)),
         ("search", lambda: search_pagination(tv, args.output)),
         ("cleanup review", lambda: cleanup_review(tv, args.output)),

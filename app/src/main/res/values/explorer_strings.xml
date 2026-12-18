@@ -30,6 +30,11 @@
     <string name="explorer_no_favorites">No favorite folders yet.</string>
     <string name="explorer_no_transfer">No transfers in progress.</string>
     <string name="explorer_usb_removed">USB drive removed. Choose another drive or reconnect it.</string>
+    <string name="usb_space">%1$s free of %2$s</string>
+    <string name="usb_not_mounted">Android detected storage but has not mounted it. Check the drive in System storage.</string>
+    <string name="usb_checking">Android is checking the drive…</string>
+    <string name="usb_query_failed">Could not read the list of drives. Select Refresh or add a folder.</string>
+    <string name="usb_choose_folder">Open an authorized folder or choose one on this drive</string>
     <string name="explorer_usb_unavailable">No USB storage detected. Connect a drive and try again.</string>
     <string name="explorer_no_category_files">No files of this type in this folder.</string>
     <string name="explorer_grant_storage_title">Enable TV storage access</string>

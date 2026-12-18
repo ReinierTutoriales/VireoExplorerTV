@@ -30,6 +30,11 @@
     <string name="explorer_no_favorites">Todavía no hay carpetas favoritas.</string>
     <string name="explorer_no_transfer">No hay transferencias en curso.</string>
     <string name="explorer_usb_removed">Se retiró la unidad USB. Conéctala de nuevo o elige otra unidad.</string>
+    <string name="usb_space">%1$s libres de %2$s</string>
+    <string name="usb_not_mounted">Android detectó la unidad, pero no la ha montado. Revísala en Almacenamiento del sistema.</string>
+    <string name="usb_checking">Android está comprobando la unidad…</string>
+    <string name="usb_query_failed">No se pudo consultar la lista de unidades. Pulsa Actualizar o añade una carpeta.</string>
+    <string name="usb_choose_folder">Abre una carpeta autorizada o elige una en esta unidad</string>
     <string name="explorer_usb_unavailable">No se detectó almacenamiento USB. Conecta una unidad y vuelve a intentarlo.</string>
     <string name="explorer_no_category_files">No se encontraron archivos de esta categoría.</string>
     <string name="explorer_grant_storage_title">Activar acceso a archivos de la TV</string>
