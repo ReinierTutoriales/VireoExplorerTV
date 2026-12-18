@@ -11,6 +11,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.*
@@ -46,10 +49,11 @@ import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
-import androidx.tv.material3.Button
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.OutlinedButton
+import androidx.tv.material3.IconButton
+import androidx.tv.material3.IconButtonDefaults
+import androidx.tv.material3.ListItem
 import androidx.tv.material3.Text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +98,6 @@ internal fun MediaViewer(
     val folderSubtitleCandidates = remember(activeEntry.uri, sidecars) {
         sidecars.filter { !it.directory && subtitleMimeForName(it.name) != null }
     }
-    var showFolderSubPicker by remember(activeEntry.uri) { mutableStateOf(false) }
     var manualSubtitle by remember(activeEntry.uri) { mutableStateOf<MediaItem.SubtitleConfiguration?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
@@ -139,7 +142,7 @@ internal fun MediaViewer(
             android.graphics.Color.BLACK, android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         )
     }
-    var showInfo by remember(activeEntry.uri) { mutableStateOf(false) }
+    var panel by remember(activeEntry.uri) { mutableStateOf(PlayerPanel.NONE) }
     var aspect by remember(activeEntry.uri) { mutableIntStateOf(0) }
     var speedIndex by remember(activeEntry.uri) { mutableIntStateOf(1) }
     val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
@@ -165,7 +168,6 @@ internal fun MediaViewer(
         }
     }
     var tracks by remember(activeEntry.uri) { mutableStateOf(Tracks.EMPTY) }
-    var trackType by remember(activeEntry.uri) { mutableIntStateOf(C.TRACK_TYPE_UNKNOWN) }
     fun buildConfiguredMediaItem(): MediaItem {
         val manual = manualSubtitle
         val subs = if (manual != null) automaticSubtitles.filter { it.uri != manual.uri } + manual
@@ -292,13 +294,17 @@ internal fun MediaViewer(
     }
 
     val controlsFocus = remember { FocusRequester() }
-    val tracksFocus = remember { FocusRequester() }
-    val closeFocus = remember { FocusRequester() }
+    val panelFocus = remember { FocusRequester() }
+    val errorFocus = remember { FocusRequester() }
     val surfaceFocus = remember { FocusRequester() }
     val video = activeEntry.mime.startsWith("video/") || tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
-    LaunchedEffect(playing, controlsVisible, interaction, trackType, video, error, subtitleError, buffering, showInfo, showFolderSubPicker) {
-        if (video && playing && controlsVisible && trackType == C.TRACK_TYPE_UNKNOWN &&
-            error == null && subtitleError == null && !buffering && !showInfo && !showFolderSubPicker
+    val trackPanelOpen = panel != PlayerPanel.NONE && panel != PlayerPanel.INFO
+    val hasAudioTracks = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
+    val selectableVideoTracks = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
+        .sumOf { group -> (0 until group.length).count { group.isTrackSupported(it) } }
+    LaunchedEffect(playing, controlsVisible, interaction, panel, video, error, subtitleError, buffering) {
+        if (video && playing && controlsVisible && panel == PlayerPanel.NONE &&
+            error == null && subtitleError == null && !buffering
         ) {
             delay(4000)
             controlsVisible = false
@@ -306,25 +312,43 @@ internal fun MediaViewer(
     }
     LaunchedEffect(controlsVisible, player, error) {
         when {
+            error != null -> errorFocus.requestFocus()
             !controlsVisible -> surfaceFocus.requestFocus()
-            player != null && error == null -> controlsFocus.requestFocus()
-            else -> closeFocus.requestFocus()
+            player != null -> controlsFocus.requestFocus()
         }
     }
-    LaunchedEffect(trackType, showFolderSubPicker, player, controlsVisible) {
-        if ((trackType != C.TRACK_TYPE_UNKNOWN || showFolderSubPicker) && player != null && controlsVisible) {
-            tracksFocus.requestFocus()
-        }
+    LaunchedEffect(panel, controlsVisible, player) {
+        if (trackPanelOpen && controlsVisible && player != null) panelFocus.requestFocus()
     }
-    LaunchedEffect(error, subtitleError, buffering) {
-        if (error != null || subtitleError != null || buffering) controlsVisible = true
+    // A rebuffer shows a centered status without covering the picture with the controls.
+    LaunchedEffect(error, subtitleError) {
+        if (error != null || subtitleError != null) controlsVisible = true
+    }
+    fun closePanel() {
+        val wasTrackPanel = trackPanelOpen
+        panel = PlayerPanel.NONE
+        if (wasTrackPanel) controlsFocus.requestFocus()
+    }
+    fun togglePanel(target: PlayerPanel) {
+        controlsVisible = true
+        interaction++
+        if (panel == target) closePanel() else panel = target
+    }
+    fun selectTrack(p: Player, group: Tracks.Group, index: Int) {
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(group.type, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+        closePanel()
+    }
+    fun launchSubtitlePicker() {
+        closePanel()
+        try { picker.launch(arrayOf("*/*")) }
+        catch (_: Exception) { subtitleError = "Subtitle picker unavailable" }
     }
     BackHandler {
         when {
             subtitleError != null -> subtitleError = null
-            showFolderSubPicker -> { showFolderSubPicker = false; controlsFocus.requestFocus() }
-            trackType != C.TRACK_TYPE_UNKNOWN -> { trackType = C.TRACK_TYPE_UNKNOWN; controlsFocus.requestFocus() }
-            showInfo -> showInfo = false
+            panel != PlayerPanel.NONE -> closePanel()
             video && controlsVisible && error == null && playing -> controlsVisible = false
             else -> onClose()
         }
@@ -332,6 +356,7 @@ internal fun MediaViewer(
 
     val colors = MaterialTheme.colorScheme
     val selectedDesc = stringResource(R.string.player_selected)
+    val title = metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: activeEntry.name
     Box(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { event ->
             val p = player
@@ -384,33 +409,15 @@ internal fun MediaViewer(
                     true
                 }
                 Key.Captions -> {
-                    if (isFirstDown && tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) {
-                        controlsVisible = true
-                        showInfo = false
-                        showFolderSubPicker = false
-                        trackType = if (trackType == C.TRACK_TYPE_TEXT) C.TRACK_TYPE_UNKNOWN else C.TRACK_TYPE_TEXT
-                        interaction++
-                    }
+                    if (isFirstDown && p != null && error == null) togglePanel(PlayerPanel.SUBTITLES)
                     true
                 }
                 Key.MediaAudioTrack -> {
-                    if (isFirstDown && tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }) {
-                        controlsVisible = true
-                        showInfo = false
-                        showFolderSubPicker = false
-                        trackType = if (trackType == C.TRACK_TYPE_AUDIO) C.TRACK_TYPE_UNKNOWN else C.TRACK_TYPE_AUDIO
-                        interaction++
-                    }
+                    if (isFirstDown && hasAudioTracks && error == null) togglePanel(PlayerPanel.AUDIO)
                     true
                 }
                 Key.Info -> {
-                    if (isFirstDown) {
-                        controlsVisible = true
-                        trackType = C.TRACK_TYPE_UNKNOWN
-                        showFolderSubPicker = false
-                        showInfo = !showInfo
-                        interaction++
-                    }
+                    if (isFirstDown && error == null) togglePanel(PlayerPanel.INFO)
                     true
                 }
                 else -> if (!controlsVisible && event.key in listOf(
@@ -473,7 +480,7 @@ internal fun MediaViewer(
                 }
             }
             Row(
-                Modifier.align(Alignment.Center).fillMaxWidth().padding(start = 48.dp, end = 48.dp, bottom = 140.dp),
+                Modifier.align(Alignment.Center).fillMaxWidth().padding(start = 56.dp, end = 56.dp, bottom = 160.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(32.dp)
             ) {
@@ -489,312 +496,440 @@ internal fun MediaViewer(
                     }
                 }
                 Column(Modifier.weight(2f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: activeEntry.name,
-                        style = MaterialTheme.typography.headlineLarge,
-                        maxLines = 2
-                    )
+                    Text(title, style = MaterialTheme.typography.headlineLarge, maxLines = 2)
                     metadata.artist?.toString()?.let { Text(it, style = MaterialTheme.typography.titleLarge, maxLines = 2) }
                     metadata.albumTitle?.toString()?.let {
                         Text(it, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant, maxLines = 2)
+                    }
+                    if (playlist.size > 1) {
+                        Text(stringResource(R.string.player_playlist_position, currentIndex + 1, playlist.size),
+                            style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
                     }
                 }
             }
         }
         if (!controlsVisible) Box(Modifier.fillMaxSize().focusRequester(surfaceFocus).focusable())
-        if (controlsVisible || buffering || error != null) {
+
+        // Loading state stays centered and visible even while the controls are hidden.
+        val status = when {
+            error != null -> null
+            buffering -> stringResource(R.string.player_buffering)
+            video && !firstFrame && !ended -> stringResource(R.string.player_waiting_video)
+            else -> null
+        }
+        if (status != null) {
+            Text(
+                status,
+                modifier = Modifier.align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = 0.72f), VireoPillShape)
+                    .padding(horizontal = 28.dp, vertical = 14.dp),
+                style = MaterialTheme.typography.titleMedium,
+                color = colors.onSurface
+            )
+        }
+
+        if (video && (controlsVisible || error != null)) {
             Column(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 32.dp, vertical = 16.dp)
-                    .background(colors.surface.copy(alpha = 0.94f), VireoCardShape)
-                    .border(BorderStroke(1.dp, colors.borderVariant), VireoCardShape)
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                Modifier.align(Alignment.TopStart).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)))
+                    .padding(start = 56.dp, end = 56.dp, top = 32.dp, bottom = 56.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                val p = player
-                if (video) {
-                    val title = metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: activeEntry.name
-                    Text(
-                        if (playlist.size > 1) "$title (${currentIndex + 1}/${playlist.size})" else title,
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (playlist.size > 1) {
+                    Text(stringResource(R.string.player_playlist_position, currentIndex + 1, playlist.size),
+                        style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                }
+            }
+        }
+
+        error?.let { technical ->
+            val p = player
+            Column(
+                Modifier.align(Alignment.Center).widthIn(max = 720.dp).padding(horizontal = 32.dp)
+                    .background(colors.surface, VireoCardShape)
+                    .border(BorderStroke(1.dp, colors.border), VireoCardShape)
+                    .padding(32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val failure = playbackFailure
+                Text(
+                    stringResource(if (failure != null) playbackErrorMessage(failure.errorCode, sourceFactory != null) else R.string.player_error_unknown),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.error
+                )
+                Text(technical, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    VireoButton(
+                        text = stringResource(R.string.player_retry),
+                        icon = R.drawable.symbol_refresh,
+                        modifier = Modifier.focusRequester(errorFocus),
+                        onClick = {
+                            if (p != null && playbackFailure != null) {
+                                error = null
+                                playbackFailure = null
+                                p.prepare()
+                            } else retry++
+                        }
                     )
-                }
-                if (buffering) Text(stringResource(R.string.player_buffering))
-                if (video && !firstFrame && error == null && !buffering && !ended) {
-                    Text(stringResource(R.string.player_waiting_video))
-                }
-                (error ?: subtitleError)?.let {
-                    val failure = playbackFailure
-                    if (failure != null) {
-                        Text(stringResource(playbackErrorMessage(failure.errorCode, sourceFactory != null)),
-                            color = colors.error)
-                    }
-                    Text(it, color = colors.error, style = MaterialTheme.typography.labelMedium)
-                }
-                if (durationMs > 0) {
-                    val fraction = (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat()
-                    VireoSeekBar(
-                        progress = fraction,
-                        enabled = seekable && p != null,
-                        onStepBackward = { repeats -> stepSeek(p, forward = false, repeatCount = repeats) },
-                        onStepForward = { repeats -> stepSeek(p, forward = true, repeatCount = repeats) },
-                        onSelect = { p?.let(::togglePlayback) }
-                    )
-                    Text(playbackTime(positionMs) + " / " + playbackTime(durationMs), style = MaterialTheme.typography.labelMedium)
-                }
-                if (showInfo) {
-                    if (video) {
-                        Text(stringResource(if (firstFrame) R.string.player_video_rendered else R.string.player_video_not_rendered))
-                    }
-                    if (video && tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO } &&
-                        tracks.groups.none { group -> group.type == C.TRACK_TYPE_VIDEO && (0 until group.length).any { group.isTrackSupported(it) } }
-                    ) {
-                        Text(stringResource(R.string.player_no_supported_video), color = colors.error)
-                    }
-                    if (tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO } &&
-                        tracks.groups.none { group -> group.type == C.TRACK_TYPE_AUDIO && (0 until group.length).any { group.isTrackSupported(it) } }
-                    ) {
-                        Text(stringResource(R.string.player_no_supported_audio), color = colors.error)
-                    }
-                    if (tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) {
-                        Text(stringResource(if (captionPresent) R.string.player_subtitle_active else R.string.player_subtitle_inactive))
-                    }
-                    LazyColumn(Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        items(tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO || it.type == C.TRACK_TYPE_AUDIO || it.type == C.TRACK_TYPE_TEXT }) { group ->
-                            for (i in 0 until group.length) {
-                                val selected = group.isTrackSelected(i)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (selected) {
-                                        Icon(
-                                            painterResource(R.drawable.symbol_check),
-                                            contentDescription = selectedDesc,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = colors.primary
-                                        )
-                                    }
-                                    Text(
-                                        describeTrack(group.getTrackFormat(i)) + if (group.isTrackSupported(i)) "" else " (unsupported)",
-                                        color = if (selected) colors.primary else colors.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                if (showFolderSubPicker) {
-                    LazyColumn(Modifier.heightIn(max = 200.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        item {
-                            OutlinedButton(
-                                modifier = Modifier.focusRequester(tracksFocus),
-                                onClick = { showFolderSubPicker = false; controlsFocus.requestFocus() }
-                            ) { Text(stringResource(R.string.player_close_tracks)) }
-                        }
-                        items(folderSubtitleCandidates, key = { it.uri.toString() }) { candidate ->
-                            Button(onClick = {
-                                subtitleMimeForName(candidate.name)?.let { mime ->
-                                    manualSubtitle = MediaItem.SubtitleConfiguration.Builder(candidate.uri)
-                                        .setMimeType(mime).setLabel(candidate.name)
-                                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
-                                    subtitleError = null
-                                }
-                                showFolderSubPicker = false
-                                controlsFocus.requestFocus()
-                            }) { Text(candidate.name) }
-                        }
-                        item {
-                            OutlinedButton(onClick = {
-                                showFolderSubPicker = false
-                                try { picker.launch(arrayOf("*/*")) }
-                                catch (_: Exception) { subtitleError = "Subtitle picker unavailable" }
-                            }) { Text(stringResource(R.string.explorer_action_open_external)) }
-                        }
-                    }
-                }
-                if (trackType != C.TRACK_TYPE_UNKNOWN && p != null) {
-                    LazyColumn(Modifier.heightIn(max = 200.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        item {
-                            OutlinedButton(
-                                modifier = Modifier.focusRequester(tracksFocus),
-                                onClick = { trackType = C.TRACK_TYPE_UNKNOWN; controlsFocus.requestFocus() }
-                            ) { Text(stringResource(R.string.player_close_tracks)) }
-                        }
-                        if (trackType != C.TRACK_TYPE_TEXT) {
-                            item {
-                                Button(onClick = {
-                                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                                        .clearOverridesOfType(trackType)
-                                        .setTrackTypeDisabled(trackType, false).build()
-                                    trackType = C.TRACK_TYPE_UNKNOWN
-                                    controlsFocus.requestFocus()
-                                }) { Text(stringResource(R.string.player_automatic)) }
-                            }
-                        }
-                        if (trackType == C.TRACK_TYPE_TEXT) {
-                            item {
-                                Button(onClick = {
-                                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                                    trackType = C.TRACK_TYPE_UNKNOWN
-                                    controlsFocus.requestFocus()
-                                }) { Text(stringResource(R.string.player_subtitles_off)) }
-                            }
-                        }
-                        items(tracks.groups.filter { it.type == trackType }) { group ->
-                            for (i in 0 until group.length) {
-                                if (group.isTrackSupported(i)) {
-                                    val format = group.getTrackFormat(i)
-                                    val isSelected = group.isTrackSelected(i)
-                                    Button(onClick = {
-                                        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                                            .setTrackTypeDisabled(group.type, false)
-                                            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, i)).build()
-                                        trackType = C.TRACK_TYPE_UNKNOWN
-                                        controlsFocus.requestFocus()
-                                    }) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            if (isSelected) {
-                                                Icon(painterResource(R.drawable.symbol_check), contentDescription = null, modifier = Modifier.size(18.dp))
-                                            }
-                                            Text(format.label ?: format.language ?: "Track ${i + 1}")
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
                     VireoOutlinedButton(
                         text = stringResource(R.string.explorer_back),
                         icon = R.drawable.symbol_arrow_back,
-                        modifier = Modifier.focusRequester(closeFocus),
                         onClick = onClose
-                    )
-                    if (error != null) {
-                        VireoButton(
-                            text = stringResource(R.string.player_retry),
-                            icon = R.drawable.symbol_refresh,
-                            onClick = {
-                                if (p != null && playbackFailure != null) {
-                                    error = null
-                                    playbackFailure = null
-                                    p.prepare()
-                                } else retry++
-                            }
-                        )
-                    }
-                    if (playlist.size > 1) {
-                        VireoOutlinedButton(
-                            text = stringResource(R.string.player_previous),
-                            icon = R.drawable.symbol_skip_previous,
-                            enabled = currentIndex > 0,
-                            onClick = { currentIndex = (currentIndex - 1).coerceAtLeast(0) }
-                        )
-                    }
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.player_seek_back),
-                        icon = R.drawable.symbol_replay_10,
-                        enabled = seekable,
-                        onClick = { p?.seekBack() }
-                    )
-                    val showPause = wantsPlayback && !ended
-                    VireoButton(
-                        text = stringResource(if (showPause) R.string.player_pause else R.string.player_play),
-                        icon = if (showPause) R.drawable.symbol_pause else R.drawable.symbol_play_arrow,
-                        modifier = Modifier.focusRequester(controlsFocus),
-                        enabled = p != null,
-                        onClick = { p?.let(::togglePlayback) }
-                    )
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.player_seek_forward),
-                        icon = R.drawable.symbol_forward_10,
-                        enabled = seekable,
-                        onClick = { p?.seekForward() }
-                    )
-                    if (playlist.size > 1) {
-                        VireoOutlinedButton(
-                            text = stringResource(R.string.player_next),
-                            icon = R.drawable.symbol_skip_next,
-                            enabled = currentIndex < playlist.lastIndex,
-                            onClick = { currentIndex = (currentIndex + 1).coerceAtMost(playlist.lastIndex) }
-                        )
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (video) {
-                        VireoOutlinedButton(
-                            text = aspectLabels[aspect],
-                            icon = R.drawable.symbol_aspect_ratio,
-                            onClick = { aspect = (aspect + 1) % aspectModes.size }
-                        )
-                    }
-                    VireoOutlinedButton(
-                        text = speeds[speedIndex].toString() + "×",
-                        icon = R.drawable.symbol_speed,
-                        enabled = p != null,
-                        onClick = { speedIndex = (speedIndex + 1) % speeds.size }
-                    )
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.player_audio),
-                        icon = R.drawable.symbol_volume_up,
-                        enabled = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO },
-                        onClick = { showInfo = false; showFolderSubPicker = false; trackType = C.TRACK_TYPE_AUDIO }
-                    )
-                    if (video && tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }) {
-                        VireoOutlinedButton(
-                            text = stringResource(R.string.player_video_tracks),
-                            icon = R.drawable.symbol_movie,
-                            onClick = { showInfo = false; showFolderSubPicker = false; trackType = C.TRACK_TYPE_VIDEO }
-                        )
-                    }
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.player_subtitles),
-                        icon = R.drawable.symbol_subtitles,
-                        enabled = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT },
-                        onClick = { showInfo = false; showFolderSubPicker = false; trackType = C.TRACK_TYPE_TEXT }
-                    )
-                    VireoOutlinedButton(
-                        text = "CC " + listOf("S", "M", "L")[captionSize],
-                        enabled = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT },
-                        onClick = { captionSize = (captionSize + 1) % captionFractions.size }
-                    )
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.player_info),
-                        icon = R.drawable.symbol_info,
-                        onClick = { trackType = C.TRACK_TYPE_UNKNOWN; showFolderSubPicker = false; showInfo = !showInfo }
-                    )
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.player_external_subtitle),
-                        enabled = p != null,
-                        onClick = {
-                            trackType = C.TRACK_TYPE_UNKNOWN
-                            showInfo = false
-                            if (folderSubtitleCandidates.isNotEmpty()) {
-                                showFolderSubPicker = !showFolderSubPicker
-                            } else {
-                                try { picker.launch(arrayOf("*/*")) }
-                                catch (_: Exception) { subtitleError = "Subtitle picker unavailable" }
-                            }
-                        }
                     )
                 }
             }
         }
+
+        val p = player
+        if (controlsVisible && error == null) {
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
+                    .padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                subtitleError?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
+                if (durationMs > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                        VireoSeekBar(
+                            progress = (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat(),
+                            enabled = seekable && p != null,
+                            onStepBackward = { repeats -> stepSeek(p, forward = false, repeatCount = repeats) },
+                            onStepForward = { repeats -> stepSeek(p, forward = true, repeatCount = repeats) },
+                            onSelect = { p?.let(::togglePlayback) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(playbackTime(positionMs) + " / " + playbackTime(durationMs), style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (playlist.size > 1) {
+                        TransportButton(
+                            R.drawable.symbol_skip_previous, stringResource(R.string.player_previous),
+                            enabled = currentIndex > 0
+                        ) { currentIndex = (currentIndex - 1).coerceAtLeast(0) }
+                    }
+                    TransportButton(R.drawable.symbol_replay_10, stringResource(R.string.player_seek_back), enabled = seekable) {
+                        p?.seekBack()
+                        interaction++
+                    }
+                    val showPause = wantsPlayback && !ended
+                    TransportButton(
+                        if (showPause) R.drawable.symbol_pause else R.drawable.symbol_play_arrow,
+                        stringResource(if (showPause) R.string.player_pause else R.string.player_play),
+                        modifier = Modifier.focusRequester(controlsFocus),
+                        enabled = p != null,
+                        primary = true
+                    ) { p?.let(::togglePlayback) }
+                    TransportButton(R.drawable.symbol_forward_10, stringResource(R.string.player_seek_forward), enabled = seekable) {
+                        p?.seekForward()
+                        interaction++
+                    }
+                    if (playlist.size > 1) {
+                        TransportButton(
+                            R.drawable.symbol_skip_next, stringResource(R.string.player_next),
+                            enabled = currentIndex < playlist.lastIndex
+                        ) { currentIndex = (currentIndex + 1).coerceAtMost(playlist.lastIndex) }
+                    }
+                    // Secondary actions stay on one line; they scroll instead of wrapping on narrow layouts.
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            VireoOutlinedButton(
+                                text = stringResource(R.string.player_subtitles),
+                                icon = R.drawable.symbol_subtitles,
+                                enabled = p != null,
+                                onClick = { togglePanel(PlayerPanel.SUBTITLES) }
+                            )
+                            if (hasAudioTracks) {
+                                VireoOutlinedButton(
+                                    text = stringResource(R.string.player_audio),
+                                    icon = R.drawable.symbol_volume_up,
+                                    onClick = { togglePanel(PlayerPanel.AUDIO) }
+                                )
+                            }
+                            if (video && selectableVideoTracks > 1) {
+                                VireoOutlinedButton(
+                                    text = stringResource(R.string.player_video_tracks),
+                                    icon = R.drawable.symbol_movie,
+                                    onClick = { togglePanel(PlayerPanel.VIDEO) }
+                                )
+                            }
+                            if (video) {
+                                VireoOutlinedButton(
+                                    text = aspectLabels[aspect],
+                                    icon = R.drawable.symbol_aspect_ratio,
+                                    onClick = { aspect = (aspect + 1) % aspectModes.size; interaction++ }
+                                )
+                            }
+                            VireoOutlinedButton(
+                                text = speeds[speedIndex].toString() + "×",
+                                icon = R.drawable.symbol_speed,
+                                enabled = p != null,
+                                onClick = { speedIndex = (speedIndex + 1) % speeds.size; interaction++ }
+                            )
+                            VireoOutlinedButton(
+                                text = stringResource(R.string.player_info),
+                                icon = R.drawable.symbol_info,
+                                onClick = { togglePanel(PlayerPanel.INFO) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (controlsVisible && error == null && panel != PlayerPanel.NONE) {
+            Column(
+                Modifier.align(Alignment.TopEnd)
+                    .padding(top = 32.dp, end = 32.dp, bottom = 200.dp)
+                    .width(440.dp)
+                    .background(colors.surface.copy(alpha = 0.97f), VireoCardShape)
+                    .border(BorderStroke(1.dp, colors.borderVariant), VireoCardShape)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    stringResource(when (panel) {
+                        PlayerPanel.SUBTITLES -> R.string.player_subtitles
+                        PlayerPanel.AUDIO -> R.string.player_audio
+                        PlayerPanel.VIDEO -> R.string.player_video_tracks
+                        else -> R.string.player_info
+                    }),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+                when (panel) {
+                    PlayerPanel.INFO -> PlayerInfo(tracks, video, firstFrame, captionPresent, selectedDesc)
+                    PlayerPanel.SUBTITLES -> if (p != null) {
+                        val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                        val captionLabels = listOf(
+                            stringResource(R.string.player_caption_small),
+                            stringResource(R.string.player_caption_medium),
+                            stringResource(R.string.player_caption_large)
+                        )
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            item(key = "off") {
+                                PanelOption(
+                                    stringResource(R.string.player_subtitles_off),
+                                    selected = textGroups.none { it.isSelected },
+                                    selectedDescription = selectedDesc,
+                                    modifier = Modifier.focusRequester(panelFocus)
+                                ) {
+                                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                                    closePanel()
+                                }
+                            }
+                            for ((groupIndex, group) in textGroups.withIndex()) {
+                                for (i in 0 until group.length) {
+                                    if (!group.isTrackSupported(i)) continue
+                                    item(key = "text:$groupIndex:$i") {
+                                        PanelOption(
+                                            trackDisplayName(group.getTrackFormat(i), i),
+                                            selected = group.isTrackSelected(i),
+                                            selectedDescription = selectedDesc
+                                        ) { selectTrack(p, group, i) }
+                                    }
+                                }
+                            }
+                            item(key = "size") { PanelSection(stringResource(R.string.player_caption_size)) }
+                            for ((index, label) in captionLabels.withIndex()) {
+                                item(key = "size:$index") {
+                                    PanelOption(label, selected = captionSize == index, selectedDescription = selectedDesc) {
+                                        captionSize = index
+                                    }
+                                }
+                            }
+                            if (folderSubtitleCandidates.isNotEmpty()) {
+                                item(key = "folder") { PanelSection(stringResource(R.string.player_subtitle_folder)) }
+                                items(folderSubtitleCandidates, key = { "file:" + it.uri }) { candidate ->
+                                    PanelOption(
+                                        candidate.name,
+                                        selected = manualSubtitle?.uri == candidate.uri,
+                                        selectedDescription = selectedDesc
+                                    ) {
+                                        subtitleMimeForName(candidate.name)?.let { mime ->
+                                            manualSubtitle = MediaItem.SubtitleConfiguration.Builder(candidate.uri)
+                                                .setMimeType(mime).setLabel(candidate.name)
+                                                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
+                                            subtitleError = null
+                                        }
+                                        closePanel()
+                                    }
+                                }
+                            }
+                            item(key = "picker") {
+                                PanelOption(
+                                    stringResource(R.string.player_subtitle_file),
+                                    selected = false,
+                                    selectedDescription = selectedDesc,
+                                    onClick = ::launchSubtitlePicker
+                                )
+                            }
+                        }
+                    }
+                    PlayerPanel.AUDIO, PlayerPanel.VIDEO -> if (p != null) {
+                        val type = if (panel == PlayerPanel.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_VIDEO
+                        val groups = tracks.groups.filter { it.type == type }
+                        val automatic = p.trackSelectionParameters.overrides.keys.none { it.type == type }
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            item(key = "auto") {
+                                PanelOption(
+                                    stringResource(R.string.player_automatic),
+                                    selected = automatic,
+                                    selectedDescription = selectedDesc,
+                                    modifier = Modifier.focusRequester(panelFocus)
+                                ) {
+                                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                                        .clearOverridesOfType(type)
+                                        .setTrackTypeDisabled(type, false).build()
+                                    closePanel()
+                                }
+                            }
+                            for ((groupIndex, group) in groups.withIndex()) {
+                                for (i in 0 until group.length) {
+                                    if (!group.isTrackSupported(i)) continue
+                                    item(key = "$type:$groupIndex:$i") {
+                                        val format = group.getTrackFormat(i)
+                                        PanelOption(
+                                            trackDisplayName(format, i),
+                                            selected = !automatic && group.isTrackSelected(i),
+                                            selectedDescription = selectedDesc,
+                                            supporting = describeTrack(format)
+                                        ) { selectTrack(p, group, i) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    PlayerPanel.NONE -> Unit
+                }
+            }
+        }
     }
+}
+
+private enum class PlayerPanel { NONE, SUBTITLES, AUDIO, VIDEO, INFO }
+
+@Composable
+private fun TransportButton(
+    icon: Int,
+    description: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.size(if (primary) 64.dp else 52.dp),
+        enabled = enabled,
+        colors = if (primary) {
+            IconButtonDefaults.colors(containerColor = colors.primary, contentColor = colors.onPrimary)
+        } else IconButtonDefaults.colors()
+    ) {
+        Icon(painterResource(icon), contentDescription = description, modifier = Modifier.size(if (primary) 32.dp else 26.dp))
+    }
+}
+
+@Composable
+private fun PanelSection(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun PanelOption(
+    text: String,
+    selected: Boolean,
+    selectedDescription: String,
+    modifier: Modifier = Modifier,
+    supporting: String? = null,
+    onClick: () -> Unit
+) {
+    ListItem(
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+        headlineContent = { Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        supportingContent = if (supporting != null) {
+            { Text(supporting, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        } else null,
+        trailingContent = if (selected) {
+            { Icon(painterResource(R.drawable.symbol_check), contentDescription = selectedDescription, modifier = Modifier.size(20.dp)) }
+        } else null
+    )
+}
+
+// Technical diagnostics for the Info panel; it holds no focusable controls.
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+private fun PlayerInfo(tracks: Tracks, video: Boolean, firstFrame: Boolean, captionPresent: Boolean, selectedDesc: String) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (video) {
+            Text(stringResource(if (firstFrame) R.string.player_video_rendered else R.string.player_video_not_rendered))
+        }
+        if (video && tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO } &&
+            tracks.groups.none { group -> group.type == C.TRACK_TYPE_VIDEO && (0 until group.length).any { group.isTrackSupported(it) } }
+        ) {
+            Text(stringResource(R.string.player_no_supported_video), color = colors.error)
+        }
+        if (tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO } &&
+            tracks.groups.none { group -> group.type == C.TRACK_TYPE_AUDIO && (0 until group.length).any { group.isTrackSupported(it) } }
+        ) {
+            Text(stringResource(R.string.player_no_supported_audio), color = colors.error)
+        }
+        if (tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }) {
+            Text(stringResource(if (captionPresent) R.string.player_subtitle_active else R.string.player_subtitle_inactive))
+        }
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            items(tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO || it.type == C.TRACK_TYPE_AUDIO || it.type == C.TRACK_TYPE_TEXT }) { group ->
+                for (i in 0 until group.length) {
+                    val selected = group.isTrackSelected(i)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (selected) {
+                            Icon(
+                                painterResource(R.drawable.symbol_check),
+                                contentDescription = selectedDesc,
+                                modifier = Modifier.size(18.dp),
+                                tint = colors.primary
+                            )
+                        }
+                        Text(
+                            describeTrack(group.getTrackFormat(i)) + if (group.isTrackSupported(i)) "" else " (unsupported)",
+                            color = if (selected) colors.primary else colors.onSurface,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun trackDisplayName(format: Format, index: Int): String {
+    val language = format.language?.takeIf { it.isNotBlank() && it != C.LANGUAGE_UNDETERMINED }?.let { tag ->
+        Locale.forLanguageTag(tag).getDisplayLanguage(Locale.getDefault())
+            .takeIf { it.isNotBlank() }?.replaceFirstChar { it.titlecase(Locale.getDefault()) } ?: tag
+    }
+    return listOfNotNull(format.label?.takeIf { it.isNotBlank() }, language).distinct().joinToString(" · ")
+        .ifEmpty { "Track ${index + 1}" }
 }
 
 internal fun subtitleMimeForName(name: String): String? = when (name.substringAfterLast('.', "").lowercase(Locale.ROOT)) {

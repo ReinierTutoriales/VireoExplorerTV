@@ -128,6 +128,14 @@ class Tv:
     def text(self, label, focused=False):
         return self.find(lambda node: node.get("text") == label, label, focused)
 
+    def desc(self, label, focused=False):
+        # Icon-only player transport buttons expose their action as a content description.
+        return self.find(lambda node: node.get("content-desc") == label, label, focused)
+
+    def labels(self):
+        return [n.get("text") or n.get("content-desc") for n in self.tree().iter("node")
+                if n.get("text") or n.get("content-desc")]
+
     @staticmethod
     def center(node):
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds", "")))
@@ -474,7 +482,7 @@ def media_playback(tv, label, output):
             raise AssertionError("Playback did not advance")
         time.sleep(0.5)
     tv.key("MEDIA_PLAY_PAUSE")
-    tv.text("Play")
+    tv.desc("Play")
     tv.screenshot(output / f"{label.replace(' ', '-')}-audio-paused.png")
     before = position()
     time.sleep(1.5)
@@ -484,7 +492,7 @@ def media_playback(tv, label, output):
     if position() < before + 8:
         raise AssertionError("Audio seek did not advance by approximately ten seconds")
     tv.key("MEDIA_PLAY_PAUSE")
-    tv.text("Pause")
+    tv.desc("Pause")
     tv.key("BACK")
     tv.text("vireo-playback.wav")
     print(f"PASS {label} audio playback, pause, seek, resume and exit", flush=True)
@@ -497,7 +505,7 @@ def video_playback(tv, label, output):
     deadline = time.monotonic() + 15
     while True:
         tv.key("MEDIA_PAUSE")
-        labels = [n.get("text") for n in tv.tree().iter("node") if n.get("text")]
+        labels = tv.labels()
         if any(text.startswith("ERROR_CODE_") for text in labels):
             raise AssertionError(f"{label} playback error before pause: {labels}")
         if "Play" in labels and "Info" in labels and "Fit" in labels:
@@ -520,14 +528,12 @@ def video_playback(tv, label, output):
     print(f"{label} first frame observation after opening Info: {time.monotonic() - started:.2f}s", flush=True)
     tv.select("Info", strict=True)
     tv.select("Subtitles", strict=True)
-    tv.text("Close tracks", focused=True)
-    tv.key("DPAD_DOWN")
     tv.text("Subtitles off", focused=True)
     tv.key("DPAD_DOWN")
     tv.find(lambda n: "vireo-video.srt" in (n.get("text") or ""),
             "focused sidecar subtitle track", focused=True)
     tv.key("DPAD_CENTER")
-    tv.text("Play", focused=True)
+    tv.desc("Play", focused=True)
     tv.select("Info", strict=True)
     tv.find(lambda n: n.get("content-desc") == "Selected", "selected track icon")
     tv.find(lambda n: (n.get("text") or "").startswith("application/x-media3-cues"),
@@ -536,7 +542,7 @@ def video_playback(tv, label, output):
     tv.text("Subtitle cue active")
     tv.key("MEDIA_PAUSE")
     tv.screenshot(output / f"{label.replace(' ', '-')}-video-subtitle.png")
-    tv.text("Play")
+    tv.desc("Play")
     tv.select("Info", strict=True)
     tv.select("Fit", strict=True)
     tv.text("Zoom")
@@ -548,10 +554,10 @@ def video_playback(tv, label, output):
     # OK must pause after the overlay hides, even if a hierarchy capture
     # would miss the brief visible playback controls.
     time.sleep(5)
-    if any(n.get("text") == "Pause" for n in tv.tree().iter("node")):
+    if any(n.get("content-desc") == "Pause" for n in tv.tree().iter("node")):
         raise AssertionError("Video overlay did not hide")
     tv.key("DPAD_CENTER")
-    tv.text("Play")
+    tv.desc("Play")
     tv.key("BACK")
     tv.text("vireo-video.mp4")
     print(f"PASS {label} video rendered, subtitle cue, aspect modes, auto-hide and OK pause", flush=True)
@@ -562,7 +568,7 @@ def multitrack_playback(tv, label, output):
     deadline = time.monotonic() + 30
     while True:
         tv.key("MEDIA_PAUSE")
-        labels = [n.get("text") for n in tv.tree().iter("node") if n.get("text")]
+        labels = tv.labels()
         if any(text.startswith("ERROR_CODE_") for text in labels):
             raise AssertionError(f"{label} MKV playback error: {labels}")
         if "Play" in labels and "Info" in labels:
@@ -585,14 +591,12 @@ def multitrack_playback(tv, label, output):
         time.sleep(0.25)
     tv.select("Info", strict=True)
     tv.select("Subtitles", strict=True)
-    tv.text("Close tracks", focused=True)
-    tv.key("DPAD_DOWN")
     tv.text("Subtitles off", focused=True)
     tv.key("DPAD_DOWN")
-    tv.find(lambda n: bool(n.get("text")) and n.get("text") not in ("Subtitles off", "Close tracks"),
+    tv.find(lambda n: bool(n.get("text")) and n.get("text") != "Subtitles off",
             "focused embedded subtitle", focused=True)
     tv.key("DPAD_CENTER")
-    tv.text("Play", focused=True)
+    tv.desc("Play", focused=True)
     tv.select("Info", strict=True)
     tv.key("MEDIA_PLAY")
     tv.text("Subtitle cue active")
@@ -617,11 +621,11 @@ def image_viewing(tv, label, output, after_smb_idle=False):
     if after_smb_idle and elapsed >= deadline:
         raise AssertionError(f"Image after idle SMB connection took {elapsed:.2f}s")
     print(f"{label} image observed after {elapsed:.2f}s including automation", flush=True)
-    tv.select("Zoom +")
-    tv.text("Pan")
-    tv.select("Rotate")
+    tv.select("Zoom +", description=True)
+    tv.desc("Pan")
+    tv.select("Rotate", description=True)
     tv.screenshot(output / f"{label.replace(' ', '-')}-image.png")
-    tv.select("Back")
+    tv.select("Back", description=True)
     tv.text(name)
     print(f"PASS {label} image decode, zoom and return", flush=True)
 
@@ -650,7 +654,7 @@ def verify_large_image(tv, output, label, *, remote=False):
         time.sleep(0.5)
     print(f"PASS {label} PNG larger than 32 MiB ({time.monotonic() - started:.1f}s)", flush=True)
     tv.screenshot(output / ("release-smb-large-image.png" if remote else "release-local-large-image.png"))
-    tv.select("Back", strict=True)
+    tv.select("Back", strict=True, description=True)
     tv.text(image)
 
 
@@ -703,7 +707,7 @@ def large_smb_video(tv, output):
     video = "vireo-large-video.mp4"
     tv.select(video, strict=True)
     tv.key("MEDIA_PAUSE")
-    tv.find(lambda node: node.get("text") == "Play", "large video paused", timeout=40)
+    tv.find(lambda node: node.get("content-desc") == "Play", "large video paused", timeout=40)
     tv.select("Info", strict=True)
     tv.find(lambda node: node.get("text") == "Video rendered", "large video rendered", timeout=30)
     tv.select("Info", strict=True)

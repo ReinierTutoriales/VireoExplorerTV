@@ -343,3 +343,11 @@ Al retirar el USB mientras se navega, el explorador cancela el listado y las tra
 - **Perfiles guardados:** un perfil ilegible se omite sin ocultar los demás.
 - **Portapapeles SMB:** si una selección más reciente sustituyó a la pulsada, no se muestra «0 archivos subidos».
 - Pendiente igual que antes: el recorrido API 37 no se ejecuta en CI ni en dispositivo.
+
+### Reproductor: lectura SMB y controles (2026-12-18)
+
+- **Bloqueo en «Cargando búfer…» por SMB:** medido por el propietario con ADB en una TV con Wi-Fi: unas 300 peticiones/s de 156 bytes y 123 KB/s con un MKV 1080p. Causa confirmada en el código de SMBJ 0.15.0: cada `File.read` es una petición SMB2 READ firmada. `SmbDataSource` lee ahora con `File.getInputStream()` (bloques de hasta 1 MiB con la siguiente petición en vuelo). `SmbRangeReaderTest` cubre los límites del rango y el fin de archivo prematuro. CI añade 4 ms de retardo a las respuestas SMB del loopback. Pendiente: medir de nuevo en la TV que reportó el fallo.
+- **Controles del reproductor:** rediseño según [PLAYER.md](PLAYER.md#player-controls-layout-2026-12-18). Se eliminan la tarjeta de controles en dos filas, los botones deshabilitados permanentes, «CC S/M/L», «Subtítulo externo» y «Cerrar pistas»; el tamaño y los archivos de subtítulos pasan al panel de subtítulos. Las pruebas de TV buscan los botones de transporte por descripción de contenido. Aceptación visual en TV física pendiente.
+
+## Visor de imágenes: controles (2026-12-18)
+Barra de botones FlowRow con texto sustituida por barra de iconos TV Material con degradados, nombre de la acción enfocada y paso de imagen con Izquierda/Derecha cuando el HUD está oculto. tests/tv_runtime.py usa content-desc para Zoom +, Pan, Rotate y Back. Pendiente: aceptación visual en TV real y CI tv-runtime.
