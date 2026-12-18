@@ -46,6 +46,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -769,6 +770,23 @@ class MainActivity : ComponentActivity() {
             BackHandler(openingExternalFile || (page != ExplorerPage.HOME && !model.mutating)) {
                 if (openingExternalFile) externalOpenJob?.cancel() else navigate(ExplorerPage.HOME)
             }
+            val devices = snapshot?.devices.orEmpty()
+            var directDevice by remember(usbOnly) { mutableStateOf<android.hardware.usb.UsbDevice?>(null) }
+            val connected = directDevice?.let { target -> devices.firstOrNull { it == target } }
+            LaunchedEffect(connected) {
+                if (connected == null && directDevice != null) {
+                    directDevice = null
+                    folderPickerNotice = getString(R.string.explorer_usb_removed)
+                }
+            }
+            if (usbOnly && connected != null) {
+                DirectUsbScreen(
+                    device = connected,
+                    onPicker = { directDevice = null; pickFolder() },
+                    onClose = { directDevice = null; volumeRefresh++ }
+                )
+                return
+            }
             val portable = volumes.filter { it.removable }
             val mountedUsb = portable.filter { it.isMounted }
             val partitions = portable.filter { it.isMounted || isPendingPartition(it.state) }
@@ -777,7 +795,7 @@ class MainActivity : ComponentActivity() {
                 snapshot?.failed == true -> R.string.usb_query_failed
                 mountedUsb.isNotEmpty() -> null
                 portable.any { it.state == Environment.MEDIA_CHECKING } -> R.string.usb_checking
-                snapshot?.massStorageAttached == true || portable.any {
+                devices.isNotEmpty() || portable.any {
                     it.state != Environment.MEDIA_REMOVED && it.state != Environment.MEDIA_BAD_REMOVAL
                 } -> R.string.usb_not_mounted
                 else -> R.string.explorer_usb_unavailable
@@ -838,7 +856,7 @@ class MainActivity : ComponentActivity() {
                         usbOnly = true
                         volumeRefresh++
                         val drive = mountedUsb.singleOrNull()
-                        if (partitions.size == 1 && directStorageGranted && drive?.readable == true) pickFolder(drive)
+                        if (devices.isEmpty() && partitions.size == 1 && snapshot?.recent.isNullOrEmpty() && directStorageGranted && drive?.readable == true) pickFolder(drive)
                     }
                 },
                 onFolders = { navigate(ExplorerPage.FILES) },
@@ -948,6 +966,49 @@ class MainActivity : ComponentActivity() {
                                     },
                                     shape = ListItemDefaults.shape(VireoCardShape),
                                     border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                                )
+                            }
+                        }
+                        if (usbOnly) {
+                            // Android exposes no reliable mapping between an SD/USB volume and its host device.
+                            val bulkDevices = devices.filter { it.bulkStorage() != null }
+                            items(bulkDevices, key = { "host:" + it.deviceName }) { device ->
+                                ListItem(
+                                    selected = false,
+                                    onClick = { directDevice = device },
+                                    leadingContent = { ExplorerIcon(R.drawable.symbol_usb) },
+                                    headlineContent = { Text(stringResource(R.string.usb_direct) + " · " + device.deviceId) },
+                                    supportingContent = { Text(stringResource(R.string.usb_direct_hint)) }
+                                )
+                            }
+                            val recentFolders = settings.recent.filter { value ->
+                                val uri = value.toUri()
+                                mountedUsb.any { drive ->
+                                    when (uri.scheme) {
+                                        "file" -> drive.readable && uri.path?.let(drive.location::containsFile) == true &&
+                                            uri.path != drive.directory?.absolutePath
+                                        "content" -> uri.authority == "com.android.externalstorage.documents" &&
+                                            DocumentsContract.isTreeUri(uri) &&
+                                            drive.location.containsDocumentId(DocumentsContract.getTreeDocumentId(uri)) &&
+                                            authorizedFolders.any { DocumentsContract.getTreeDocumentId(it) == DocumentsContract.getTreeDocumentId(uri) }
+                                        else -> false
+                                    }
+                                }
+                            }.distinct().take(5)
+                            items(recentFolders, key = { "usb-recent:$it" }) { value ->
+                                ListItem(
+                                    selected = false,
+                                    onClick = { openSavedFolder(value) },
+                                    headlineContent = { Text(stringResource(R.string.explorer_recent)) },
+                                    supportingContent = { Text(value.toUri().lastPathSegment.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
+                            items(snapshot?.recent.orEmpty(), key = { "offline:" + it.uuid }) { drive ->
+                                ListItem(
+                                    selected = false,
+                                    onClick = { volumeRefresh++ },
+                                    headlineContent = { Text(drive.label + " · " + drive.uuid) },
+                                    supportingContent = { Text(stringResource(R.string.usb_reconnect)) }
                                 )
                             }
                         }

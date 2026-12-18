@@ -397,4 +397,18 @@
     <string name="support_scan">Escanea con el móvil</string>
     <string name="support_no_browser">Sin navegador disponible. Escanea con el móvil.</string>
     <string name="support_optional">El aporte es voluntario. ¡Gracias!</string>
+    <string name="usb_direct">Leer USB directamente</string>
+    <string name="usb_direct_hint">FAT32, exFAT y NTFS básico en modo de solo lectura. Elige un archivo para copiarlo a Descargas.</string>
+    <string name="usb_allow">Permitir acceso USB</string>
+    <string name="usb_denied">Se denegó el acceso USB. Puedes reintentar o elegir una carpeta.</string>
+    <string name="usb_busy">Android u otra aplicación está usando la unidad. Ábrela desde Añadir carpeta.</string>
+    <string name="usb_read_failed">No se pudo leer la unidad. Revisa la conexión o prueba Añadir carpeta.</string>
+    <string name="usb_copy">Copiar a Descargas</string>
+    <string name="usb_copy_failed">No se pudo verificar la copia. Revisa la unidad y el espacio disponible.</string>
+    <string name="usb_provider">Elige una carpeta con un proveedor de Android compatible.</string>
+    <string name="usb_empty">No se encontraron archivos en esta carpeta.</string>
+    <string name="usb_legacy_write">Permite el acceso al almacenamiento compartido en Archivos para guardar descargas.</string>
+    <string name="usb_reconnect">Unidad reciente. Vuelve a conectarla y pulsa para actualizar.</string>
+    <string name="usb_verifying">Verificando la copia…</string>
+    <string name="usb_unknown">Formato desconocido</string>
 </resources>

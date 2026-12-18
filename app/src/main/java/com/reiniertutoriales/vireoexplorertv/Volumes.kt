@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbManager
+import android.hardware.usb.UsbDevice
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -70,13 +71,14 @@ internal fun primaryDirectStorageDir(): File? {
 
 internal data class VolumeSnapshot(
     val volumes: List<VolumeInfo>,
-    val massStorageAttached: Boolean,
+    val devices: List<UsbDevice>,
+    val recent: List<RecentDrive>,
     val failed: Boolean
 )
 
-private fun hasUsbStorage(context: Context): Boolean {
-    val usb = context.getSystemService(UsbManager::class.java) ?: return false
-    return usb.deviceList.values.any { device ->
+private fun usbStorage(context: Context): List<UsbDevice> {
+    val usb = context.getSystemService(UsbManager::class.java) ?: return emptyList()
+    return usb.deviceList.values.filter { device ->
         device.deviceClass == UsbConstants.USB_CLASS_MASS_STORAGE ||
             (0 until device.interfaceCount).any {
                 device.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_MASS_STORAGE
@@ -186,11 +188,21 @@ internal fun observeVolumes(context: Context): Flow<VolumeSnapshot> {
         notify()
         awaitClose { listeners.forEach { unregister -> unregister() } }
     }.conflate().map {
-        val attached = try { hasUsbStorage(context) } catch (_: RuntimeException) { false }
+        val devices = try { usbStorage(context) } catch (_: RuntimeException) { emptyList() }
         try {
-            VolumeSnapshot(readVolumes(context, checkNotNull(manager)), attached, false)
+            val current = readVolumes(context, checkNotNull(manager))
+            val recent = if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    manager.recentStorageVolumes.mapNotNull { volume ->
+                        val uuid = volume.uuid ?: return@mapNotNull null
+                        if (!isPortableVolume(volume.isPrimary, volume.isRemovable, volume.isEmulated)) null
+                        else RecentDrive(uuid, volume.getDescription(context))
+                    }
+                } catch (_: RuntimeException) { emptyList() }
+            } else emptyList()
+            VolumeSnapshot(current, devices, disconnectedDrives(recent, current.mapNotNull { it.volume.uuid }), false)
         } catch (_: RuntimeException) {
-            VolumeSnapshot(emptyList(), attached, true)
+            VolumeSnapshot(emptyList(), devices, emptyList(), true)
         }
     }.flowOn(Dispatchers.IO)
 }

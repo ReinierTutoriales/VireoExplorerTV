@@ -44,3 +44,10 @@ internal fun legacyVolumeRoot(files: File, packageName: String): File? {
     if (!files.path.endsWith(suffix)) return null
     return files.path.removeSuffix(suffix).takeIf { it.isNotBlank() }?.let(::File)
 }
+
+internal data class RecentDrive(val uuid: String, val label: String)
+
+internal fun disconnectedDrives(recent: List<RecentDrive>, present: List<String>): List<RecentDrive> {
+    val known = present.mapTo(mutableSetOf()) { it.lowercase() }
+    return recent.filter { it.uuid.isNotBlank() && known.add(it.uuid.lowercase()) }.take(12)
+}

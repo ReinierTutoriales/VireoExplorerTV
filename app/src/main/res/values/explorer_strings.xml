@@ -393,4 +393,18 @@
     <string name="support_scan">Scan with your phone</string>
     <string name="support_no_browser">No browser available. Scan with your phone.</string>
     <string name="support_optional">Contributions are optional. Thank you!</string>
+    <string name="usb_direct">Read USB directly</string>
+    <string name="usb_direct_hint">Read-only FAT32, exFAT and basic NTFS. Choose a file to copy it to Downloads.</string>
+    <string name="usb_allow">Allow USB access</string>
+    <string name="usb_denied">USB access was denied. You can try again or choose a folder.</string>
+    <string name="usb_busy">Android or another app is using the drive. Open it through Add folder.</string>
+    <string name="usb_read_failed">Could not read this drive. Check the connection or try Add folder.</string>
+    <string name="usb_copy">Copy to Downloads</string>
+    <string name="usb_copy_failed">Could not verify the copy. Check the drive and available space.</string>
+    <string name="usb_provider">Choose a folder using a compatible Android provider.</string>
+    <string name="usb_empty">No files found in this folder.</string>
+    <string name="usb_legacy_write">Allow shared storage access in Files to save downloads.</string>
+    <string name="usb_reconnect">Recently used drive. Reconnect it and select to refresh.</string>
+    <string name="usb_verifying">Verifying the copy…</string>
+    <string name="usb_unknown">Unknown format</string>
 </resources>

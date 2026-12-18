@@ -4,6 +4,7 @@
 <!-- Playback is foreground-only and keeps the visible view awake. -->
 <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove"/>
 <uses-feature android:name="android.software.leanback" android:required="true"/>
+<uses-feature android:name="android.hardware.usb.host" android:required="false"/>
 <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
 <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
 <!-- Media duplicate review reads MediaStore: READ_EXTERNAL_STORAGE up to API 32, granular media reads from API 33. -->

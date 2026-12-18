@@ -32,3 +32,7 @@ adb shell appops set --uid com.reiniertutoriales.vireoexplorertv MANAGE_EXTERNAL
 ```
 
 Sources: [Android 11 storage changes](https://developer.android.com/about/versions/11/privacy/storage), [all-files access](https://developer.android.com/training/data-storage/manage-all-files), [SAF grants](https://developer.android.com/training/data-storage/shared/documents-files), [secure file sharing](https://developer.android.com/training/secure-file-sharing), [local network permissions](https://developer.android.com/privacy-and-security/local-network-permission).
+
+## Optional USB host access
+
+The USB host feature is optional. Direct reads require a device-specific Android USB grant. The app requests it on selection and checks the current device and grant again before each read session. Android releases this permission when the device disconnects. The reader never forces an interface away from the system. The Downloads destination uses MediaStore on API 29+ and the existing shared storage write permission on older systems.
