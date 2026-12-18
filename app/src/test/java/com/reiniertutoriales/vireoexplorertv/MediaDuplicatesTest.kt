@@ -25,6 +25,22 @@ class MediaDuplicatesTest {
     }
 
     @Test
+    fun selectedVisualMediaDoesNotGrantFullLibraryAccess() {
+        val selected = "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+        val audio = "android.permission.READ_MEDIA_AUDIO"
+        assertArrayEquals(mediaReadPermissions(33) + selected, mediaReadPermissions(34))
+        assertEquals(false, mediaAccess(33, false) { it == selected }.any)
+        val partial = mediaAccess(34, false) { it == selected }
+        assertEquals(true, partial.any)
+        assertEquals(false, partial.full)
+        assertEquals(MediaAccess(false, false, false, true), partial)
+        assertEquals(MediaAccess(false, false, true, true), mediaAccess(35, false) { it == selected || it == audio })
+        assertEquals(MediaAccess(true, true, true, false), mediaAccess(34, false) { true })
+        assertEquals(true, mediaAccess(30, true) { false }.full)
+        assertEquals(false, mediaAccess(29, false) { it.endsWith("READ_EXTERNAL_STORAGE") }.any)
+    }
+
+    @Test
     fun deletionRequiresUnchangedSurvivorAndSelectedCopies() = kotlinx.coroutines.runBlocking {
         val files = listOf(1, 2, 3)
         val checked = mutableListOf<Int>()

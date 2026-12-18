@@ -280,9 +280,9 @@ private fun ExplorerTile(
 internal fun ExplorerOption(
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     leadingIcon: (@Composable () -> Unit)? = null,
-    modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme

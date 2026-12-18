@@ -29,6 +29,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.tv.material3.Icon
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.MaterialTheme
@@ -58,32 +60,41 @@ internal data class MediaDuplicateGroup(val size: Long, val files: List<MediaFil
 }
 
 internal fun mediaReadPermissions(sdk: Int): Array<String> = when {
+    sdk >= 34 -> mediaReadPermissions(33) + Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
     sdk >= 33 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
     sdk >= 30 -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
     else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
 }
 
-internal fun hasMediaAccess(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()) return true
-    val permissions = mediaReadPermissions(Build.VERSION.SDK_INT)
-    fun granted(permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
-    return if (Build.VERSION.SDK_INT >= 33) permissions.any(::granted) else permissions.all(::granted)
+internal data class MediaAccess(val images: Boolean, val videos: Boolean, val audio: Boolean, val selectedOnly: Boolean) {
+    val any get() = images || videos || audio || selectedOnly
+    val full get() = images && videos && audio
 }
+
+internal fun mediaAccess(sdk: Int, allFiles: Boolean, granted: (String) -> Boolean): MediaAccess {
+    if (sdk < 33 || allFiles) {
+        val allowed = allFiles || mediaReadPermissions(sdk).all(granted)
+        return MediaAccess(allowed, allowed, allowed, false)
+    }
+    val images = granted(Manifest.permission.READ_MEDIA_IMAGES)
+    val videos = granted(Manifest.permission.READ_MEDIA_VIDEO)
+    val selected = sdk >= 34 && (!images || !videos) && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+    return MediaAccess(images, videos, granted(Manifest.permission.READ_MEDIA_AUDIO), selected)
+}
+
+private fun mediaAccess(context: Context): MediaAccess = mediaAccess(
+    Build.VERSION.SDK_INT, Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager()
+) { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
 
 // Candidates share an exact size; only groups that still have two or more members are returned.
 internal fun <K, T> groupsOfTwoOrMore(items: List<T>, key: (T) -> K): List<List<T>> =
     items.groupBy(key).values.filter { it.size > 1 }
 
-private fun collections(context: Context): List<Uri> {
-    if (Build.VERSION.SDK_INT < 33 || Environment.isExternalStorageManager()) {
-        return listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
-    }
-    return mediaReadPermissions(Build.VERSION.SDK_INT).zip(listOf(
-        MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
-    )).filter { ContextCompat.checkSelfPermission(context, it.first) == PackageManager.PERMISSION_GRANTED }
-        .map { it.second }
+private fun collections(access: MediaAccess, includeSelected: Boolean = true): List<Uri> = buildList {
+    val selected = includeSelected && access.selectedOnly
+    if (access.images || selected) add(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+    if (access.videos || selected) add(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
+    if (access.audio) add(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
 }
 
 @Suppress("DEPRECATION") // DATA is the only folder column before API 29.
@@ -94,7 +105,7 @@ private suspend fun queryMedia(context: Context): List<MediaFile> {
         MediaStore.MediaColumns.DATE_MODIFIED, folderColumn
     )
     val result = ArrayList<MediaFile>()
-    for (collection in collections(context)) {
+    for (collection in collections(mediaAccess(context))) {
         coroutineContext.ensureActive()
         checkNotNull(context.contentResolver.query(collection, projection, "${MediaStore.MediaColumns.SIZE} > 0", null, null)).use { c ->
             val id = c.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
@@ -199,10 +210,12 @@ private suspend fun verifySelection(context: Context, groups: List<MediaDuplicat
 }
 
 private fun removed(context: Context, file: MediaFile): Boolean = try {
-    hasMediaAccess(context) && collections(context).any { file.uri.toString().substringBeforeLast('/') == it.toString() } &&
+    // A missing row under partial access may simply have been deselected.
+    val collection = file.uri.toString().substringBeforeLast('/')
+    collections(mediaAccess(context), includeSelected = false).any { it.toString() == collection } &&
         context.contentResolver.query(
-        file.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null
-    )?.use { !it.moveToFirst() } == true
+            file.uri, arrayOf(MediaStore.MediaColumns._ID), null, null, null
+        )?.use { !it.moveToFirst() } == true
 } catch (_: Exception) {
     false
 }
@@ -215,7 +228,8 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
     val resources = LocalResources.current
     val colors = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    var granted by remember { mutableStateOf(hasMediaAccess(context)) }
+    var access by remember { mutableStateOf(mediaAccess(context)) }
+    val granted = access.any
     var revision by remember { mutableIntStateOf(0) }
     var groups by remember { mutableStateOf<List<MediaDuplicateGroup>?>(null) }
     var progress by remember { mutableStateOf(MediaScanProgress(0L, 0L)) }
@@ -227,9 +241,22 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
     val primaryFocus = remember { FocusRequester() }
     BackHandler { if (!deleting) onClose() }
 
+    fun refreshAccess() {
+        val current = mediaAccess(context)
+        if (current != access || current.selectedOnly) {
+            confirm = false
+            groups = null
+            selected = emptySet()
+            unreadable = 0
+            access = current
+            revision++
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (!deleting) refreshAccess()
+    }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        granted = hasMediaAccess(context)
-        if (granted) revision++
+        refreshAccess()
     }
     val failedMessage = stringResource(R.string.media_duplicates_failed)
     var pending by remember { mutableStateOf<List<MediaFile>>(emptyList()) }
@@ -240,7 +267,7 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
             if (verified.size == files.size) R.string.media_duplicates_deleted else R.string.media_duplicates_partial,
             Formatter.formatFileSize(context, verified.sumOf { it.size })
         )
-        granted = hasMediaAccess(context)
+        access = mediaAccess(context)
         groups = null
         revision++
     }
@@ -341,7 +368,17 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
                 onClick = onClose,
                 modifier = if (!granted || current == null || current.isEmpty()) Modifier.focusRequester(primaryFocus) else Modifier
             )
-            Text(stringResource(R.string.media_duplicates_title), style = MaterialTheme.typography.headlineMedium, color = colors.primary)
+            Text(
+                stringResource(R.string.media_duplicates_title), Modifier.weight(1f),
+                style = MaterialTheme.typography.headlineMedium, color = colors.primary
+            )
+            if (granted && !access.full) {
+                VireoOutlinedButton(
+                    text = stringResource(R.string.media_duplicates_access),
+                    enabled = !deleting,
+                    onClick = { permissionLauncher.launch(mediaReadPermissions(Build.VERSION.SDK_INT)) }
+                )
+            }
         }
         notice?.let { Text(it, color = colors.primary, style = MaterialTheme.typography.bodyLarge) }
         if (unreadable > 0) Text(stringResource(R.string.media_duplicates_unreadable, unreadable))

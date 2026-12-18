@@ -358,6 +358,7 @@
     <string name="media_duplicates_title">Duplicate photos, videos and music</string>
     <string name="media_duplicates_subtitle">Finds identical copies by content using Android\'s media library. Works without all-files access.</string>
     <string name="media_duplicates_permission">To compare your photos, videos and music, allow access to them. Files are only read on this TV.</string>
+    <string name="media_duplicates_access">Change access</string>
     <string name="media_duplicates_allow">Allow access to media</string>
     <string name="media_duplicates_scanning">Comparing contents… %1$d%%</string>
     <string name="media_duplicates_none">No duplicates found in accessible media.</string>

@@ -362,6 +362,7 @@
     <string name="media_duplicates_title">Fotos, vídeos y música duplicados</string>
     <string name="media_duplicates_subtitle">Busca copias idénticas por contenido con la biblioteca multimedia de Android. Funciona sin acceso a todos los archivos.</string>
     <string name="media_duplicates_permission">Para comparar tus fotos, vídeos y música, permite el acceso a ellos. Los archivos solo se leen en esta TV.</string>
+    <string name="media_duplicates_access">Cambiar acceso</string>
     <string name="media_duplicates_allow">Permitir acceso a multimedia</string>
     <string name="media_duplicates_scanning">Comparando contenido… %1$d%%</string>
     <string name="media_duplicates_none">Sin duplicados en los archivos multimedia accesibles.</string>

@@ -68,4 +68,3 @@ internal suspend fun requestMovieMode(view: View, surface: Surface, fps: Float, 
         manager.unregisterDisplayListener(listener)
     }
 }
-
