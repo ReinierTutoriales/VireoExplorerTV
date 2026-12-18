@@ -352,4 +352,11 @@
     <string name="player_matching_refresh">Ajustando la frecuencia de la TV…</string>
     <string name="player_stat_dropped">Fotogramas perdidos: %1$d</string>
     <string name="player_stat_frame_rate">Vídeo %1$s fps · Pantalla %2$s Hz</string>
+    <string name="cleaner_system_cache_title">Liberar caché de apps (sistema)</string>
+    <string name="cleaner_system_cache_subtitle">Android puede liberar unos %1$s de caché de apps.</string>
+    <string name="cleaner_system_cache_settings">Abre el gestor de almacenamiento de Android para liberar espacio.</string>
+    <string name="cleaner_system_cache_running">Liberando datos en caché…</string>
+    <string name="cleaner_system_cache_confirm">Android borrará los archivos en caché de todas las apps para liberar espacio. Las apps conservan sus datos y ajustes; puede que la primera vez tarden más en abrir y vuelvan a descargar miniaturas.</string>
+    <string name="cleaner_system_cache_freed">Android liberó %1$s de datos en caché.</string>
+    <string name="cleaner_system_cache_nothing">Android no encontró datos en caché que liberar ahora.</string>
 </resources>

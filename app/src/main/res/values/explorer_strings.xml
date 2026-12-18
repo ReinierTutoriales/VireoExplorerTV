@@ -348,4 +348,11 @@
     <string name="player_matching_refresh">Adjusting the TV refresh rate…</string>
     <string name="player_stat_dropped">Dropped frames: %1$d</string>
     <string name="player_stat_frame_rate">Video %1$s fps · Display %2$s Hz</string>
+    <string name="cleaner_system_cache_title">Free app caches (system)</string>
+    <string name="cleaner_system_cache_subtitle">About %1$s of app caches can be freed by Android.</string>
+    <string name="cleaner_system_cache_settings">Opens Android's storage manager to free space.</string>
+    <string name="cleaner_system_cache_running">Freeing cached data…</string>
+    <string name="cleaner_system_cache_confirm">Android will delete cached files of all apps to free space. Apps keep their data and settings; they may start slower the first time and download thumbnails again.</string>
+    <string name="cleaner_system_cache_freed">Android freed %1$s of cached data.</string>
+    <string name="cleaner_system_cache_nothing">Android found no cached data to free right now.</string>
 </resources>
