@@ -179,6 +179,7 @@ internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
 // blocks of the negotiated read size (up to SmbConfig's 1 MiB default) and keeps the next READ in
 // flight. A seek reopens the DataSource at the new position; skip() before the first read only
 // moves the stream offset without network I/O.
+@UnstableApi
 internal class SmbRangeReader(private val stream: java.io.InputStream, private var remaining: Long) : Closeable {
     fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
