@@ -2,6 +2,8 @@ package com.reiniertutoriales.vireoexplorertv
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
@@ -36,7 +38,7 @@ internal fun ExplorerNavigation(
         focusedSelectedContainerColor = colors.inverseSurface,
         focusedSelectedContentColor = colors.inverseOnSurface
     )
-    NavigationDrawer(
+    ModalNavigationDrawer(
         drawerState = rememberDrawerState(DrawerValue.Closed),
         drawerContent = { drawerValue ->
             Column(
@@ -66,6 +68,9 @@ internal fun ExplorerNavigation(
                 }
             }
         },
-        content = content
+        content = {
+            // Reserve only the closed rail. Opening the drawer must not reflow a focused grid.
+            Box(Modifier.fillMaxSize().padding(start = 80.dp)) { content() }
+        }
     )
 }

@@ -4,9 +4,15 @@
 <!-- Playback is foreground-only and keeps the visible view awake. -->
 <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove"/>
 <uses-feature android:name="android.software.leanback" android:required="true"/>
+<uses-feature android:name="android.hardware.usb.host" android:required="false"/>
 <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
 <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
-<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+<!-- Media duplicate review reads MediaStore: READ_EXTERNAL_STORAGE up to API 32, granular media reads from API 33. -->
+<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+<uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
 <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
 <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -14,7 +20,7 @@
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent>
         <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
     </queries>
-    <application android:label="VireoExplorerTV" android:icon="@drawable/vireo_launcher" android:theme="@style/Theme.VireoExplorerTV" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:banner="@drawable/banner" android:requestLegacyExternalStorage="true">
+    <application android:label="VireoExplorerTV" android:icon="@mipmap/vireo_launcher" android:theme="@style/Theme.VireoExplorerTV" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:banner="@mipmap/banner" android:requestLegacyExternalStorage="true">
 <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LEANBACK_LAUNCHER"/></intent-filter></activity>
     <provider
         android:name=".ExternalFileProvider"

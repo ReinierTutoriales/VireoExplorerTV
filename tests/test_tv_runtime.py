@@ -1,4 +1,5 @@
 from pathlib import Path
+import base64
 import subprocess
 import unittest
 from xml.etree import ElementTree as ET
@@ -7,6 +8,21 @@ from tv_runtime import Tv, cleanup_review, initial_install, return_from_local_co
 
 
 class SetupTests(unittest.TestCase):
+    def test_only_api24_configupdater_is_dismissed_once(self):
+        def hierarchy(title):
+            xml = f'<root><node text="{title}"/><node text="Close app"/><node text="Send feedback"/></root>'
+            return "INSTRUMENTATION_RESULT: hierarchy=" + base64.b64encode(xml.encode()).decode() + "\nINSTRUMENTATION_CODE: -1"
+
+        tv = Tv("emulator-5554")
+        updater = hierarchy("ConfigUpdater has stopped")
+        crash = hierarchy("VireoExplorerTV has stopped")
+        with patch.object(tv, "adb", side_effect=[updater, "24", updater, crash, updater, "30"]), \
+                patch.object(tv, "key") as key, patch("tv_runtime.time.sleep"):
+            self.assertEqual(tv.tree()[0].get("text"), "ConfigUpdater has stopped")
+            self.assertEqual(tv.tree()[0].get("text"), "VireoExplorerTV has stopped")
+            self.assertEqual(tv.tree()[0].get("text"), "ConfigUpdater has stopped")
+            key.assert_called_once_with("BACK")
+
     def test_readiness_requires_package_manager_and_two_good_probes(self):
         tv = Tv("emulator-5554")
         responses = ["device", "1", "", "device", "1", "package:/system/framework/framework-res.apk",
@@ -116,8 +132,13 @@ class SetupTests(unittest.TestCase):
             return completed
 
         tv.find.side_effect = find
-        cleanup_review(tv)
+        cleanup_review(tv, Path("evidence"))
 
+        tv.text.assert_any_call("Applications", focused=True)
+        tv.select.assert_any_call("Cleanup", strict=True)
+        tv.text.assert_any_call("Duplicate photos, videos and music", focused=True)
+        self.assertEqual(tv.text.call_args_list.count(call("Cleanup", focused=True)), 2)
+        self.assertEqual(tv.text.call_args_list.count(call("Scan storage & clean files", focused=True)), 2)
         self.assertEqual(tv.text.call_args_list.count(call("Cancel", focused=True)), 3)
         self.assertEqual(tv.text.call_args_list.count(call("Delete", focused=True)), 2)
         self.assertEqual(tv.key.call_args_list.count(call("DPAD_RIGHT")), 2)

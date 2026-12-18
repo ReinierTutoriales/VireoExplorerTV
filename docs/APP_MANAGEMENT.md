@@ -1,2 +1,10 @@
 # Application and system storage management
 Use PackageManager with scoped package visibility for TV/mobile launchable applications; do not claim complete inventory. Open official application details and system storage settings for cache/data clearing, uninstall, disable and permission management where supported. Evaluate QUERY_ALL_PACKAGES only if core functionality and distribution policy justify it; usage access for StorageStatsManager is optional and explicit. No root, accessibility automation, hidden APIs, forced process killing or private cache bypass. Own cache cleanup must exclude active files; accessible temporary files, incomplete downloads, APK installers, empty folders and potential residues are review candidates, never automatically junk. Show actual bytes, scope, risk, consent and failures. Protect system files and personal data; verify deletion and distinguish cache from app data. APK installation via system consent only. Test visibility, unavailable settings, revoked access and system apps.
+
+## System cache release (2026-12-18)
+On API 30+ with all-files access, Android asks for consent via ACTION_CLEAR_APP_CACHE for external app caches. The status comes from the activity result. Other devices use storage management (API 25+) or settings. Allocation requests and free-space differences cannot establish how much cache was removed. Inactive Vireo cache has its own confirmed action.
+https://developer.android.com/reference/android/os/storage/StorageManager
+
+## Media duplicates
+Scan granted media categories, group by size and SHA-256, then rehash selected files and a retained copy before requesting deletion. API 30+ uses MediaStore consent. Older releases require legacy write access. Review at most 2000 targets per request. Report logical sizes of entries confirmed absent from MediaStore. Changes during the Android confirmation dialog remain possible.
+https://developer.android.com/reference/android/provider/MediaStore#createDeleteRequest(android.content.ContentResolver,%20java.util.Collection)

@@ -7,7 +7,9 @@ Verified against the app manifest and Android platform documentation on 2026-11-
 | `INTERNET` | SMB connections and streaming across APIs 24–37+. |
 | `ACCESS_LOCAL_NETWORK` | API 37 and newer (`targetSdk = 37`). Requested for manual LAN access or broad discovery. SMB profiles saved via the system `NsdManager` picker (`_smb._tcp`) keep their per-service authorization: the app checks it before resolving, and if it is missing, reopens the picker filtered to the saved service. This flow never asks for broad LAN permission. Below API 37, LAN access is governed by `INTERNET`. |
 | `MANAGE_EXTERNAL_STORAGE` | API 30 and newer. Optional direct access to shared internal storage and mounted USB. Other apps' private directories remain restricted. |
-| `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` | APIs 24–29. Legacy runtime permissions for direct shared storage. The manifest caps both at API 29 and requests legacy storage for Android 10. |
+| `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` | APIs 24–29: legacy runtime permissions for direct shared storage; legacy storage is requested for Android 10. `READ_EXTERNAL_STORAGE` extends to API 32 only so the Cleaner can read MediaStore for duplicate media. `WRITE_EXTERNAL_STORAGE` stays capped at 29. |
+| `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_AUDIO` | API 33 and newer. Requested in context from "Duplicate photos, videos and music". They let that screen compare indexed media without all-files access. Deletion on API 30+ uses `MediaStore.createDeleteRequest`, which shows the system consent dialog. |
+| `READ_MEDIA_VISUAL_USER_SELECTED` | On Android 14 and newer, users can [choose specific photos and videos](https://developer.android.com/about/versions/14/changes/partial-photo-video-access) and change that selection from duplicate review. The app refreshes partial results on resume. A hidden item alone cannot confirm deletion. |
 | `PACKAGE_USAGE_STATS` | Optional access granted in system settings for app usage and available storage statistics. |
 | `REQUEST_INSTALL_PACKAGES` | Allows user-mediated APK installation. On API 26 and newer, Android separately checks whether this app may request installs from unknown sources. |
 | `WAKE_LOCK` | Removed from the merged manifest. Foreground playback uses the window's screen-on behavior. |
@@ -30,3 +32,7 @@ adb shell appops set --uid com.reiniertutoriales.vireoexplorertv MANAGE_EXTERNAL
 ```
 
 Sources: [Android 11 storage changes](https://developer.android.com/about/versions/11/privacy/storage), [all-files access](https://developer.android.com/training/data-storage/manage-all-files), [SAF grants](https://developer.android.com/training/data-storage/shared/documents-files), [secure file sharing](https://developer.android.com/training/secure-file-sharing), [local network permissions](https://developer.android.com/privacy-and-security/local-network-permission).
+
+## Optional USB host access
+
+The USB host feature is optional. Direct reads require a device-specific Android USB grant. The app requests it on selection and checks the current device and grant again before each read session. Android releases this permission when the device disconnects. The reader never forces an interface away from the system. The Downloads destination uses MediaStore on API 29+ and the existing shared storage write permission on older systems.

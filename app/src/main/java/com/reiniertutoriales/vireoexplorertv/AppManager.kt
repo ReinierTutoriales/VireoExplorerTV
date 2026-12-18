@@ -10,6 +10,8 @@ import android.provider.Settings
 import android.text.format.DateFormat
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -63,6 +65,8 @@ internal fun AppManager(
     var ownCacheBytes by remember { mutableLongStateOf(0L) }
     var cleaningOwnCache by remember { mutableStateOf(false) }
     var confirmCacheCleanup by remember { mutableStateOf(false) }
+    var mediaDuplicatesOpen by rememberSaveable { mutableStateOf(false) }
+    var releasingSystemCache by remember { mutableStateOf(false) }
     var applicationsPage by rememberSaveable { mutableStateOf(true) }
     var chosenApp by remember { mutableStateOf<InstalledApp?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -90,11 +94,14 @@ internal fun AppManager(
         catch (_: Exception) { error = "System action unavailable on this TV" }
     }
 
-    val primaryFocus = remember { FocusRequester() }
-    LaunchedEffect(applicationsPage, loading, showSystem) {
-        if (!applicationsPage || !loading) primaryFocus.requestFocus()
+    if (mediaDuplicatesOpen) {
+        MediaDuplicates(onClose = { mediaDuplicatesOpen = false; revision++ })
+        return
     }
     BackHandler(onBack = onClose)
+    // The selected tab stays composed even when the first app is off screen.
+    val primaryFocus = remember { FocusRequester() }
+    LaunchedEffect(applicationsPage) { primaryFocus.requestFocus() }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         statsJob?.cancel()
@@ -158,6 +165,26 @@ internal fun AppManager(
     val restingBorder = Border(BorderStroke(1.dp, colors.borderVariant), shape = VireoCardShape)
     val focusBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
     val cacheCleanupFailed = stringResource(R.string.cleaner_cache_failed)
+    fun manageStorage() {
+        if (Build.VERSION.SDK_INT >= 25) {
+            try {
+                context.startActivity(Intent(android.os.storage.StorageManager.ACTION_MANAGE_STORAGE))
+                return
+            } catch (_: android.content.ActivityNotFoundException) {
+                // TV builds may omit the storage manager.
+            } catch (_: SecurityException) {
+                // Some vendors restrict this activity to system apps.
+            }
+        }
+        open(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS))
+    }
+
+    val externalCacheLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        releasingSystemCache = false
+        notice = resources.getString(cacheResultMessage(result.resultCode))
+        revision++
+    }
+    val canClear = remember(revision) { canClearExternalAppCaches() }
     if (confirmCacheCleanup) {
         TvConfirmDialog(
             title = stringResource(R.string.cleaner_own_cache_title),
@@ -168,7 +195,7 @@ internal fun AppManager(
                 scope.launch {
                     try {
                         val outcome = cleanOwnInactiveCache(context)
-                        ownCacheBytes = measureOwnInactiveCache(context)
+                        revision++
                         val deletedSize = Formatter.formatFileSize(context, outcome.logicalBytes)
                         notice = if (outcome.failures == 0) resources.getString(R.string.cleaner_own_cache_freed, deletedSize)
                         else resources.getQuantityString(
@@ -232,6 +259,7 @@ internal fun AppManager(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ExplorerOption(
+                    modifier = if (applicationsPage) Modifier.focusRequester(primaryFocus) else Modifier,
                     selected = applicationsPage,
                     onClick = { applicationsPage = true },
                     leadingIcon = { ExplorerIcon(R.drawable.symbol_android) }
@@ -239,6 +267,7 @@ internal fun AppManager(
                     Text(stringResource(R.string.manager_applications))
                 }
                 ExplorerOption(
+                    modifier = if (!applicationsPage) Modifier.focusRequester(primaryFocus) else Modifier,
                     selected = !applicationsPage,
                     onClick = { applicationsPage = false },
                     leadingIcon = { ExplorerIcon(R.drawable.symbol_cleaning_services) }
@@ -332,7 +361,7 @@ internal fun AppManager(
                                     if (directInternalUri != null) onAnalyze(directInternalUri)
                                     else onRequestStorageAccess()
                                 },
-                                modifier = Modifier.fillMaxWidth().focusRequester(primaryFocus),
+                                modifier = Modifier.fillMaxWidth(),
                                 shape = CardDefaults.shape(VireoCardShape),
                                 colors = CardDefaults.colors(
                                     containerColor = colors.surface,
@@ -357,6 +386,77 @@ internal fun AppManager(
                                     }
                                 }
                             }
+                        }
+
+                        item {
+                            ListItem(
+                                selected = false,
+                                onClick = { mediaDuplicatesOpen = true },
+                                leadingContent = {
+                                    Box(Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
+                                        ExplorerIcon(R.drawable.symbol_content_copy)
+                                    }
+                                },
+                                headlineContent = { Text(stringResource(R.string.media_duplicates_title)) },
+                                supportingContent = {
+                                    Text(stringResource(R.string.media_duplicates_subtitle), color = colors.onSurfaceVariant)
+                                },
+                                shape = ListItemDefaults.shape(VireoCardShape),
+                                colors = ListItemDefaults.colors(
+                                    containerColor = colors.surface,
+                                    contentColor = colors.onSurface,
+                                    focusedContainerColor = colors.surfaceVariant,
+                                    focusedContentColor = colors.onSurface
+                                ),
+                                border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                            )
+                        }
+
+                        item {
+                            ListItem(
+                                selected = false,
+                                enabled = !releasingSystemCache,
+                                onClick = {
+                                    notice = null
+                                    if (Build.VERSION.SDK_INT >= 30 && canClearExternalAppCaches()) {
+                                        try {
+                                            releasingSystemCache = true
+                                            externalCacheLauncher.launch(Intent(android.os.storage.StorageManager.ACTION_CLEAR_APP_CACHE))
+                                        } catch (_: Exception) {
+                                            releasingSystemCache = false
+                                            manageStorage()
+                                        }
+                                    } else manageStorage()
+                                },
+                                leadingContent = {
+                                    Box(Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
+                                        ExplorerIcon(R.drawable.symbol_cleaning_services)
+                                    }
+                                },
+                                headlineContent = { Text(stringResource(R.string.cleaner_system_cache_title)) },
+                                supportingContent = {
+                                    Text(
+                                        when {
+                                            releasingSystemCache -> stringResource(R.string.cleaner_system_cache_running)
+                                            canClear -> stringResource(R.string.cleaner_system_cache_subtitle)
+                                            else -> stringResource(R.string.cleaner_system_cache_settings)
+                                        },
+                                        color = colors.onSurfaceVariant
+                                    )
+                                },
+                                trailingContent = {
+                                    Text(stringResource(if (canClear) R.string.cleaner_own_cache_clean else R.string.cleaner_system_manage),
+                                        color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                                },
+                                shape = ListItemDefaults.shape(VireoCardShape),
+                                colors = ListItemDefaults.colors(
+                                    containerColor = colors.surface,
+                                    contentColor = colors.onSurface,
+                                    focusedContainerColor = colors.surfaceVariant,
+                                    focusedContentColor = colors.onSurface
+                                ),
+                                border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                            )
                         }
 
                         item {
@@ -502,7 +602,6 @@ internal fun AppManager(
                         if (!loading && visibleApps.isEmpty()) {
                             item {
                                 OutlinedButton(
-                                    modifier = Modifier.focusRequester(primaryFocus),
                                     onClick = { showSystem = !showSystem }
                                 ) {
                                     Text(stringResource(R.string.cleaner_show_system))
@@ -517,9 +616,6 @@ internal fun AppManager(
                             ListItem(
                                 selected = false,
                                 onClick = { chosenApp = app },
-                                modifier = Modifier.then(
-                                    if (app == visibleApps.firstOrNull()) Modifier.focusRequester(primaryFocus) else Modifier
-                                ),
                                 leadingContent = { InstalledAppIcon(app.pkg, revision) },
                                 headlineContent = {
                                     Text(app.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)

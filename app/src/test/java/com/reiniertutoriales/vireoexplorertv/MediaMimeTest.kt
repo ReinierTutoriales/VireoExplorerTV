@@ -9,6 +9,16 @@ class MediaMimeTest {
         assertEquals("audio/mp4", mediaMime("track.mp4", "audio/mp4"))
         assertEquals("application/zip", mediaMime("archive.zip", "application/zip"))
     }
+    @Test fun portableFilesUseContainerSpecificTypes() {
+        assertEquals("audio/aac", inferFileMime("recording.AAC"))
+        assertEquals("audio/x-matroska", inferFileMime("album.MKA"))
+        assertEquals("audio/*", mediaMime("book.m4b", "application/octet-stream"))
+        assertEquals("video/*", mediaMime("camera.3GPP"))
+        assertEquals("video/mp2t", inferFileMime("broadcast.M2T"))
+        assertEquals("image/heif", inferFileMime("photo.heif"))
+        assertEquals("application/pdf", externalFileMime("renamed.bin", "Application/PDF; charset=utf-8"))
+    }
+
     @Test fun inferredMimeTypes() {
         assertEquals("video/x-matroska", inferFileMime("Film.MKV"))
         assertEquals("audio/flac", inferFileMime("Song.flac"))

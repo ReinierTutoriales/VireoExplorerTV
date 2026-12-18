@@ -98,6 +98,7 @@ class Tv:
     def tree(self):
         # Instrumentation runs in a separate package; no fixed idle wait or stale XML.
         last = ""
+        dismissed_updater = False
         for _ in range(5):
             last = self.adb("shell", "am", "instrument", "-w",
                             "com.reiniertutoriales.vireotest/.Hierarchy")
@@ -105,6 +106,14 @@ class Tv:
                               last, re.MULTILINE)
             if match and "INSTRUMENTATION_CODE: -1" in last:
                 root = ET.fromstring(base64.b64decode(match[1], validate=True))
+                labels = {n.get("text") for n in root.iter("node") if n.get("text")}
+                if (not dismissed_updater and labels == {"ConfigUpdater has stopped", "Close app", "Send feedback"}
+                        and self.adb("shell", "getprop", "ro.build.version.sdk").strip() == "24"):
+                    print("API 24 emulator: dismissing ConfigUpdater crash dialog once", flush=True)
+                    dismissed_updater = True
+                    self.key("BACK")
+                    time.sleep(0.25)
+                    continue
                 if next(root.iter("node"), None) is not None:
                     return root
             time.sleep(0.25)
@@ -218,6 +227,54 @@ def picker_cancellation(tv):
     print("PASS SAF dismissal returns to Files", flush=True)
 
 
+def usb_navigation(tv, output):
+    # A stock AVD cannot establish physical USB compatibility. Exercise the permission-free path.
+    tv.storage_access(False)
+    tv.launch()
+    tv.text("Internal", focused=True)
+    tv.key("DPAD_RIGHT")
+    tv.text("USB", focused=True)
+    tv.key("DPAD_CENTER")
+    tv.text("System storage")
+    tv.select("Refresh", strict=True)
+    tv.text("Refresh", focused=True)
+    tv.text("Add folder")
+    tv.screenshot(output / "usb-storage.png")
+    tv.key("BACK")
+    tv.text("Internal", focused=True)
+    print("PASS USB screen, refresh and Back without all-files access", flush=True)
+
+
+def support_navigation(tv, output):
+    tv.launch()
+    tv.text("Internal", focused=True)
+    tv.key("DPAD_LEFT")
+    # The drawer can initially focus the row nearest to the storage tile.
+    for _ in range(7):
+        if any(node.get("focused") == "true" and
+               any(child.get("text") == "Support" for child in node.iter("node"))
+               for node in tv.tree().iter("node")):
+            break
+        tv.key("DPAD_DOWN")
+    tv.text("Support", focused=True)
+    tv.key("DPAD_CENTER")
+    tv.text("Check for updates", focused=True)
+    tv.text("https://github.com/ReinierTutoriales/VireoExplorerTV/releases/latest")
+    tv.screenshot(output / "support-updates.png")
+    tv.key("DPAD_DOWN")
+    tv.text("View releases on GitHub", focused=True)
+    tv.key("DPAD_DOWN")
+    tv.text("Report an issue", focused=True)
+    tv.text("https://github.com/ReinierTutoriales/VireoExplorerTV/issues")
+    tv.key("DPAD_DOWN")
+    tv.text("Support the developer via PayPal", focused=True)
+    tv.text("https://www.paypal.com/paypalme/ReinierTutoriales")
+    tv.screenshot(output / "support-paypal.png")
+    tv.key("BACK")
+    tv.text("Internal", focused=True)
+    print("PASS support links, remote focus and Back", flush=True)
+
+
 def storage_and_timing(tv, output):
     tv.storage_access(True)
     tv.adb("shell", f"mkdir -p /sdcard/{FIXTURE_DIR}; touch /sdcard/{FIXTURE_DIR}/{FIXTURE_FILE}")
@@ -233,6 +290,14 @@ def storage_and_timing(tv, output):
     tv.key("DPAD_CENTER")
     tv.text(FIXTURE_DIR, focused=True)
     tv.screenshot(output / "folder-grid.png")
+    tv.key("PAGE_DOWN")
+    # A page of compact folders can span more rows than a page of previews.
+    for _ in range(6):
+        tv.key("PAGE_UP")
+        if any(n.get("focused") == "true" and any(c.get("text") == FIXTURE_DIR for c in n.iter("node"))
+               for n in tv.tree().iter("node")):
+            break
+    tv.text(FIXTURE_DIR, focused=True)
     tv.key("DPAD_CENTER")
     tv.text(FIXTURE_FILE, focused=True)
     tv.key("DPAD_UP")
@@ -376,7 +441,7 @@ def storage_mutations(tv, output):
     print("PASS release rename, copy, ZIP creation/extraction, delete/cancel and move", flush=True)
 
 
-def cleanup_review(tv):
+def cleanup_review(tv, output):
     tv.storage_access(True)
     candidate = "/sdcard/000-vireo-review.tmp"
     protected = "/sdcard/000-vireo-keep.txt"
@@ -385,9 +450,26 @@ def cleanup_review(tv):
     tv.text("Internal", focused=True)
     tv.key("DPAD_LEFT")
     tv.select("Cleaner", strict=True)
-    tv.text("Applications")
-    tv.select("Cleanup")
-    tv.select("Scan storage & clean files")
+    tv.text("Applications", focused=True)
+    tv.screenshot(output / "applications-tab.png")
+    tv.select("Cleanup", strict=True)
+    tv.text("Cleanup", focused=True)
+    tv.key("DPAD_DOWN")
+    tv.text("Scan storage & clean files", focused=True)
+    tv.screenshot(output / "cleanup-scan.png")
+    tv.key("DPAD_DOWN")
+    duplicates = "Duplicate photos, videos and music"
+    tv.text(duplicates, focused=True)
+    tv.key("DPAD_CENTER")
+    tv.find(lambda root: duplicates in {n.get("text") for n in root.iter("node")}
+            and not any(n.get("text") == "Cleanup" for n in root.iter("node")),
+            "duplicate review", whole_tree=True)
+    tv.screenshot(output / "media-duplicates.png")
+    tv.key("BACK")
+    tv.text("Cleanup", focused=True)
+    tv.key("DPAD_DOWN")
+    tv.text("Scan storage & clean files", focused=True)
+    tv.key("DPAD_CENTER")
     def select_candidate():
         tv.text(Path(candidate).name)
         tv.select("Cleanup (1)", strict=True)
@@ -498,6 +580,16 @@ def media_playback(tv, label, output):
     print(f"PASS {label} audio playback, pause, seek, resume and exit", flush=True)
 
 
+def report_playback_numbers(tv, label):
+    # Diagnostics only: record measured numbers from the open Info panel and the app's memory.
+    time.sleep(1.5)
+    labels = tv.labels()
+    numbers = [text for text in labels if text.startswith(("First frame after", "Read speed:", "Buffer:", "Dropped frames:", "Video "))]
+    memory = tv.adb("shell", "dumpsys", "meminfo", PACKAGE)
+    total = next((line.strip() for line in memory.splitlines() if line.strip().startswith(("TOTAL PSS:", "TOTAL:"))), "TOTAL n/a")
+    print(f"METRICS {label}: {' | '.join(numbers) or 'no Info numbers'} | {' '.join(total.split()[:3])}", flush=True)
+
+
 def video_playback(tv, label, output):
     tv.select("vireo-video.mp4", strict=True)
     # The first hierarchy dump can finish after the four-second auto-hide.
@@ -526,6 +618,7 @@ def video_playback(tv, label, output):
             raise AssertionError(f"{label} first frame exceeded 30s: {labels}")
         time.sleep(0.25)
     print(f"{label} first frame observation after opening Info: {time.monotonic() - started:.2f}s", flush=True)
+    report_playback_numbers(tv, label)
     tv.select("Info", strict=True)
     tv.select("Subtitles", strict=True)
     tv.text("Subtitles off", focused=True)
@@ -710,6 +803,7 @@ def large_smb_video(tv, output):
     tv.find(lambda node: node.get("content-desc") == "Play", "large video paused", timeout=40)
     tv.select("Info", strict=True)
     tv.find(lambda node: node.get("text") == "Video rendered", "large video rendered", timeout=30)
+    report_playback_numbers(tv, "release SMB large video")
     tv.select("Info", strict=True)
     tv.key("MEDIA_FAST_FORWARD")
     tv.key("MEDIA_FAST_FORWARD")
@@ -777,7 +871,7 @@ def smb(tv, fixture, variant, user, password, output):
     tv.select("vireo-smb-fixture.txt")
     tv.text("Vireo SMB fixture")
     tv.key("BACK")
-    tv.text("vireo-smb-fixture.txt")
+    tv.text("vireo-smb-fixture.txt", focused=True)
     print(f"PASS {variant} SMB text viewer streaming", flush=True)
     if check_download:
         tv.select("vireo-smb-fixture.txt", long=True, strict=True)
@@ -796,6 +890,7 @@ def smb(tv, fixture, variant, user, password, output):
     image_viewing(tv, f"{variant} SMB", output, after_smb_idle=True)
     if variant == "release":
         # A process restart exercises the encrypted saved profile, not the active SMB session.
+        tv.select("Folder tools", strict=True, description=True)
         tv.select("Save connection", strict=True)
         tv.text("Connection saved encrypted")
         tv.launch()
@@ -951,9 +1046,11 @@ if __name__ == "__main__":
     failures = []
     checks = [
         ("picker", lambda: picker_cancellation(tv)),
+        ("support", lambda: support_navigation(tv, args.output)),
+        ("usb", lambda: usb_navigation(tv, args.output)),
         ("storage", lambda: storage_and_timing(tv, args.output)),
         ("search", lambda: search_pagination(tv, args.output)),
-        ("cleanup review", lambda: cleanup_review(tv)),
+        ("cleanup review", lambda: cleanup_review(tv, args.output)),
         ("storage mutations", lambda: storage_mutations(tv, args.output)),
         ("local media", lambda: local_media(tv, args.media_fixture, args.output)),
         ("release SMB", lambda: smb(tv, args.release, "release", args.smb_user, password, args.output)),

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.Settings
@@ -45,6 +46,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -238,8 +240,12 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val volumeFlow = remember { observeVolumes(applicationContext) }
-        val observedVolumes by volumeFlow.collectAsStateWithLifecycle(initialValue = null)
+        var volumeRefresh by remember { mutableIntStateOf(0) }
+        val volumeFlow = remember(resumeRevision, volumeRefresh, directStorageGranted) {
+            observeVolumes(applicationContext)
+        }
+        val snapshot by volumeFlow.collectAsStateWithLifecycle(initialValue = null)
+        val observedVolumes = snapshot?.takeUnless { it.failed }?.volumes
         val volumes = observedVolumes.orEmpty()
 
         val internalCapacity by produceState<Pair<Long, Long>?>(null, directStorageGranted, model.revision, resumeRevision) {
@@ -304,13 +310,25 @@ class MainActivity : ComponentActivity() {
         fun pickFolder(volume: VolumeInfo? = null) {
             folderPickerNotice = null
             model.error = null
-            if (volume != null && directStorageGranted && volume.directory != null && volume.isMounted) {
-                openDirectDirectory(volume.directory, volume.label)
-                return
+            if (volume != null && volume.isMounted) {
+                if (directStorageGranted && volume.readable && volume.directory != null) {
+                    openDirectDirectory(volume.directory, volume.label)
+                    return
+                }
+                val uuid = volume.volume.uuid
+                val root = model.roots.firstOrNull {
+                    uuid != null && it.authority == "com.android.externalstorage.documents" &&
+                        DocumentsContract.getTreeDocumentId(it).equals("$uuid:", ignoreCase = true)
+                }
+                if (root != null) {
+                    model.path = listOf(storage.root(root) to volume.label)
+                    return
+                }
             }
             try {
                 val intent = if (volume != null && Build.VERSION.SDK_INT >= 29) {
-                    volume.volume.createOpenDocumentTreeIntent()
+                    try { volume.volume.createOpenDocumentTreeIntent() }
+                    catch (_: RuntimeException) { Intent(Intent.ACTION_OPEN_DOCUMENT_TREE) }
                 } else Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                 picker.launch(
                     intent.addFlags(
@@ -376,7 +394,15 @@ class MainActivity : ComponentActivity() {
             else -> folderGrants.entries.firstOrNull { storage.root(it.key) == rootUriInPath }?.value
                 ?: StorageAccessState.REVOKED
         }
-        val writeGrant = folderAccess.canWrite
+        val readOnlyVolume = volumes.any { drive ->
+            drive.readOnly && when (rootUriInPath?.scheme) {
+                "file" -> rootUriInPath.path?.let(drive.location::containsFile) == true
+                "content" -> rootUriInPath.authority == "com.android.externalstorage.documents" &&
+                    drive.location.containsDocumentId(DocumentsContract.getTreeDocumentId(rootUriInPath))
+                else -> false
+            }
+        }
+        val writeGrant = folderAccess.canWrite && !readOnlyVolume
         val canCreateChildren by produceState(false, parent, writeGrant, model.revision) {
             value = false
             value = parent != null && writeGrant && storage.canCreateChildren(parent)
@@ -411,12 +437,11 @@ class MainActivity : ComponentActivity() {
         var previousUsb by remember { mutableStateOf(emptyList<UsbLocation>()) }
 
         LaunchedEffect(observedVolumes) {
-            val snapshot = observedVolumes ?: return@LaunchedEffect
-            val mounted = snapshot.filter { it.removable && it.isMounted }.map {
-                UsbLocation(it.volume.uuid, it.directory?.absolutePath)
-            }
+            val currentVolumes = observedVolumes ?: return@LaunchedEffect
+            val mounted = currentVolumes.filter { it.removable && it.isMounted }.map { it.location }
             val previous = previousUsb
             previousUsb = mounted
+            if (usbOnly && mounted.isNotEmpty() && previous != mounted) folderPickerNotice = null
             if (previous.isEmpty() || previous == mounted) return@LaunchedEffect
 
             val removed = UsbRemoval(previous, mounted)
@@ -564,7 +589,7 @@ class MainActivity : ComponentActivity() {
                         Intent(Intent.ACTION_VIEW)
                             .setDataAndType(
                                 file.uri,
-                                if (apk) "application/vnd.android.package-archive" else mediaMime(entry.name, entry.mime)
+                                if (apk) "application/vnd.android.package-archive" else externalFileMime(entry.name, entry.mime)
                             )
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     )
@@ -745,13 +770,38 @@ class MainActivity : ComponentActivity() {
             BackHandler(openingExternalFile || (page != ExplorerPage.HOME && !model.mutating)) {
                 if (openingExternalFile) externalOpenJob?.cancel() else navigate(ExplorerPage.HOME)
             }
-            val usbUnavailable = stringResource(R.string.explorer_usb_unavailable)
-            val visibleVolumes = volumes.filter { !usbOnly || it.removable }
-            val mountedUsb = volumes.filter { it.removable && it.isMounted }
-            val authorizedFolders = model.roots.filter { uri ->
-                !usbOnly || mountedUsb.any { volume ->
-                    volume.volume.uuid?.equals(DocumentsContract.getTreeDocumentId(uri).substringBefore(':'), true) == true
+            val devices = snapshot?.devices.orEmpty()
+            var directDevice by remember(usbOnly) { mutableStateOf<android.hardware.usb.UsbDevice?>(null) }
+            val connected = directDevice?.let { target -> devices.firstOrNull { it == target } }
+            LaunchedEffect(connected) {
+                if (connected == null && directDevice != null) {
+                    directDevice = null
+                    folderPickerNotice = getString(R.string.explorer_usb_removed)
                 }
+            }
+            if (usbOnly && connected != null) {
+                DirectUsbScreen(
+                    device = connected,
+                    onPicker = { directDevice = null; pickFolder() },
+                    onClose = { directDevice = null; volumeRefresh++ }
+                )
+                return
+            }
+            val portable = volumes.filter { it.removable }
+            val mountedUsb = portable.filter { it.isMounted }
+            val partitions = portable.filter { it.isMounted || isPendingPartition(it.state) }
+            val usbStatus = when {
+                snapshot == null -> R.string.explorer_working
+                snapshot?.failed == true -> R.string.usb_query_failed
+                mountedUsb.isNotEmpty() -> null
+                portable.any { it.state == Environment.MEDIA_CHECKING } -> R.string.usb_checking
+                devices.isNotEmpty() || portable.any {
+                    it.state != Environment.MEDIA_REMOVED && it.state != Environment.MEDIA_BAD_REMOVAL
+                } -> R.string.usb_not_mounted
+                else -> R.string.explorer_usb_unavailable
+            }
+            val authorizedFolders = model.roots.filter { uri ->
+                !usbOnly || isPortableTree(uri.authority, DocumentsContract.getTreeDocumentId(uri))
             }
 
             val searching = page == ExplorerPage.FILES && (category != null || homeSearch.isNotEmpty())
@@ -785,6 +835,8 @@ class MainActivity : ComponentActivity() {
                 page = page,
                 notice = when {
                     openingExternalFile -> stringResource(R.string.explorer_exporting)
+                    usbOnly && mountedUsb.isEmpty() && usbStatus != null ->
+                        model.error ?: folderPickerNotice ?: stringResource(usbStatus)
                     else -> model.error ?: folderPickerNotice
                 },
                 internalSummary = internalSummaryText,
@@ -799,15 +851,12 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 onUsb = {
-                    if (mountedUsb.isEmpty()) {
+                    if (!openingExternalFile) {
                         navigate(ExplorerPage.FILES)
                         usbOnly = true
-                        folderPickerNotice = usbUnavailable
-                    } else if (directStorageGranted && mountedUsb.size == 1 && mountedUsb.first().directory != null) {
-                        openDirectDirectory(mountedUsb.first().directory!!, mountedUsb.first().label)
-                    } else {
-                        navigate(ExplorerPage.FILES)
-                        usbOnly = true
+                        volumeRefresh++
+                        val drive = mountedUsb.singleOrNull()
+                        if (devices.isEmpty() && partitions.size == 1 && snapshot?.recent.isNullOrEmpty() && directStorageGranted && drive?.readable == true) pickFolder(drive)
                     }
                 },
                 onFolders = { navigate(ExplorerPage.FILES) },
@@ -841,6 +890,128 @@ class MainActivity : ComponentActivity() {
             ) {
                 when (page) {
                     ExplorerPage.FILES -> {
+                        if (usbOnly) {
+                            item(key = "usb-actions") {
+                                Row(
+                                    Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    VireoOutlinedButton(
+                                        text = stringResource(R.string.explorer_refresh),
+                                        icon = R.drawable.symbol_refresh,
+                                        onClick = {
+                                            folderPickerNotice = null
+                                            model.error = null
+                                            refreshFolderGrants()
+                                            directAccess = readDirectStorageState(directAccess)
+                                            volumeRefresh++
+                                        }
+                                    )
+                                    VireoOutlinedButton(
+                                        text = stringResource(R.string.cleaner_system_storage),
+                                        icon = R.drawable.symbol_settings,
+                                        onClick = {
+                                            try { startActivity(Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)) }
+                                            catch (_: RuntimeException) {
+                                                folderPickerNotice = getString(R.string.explorer_storage_settings_unavailable)
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        if (!searching) {
+                            val availableVolumes = if (usbOnly) partitions else volumes.filter { volume ->
+                                volume.isMounted && (volume.removable || (directStorageGranted && volume.readable))
+                            }
+                            val labels = availableVolumes.groupingBy { it.label }.eachCount()
+                            items(availableVolumes, key = { it.key }) { volume ->
+                                val label = if ((labels[volume.label] ?: 0) > 1) {
+                                    val number = availableVolumes.indexOf(volume) + 1
+                                    "${volume.label} · $number"
+                                } else volume.label
+                                ListItem(
+                                    selected = false,
+                                    enabled = !openingExternalFile && volume.isMounted,
+                                    onClick = { pickFolder(volume) },
+                                    leadingContent = {
+                                        Box(
+                                            Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            ExplorerIcon(if (volume.removable) R.drawable.symbol_usb else R.drawable.symbol_hard_drive)
+                                        }
+                                    },
+                                    headlineContent = { Text(label, style = MaterialTheme.typography.titleMedium) },
+                                    supportingContent = {
+                                        val path = if (directStorageGranted && volume.readable) volume.directory?.absolutePath else null
+                                        val hint = when {
+                                            volume.state == Environment.MEDIA_CHECKING -> stringResource(R.string.usb_checking)
+                                            !volume.isMounted -> stringResource(R.string.usb_not_mounted)
+                                            path != null -> path
+                                            else -> stringResource(R.string.usb_choose_folder)
+                                        }
+                                        val capacity = volume.capacity?.let {
+                                            stringResource(
+                                                R.string.usb_space,
+                                                Formatter.formatFileSize(this@MainActivity, it.available),
+                                                Formatter.formatFileSize(this@MainActivity, it.total)
+                                            )
+                                        }
+                                        val access = if (volume.readOnly) stringResource(R.string.explorer_storage_read_only) else null
+                                        Text(
+                                            listOfNotNull(access, capacity, hint).joinToString(" · "),
+                                            color = colors.onSurfaceVariant
+                                        )
+                                    },
+                                    shape = ListItemDefaults.shape(VireoCardShape),
+                                    border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                                )
+                            }
+                        }
+                        if (usbOnly) {
+                            // Android exposes no reliable mapping between an SD/USB volume and its host device.
+                            val bulkDevices = devices.filter { it.bulkStorage() != null }
+                            items(bulkDevices, key = { "host:" + it.deviceName }) { device ->
+                                ListItem(
+                                    selected = false,
+                                    onClick = { directDevice = device },
+                                    leadingContent = { ExplorerIcon(R.drawable.symbol_usb) },
+                                    headlineContent = { Text(stringResource(R.string.usb_direct) + " · " + device.deviceId) },
+                                    supportingContent = { Text(stringResource(R.string.usb_direct_hint)) }
+                                )
+                            }
+                            val recentFolders = settings.recent.filter { value ->
+                                val uri = value.toUri()
+                                mountedUsb.any { drive ->
+                                    when (uri.scheme) {
+                                        "file" -> drive.readable && uri.path?.let(drive.location::containsFile) == true &&
+                                            uri.path != drive.directory?.absolutePath
+                                        "content" -> uri.authority == "com.android.externalstorage.documents" &&
+                                            DocumentsContract.isTreeUri(uri) &&
+                                            drive.location.containsDocumentId(DocumentsContract.getTreeDocumentId(uri)) &&
+                                            authorizedFolders.any { DocumentsContract.getTreeDocumentId(it) == DocumentsContract.getTreeDocumentId(uri) }
+                                        else -> false
+                                    }
+                                }
+                            }.distinct().take(5)
+                            items(recentFolders, key = { "usb-recent:$it" }) { value ->
+                                ListItem(
+                                    selected = false,
+                                    onClick = { openSavedFolder(value) },
+                                    headlineContent = { Text(stringResource(R.string.explorer_recent)) },
+                                    supportingContent = { Text(value.toUri().lastPathSegment.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
+                            items(snapshot?.recent.orEmpty(), key = { "offline:" + it.uuid }) { drive ->
+                                ListItem(
+                                    selected = false,
+                                    onClick = { volumeRefresh++ },
+                                    headlineContent = { Text(drive.label + " · " + drive.uuid) },
+                                    supportingContent = { Text(stringResource(R.string.usb_reconnect)) }
+                                )
+                            }
+                        }
                         item(key = "add-folder") {
                             VireoOutlinedButton(
                                 text = stringResource(R.string.explorer_add_folder),
@@ -931,32 +1102,6 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         } else {
-                            val availableVolumes = visibleVolumes.filter { volume ->
-                                usbOnly || (directStorageGranted && volume.isMounted &&
-                                    (volume.directory != null || volume.removable))
-                            }
-                            items(availableVolumes, key = { "vol:" + (it.volume.uuid ?: it.label) }) { volume ->
-                                ListItem(
-                                    selected = false,
-                                    enabled = volume.isMounted,
-                                    onClick = { pickFolder(volume) },
-                                    leadingContent = {
-                                        Box(
-                                            Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            ExplorerIcon(if (volume.removable) R.drawable.symbol_usb else R.drawable.symbol_hard_drive)
-                                        }
-                                    },
-                                    headlineContent = { Text(volume.label, style = MaterialTheme.typography.titleMedium) },
-                                    supportingContent = if (directStorageGranted && volume.directory != null) {
-                                        { Text(volume.directory.absolutePath, color = colors.onSurfaceVariant) }
-                                    } else null,
-                                    shape = ListItemDefaults.shape(VireoCardShape),
-                                    border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
-                                )
-                            }
-
                             if (authorizedFolders.isNotEmpty()) {
                                 item {
                                     Text(stringResource(R.string.explorer_authorized), style = MaterialTheme.typography.titleMedium)
@@ -1254,7 +1399,7 @@ class MainActivity : ComponentActivity() {
                                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(stringResource(R.string.settings_about_title), style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        stringResource(R.string.settings_about_subtitle, "0.1.0"),
+                                        stringResource(R.string.settings_about_subtitle, BuildConfig.VERSION_NAME),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = colors.onSurfaceVariant
                                     )
@@ -1310,6 +1455,8 @@ class MainActivity : ComponentActivity() {
         }
 
         val primaryFocus = remember { FocusRequester() }
+        val toolsFocus = remember { FocusRequester() }
+        var showFolderTools by remember(parent) { mutableStateOf(false) }
         val deletingPair = deleteItemDialog
         if (deletingPair != null) {
             val (deleting, tree) = deletingPair
@@ -1409,6 +1556,11 @@ class MainActivity : ComponentActivity() {
                 openingExternalFile -> externalOpenJob?.cancel()
                 actionsOpen -> model.selected = null
                 model.multi -> { model.multi = false; model.marked = emptySet() }
+                showFolderTools -> {
+                    showFolderTools = false
+                    toolsFocus.requestFocus()
+                }
+                model.search.isNotEmpty() -> model.search = ""
                 else -> model.path = model.path.dropLast(1)
             }
         }
@@ -1539,7 +1691,6 @@ class MainActivity : ComponentActivity() {
 
         val isFavorite = parent.toString() in settings.favorites
         var focusedUri by remember(parent) { mutableStateOf<Uri?>(null) }
-        var showFolderTools by remember(parent) { mutableStateOf(false) }
         var showDetailsPanel by remember(parent) { mutableStateOf(false) }
         val detailsToggleFocus = remember { FocusRequester() }
         fun closeFolderDetails() {
@@ -1603,20 +1754,6 @@ class MainActivity : ComponentActivity() {
                                     true
                                 } else false
                             }
-                            Key.PageDown, Key.ChannelDown -> {
-                                settingsScope.launch {
-                                    if (gridView) gridState.scrollToItem((gridState.firstVisibleItemIndex + 12).coerceAtLeast(0))
-                                    else listState.scrollToItem((listState.firstVisibleItemIndex + 10).coerceAtLeast(0))
-                                }
-                                true
-                            }
-                            Key.PageUp, Key.ChannelUp -> {
-                                settingsScope.launch {
-                                    if (gridView) gridState.scrollToItem((gridState.firstVisibleItemIndex - 12).coerceAtLeast(0))
-                                    else listState.scrollToItem((listState.firstVisibleItemIndex - 10).coerceAtLeast(0))
-                                }
-                                true
-                            }
                             else -> false
                         }
                     },
@@ -1645,15 +1782,10 @@ class MainActivity : ComponentActivity() {
                         val freeFormatted = model.freeBytes?.let { free ->
                             stringResource(R.string.explorer_free_space, Formatter.formatFileSize(this@MainActivity, free))
                         }
-                        val breadcrumb = buildString {
-                            if (model.path.size > 1) {
-                                append(model.path.dropLast(1).joinToString(" / ") { it.second })
-                            }
-                            if (freeFormatted != null) {
-                                if (isNotEmpty()) append(" · ")
-                                append(freeFormatted)
-                            }
-                        }
+                        val breadcrumb = listOfNotNull(
+                            compactFolderPath(model.path.dropLast(1).map { it.second }).ifEmpty { null },
+                            freeFormatted
+                        ).joinToString("  ·  ")
                         if (breadcrumb.isNotEmpty()) {
                             Text(
                                 breadcrumb,
@@ -1670,7 +1802,8 @@ class MainActivity : ComponentActivity() {
                     ) {
                         ExplorerIcon(R.drawable.symbol_search, description = stringResource(R.string.explorer_search))
                     }
-                    IconButton(enabled = !model.mutating, onClick = { showFolderTools = !showFolderTools }) {
+                    IconButton(modifier = Modifier.focusRequester(toolsFocus), enabled = !model.mutating,
+                        onClick = { showFolderTools = !showFolderTools }) {
                         ExplorerIcon(R.drawable.symbol_tune, description = stringResource(R.string.explorer_folder_tools))
                     }
                     ExplorerLayoutButton(gridView, !model.mutating) {
@@ -1805,7 +1938,7 @@ class MainActivity : ComponentActivity() {
 
                 if (openingExternalFile) Text(stringResource(R.string.explorer_exporting))
                 model.error?.let { Text(it, color = colors.error) }
-                if (folderAccess == StorageAccessState.READ_ONLY) {
+                if (readOnlyVolume || folderAccess == StorageAccessState.READ_ONLY) {
                     Text(stringResource(R.string.explorer_storage_read_only), color = colors.onSurfaceVariant)
                 }
                 if (model.busy) Text(stringResource(R.string.explorer_reading_storage), color = colors.onSurfaceVariant)
@@ -1935,20 +2068,34 @@ class MainActivity : ComponentActivity() {
 
                 val entryFocus = remember { FocusRequester() }
                 var restoreFocus by remember(parent, gridView, actionsOpen) { mutableStateOf(true) }
-                val restoreEntry = remember(parent, gridView) { returnEntries[parent] }
-                val restoreIndex = if (restoreEntry == null) -1 else visible.indexOfFirst { it.uri == restoreEntry }
-                val focusTarget = if (restoreIndex >= 0) restoreEntry else visible.firstOrNull()?.uri
-                LaunchedEffect(parent, restoreIndex, gridView) {
-                    if (restoreIndex >= 0) {
-                        if (gridView) gridState.scrollToItem(restoreIndex)
-                        else listState.scrollToItem(restoreIndex)
+                var restoreEntry by remember(parent, gridView, actionsOpen) { mutableStateOf(returnEntries[parent]) }
+                val restoreIndex = remember(visible, restoreEntry) {
+                    visible.indexOfFirst { it.uri == restoreEntry }.coerceAtLeast(0)
+                }
+                val focusTarget = visible.getOrNull(restoreIndex)?.uri
+                val canRestore = restoreFocus && itemReady && !actionsOpen && focusTarget != null
+                LaunchedEffect(parent, canRestore, restoreIndex, gridView) {
+                    if (!canRestore) return@LaunchedEffect
+                    if (gridView) {
+                        if (gridState.layoutInfo.visibleItemsInfo.none { it.index == restoreIndex }) gridState.scrollToItem(restoreIndex)
+                    } else if (listState.layoutInfo.visibleItemsInfo.none { it.index == restoreIndex }) {
+                        listState.scrollToItem(restoreIndex)
+                    }
+                }
+                val contentModifier = Modifier.weight(1f).focusRestorer().explorerPaging(
+                    gridView, gridState, listState, visible.size,
+                    focusedIndex = { visible.indexOfFirst { it.uri == focusedUri } }
+                ) { index ->
+                    if (itemReady) {
+                        restoreEntry = visible[index].uri
+                        restoreFocus = true
                     }
                 }
                 val renderEntry: @Composable (Entry) -> Unit = { entry ->
                     val restoring = entry.uri == focusTarget
-                    if (restoring && restoreFocus && !actionsOpen) {
-                        LaunchedEffect(entry.uri, model.busy, listingPending) {
-                            if (!model.busy && !listingPending && entryFocus.requestFocus()) {
+                    if (restoring && canRestore) {
+                        LaunchedEffect(entry.uri) {
+                            if (entryFocus.requestFocus()) {
                                 restoreFocus = false
                                 returnEntries.remove(parent)
                             }
@@ -1975,12 +2122,12 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 }
-                val padding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                val padding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
                 if (gridView) {
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Adaptive(ExplorerGridWidth),
-                        modifier = Modifier.weight(1f).focusRestorer(),
+                        modifier = contentModifier,
                         contentPadding = padding,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1989,7 +2136,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     LazyColumn(
-                        Modifier.weight(1f).focusRestorer(),
+                        contentModifier,
                         state = listState,
                         contentPadding = padding,
                         verticalArrangement = Arrangement.spacedBy(8.dp)

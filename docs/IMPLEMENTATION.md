@@ -351,3 +351,61 @@ Al retirar el USB mientras se navega, el explorador cancela el listado y las tra
 
 ## Visor de imágenes: controles (2026-12-18)
 Barra de botones FlowRow con texto sustituida por barra de iconos TV Material con degradados, nombre de la acción enfocada y paso de imagen con Izquierda/Derecha cuando el HUD está oculto. tests/tv_runtime.py usa content-desc para Zoom +, Pan, Rotate y Back. Pendiente: aceptación visual en TV real y CI tv-runtime.
+
+## Reproductor: audio no compatible y métricas (2026-12-18)
+Aviso persistente cuando ninguna pista de audio es reproducible en la TV, y pistas no compatibles mostradas deshabilitadas. El panel Info muestra el tiempo hasta el primer fotograma, la velocidad de lectura activa y el búfer (segundos y bytes). tv_runtime imprime líneas `METRICS` con estos valores y el PSS de la app. No se limita el búfer: queda pendiente de datos. El decodificador FFmpeg queda pendiente de decisión del dueño (licencia LGPL y compilación nativa).
+
+## Reproductor: frecuencia de pantalla y fluidez (2026-12-18)
+Ajuste de la frecuencia de la TV a la del vídeo según la guía oficial de frame rate: Surface.setFrameRate desde la app y cambio no continuo solo en vídeos de 10 minutos o más cuando el usuario eligió "Siempre". Contadores de fotogramas perdidos y de fps de vídeo frente a Hz de pantalla en Info y en METRICS. Corregida la lectura del allocator (Media3 1.11 solo expone getAllocator(PlayerId)). Pendiente: validación física en TV.
+
+## Revisión de vídeo y limpieza (2026-12-18)
+Media3 1.11.1 estable según https://developer.android.com/jetpack/androidx/releases/media3. Se conserva minSdk 24, target 37 y compile 37.2. Sin permisos ni dependencias nuevos. Véanse PLAYER y APP_MANAGEMENT para las rutas vigentes. La revisión elimina la reserva de espacio como método de limpieza. Un búfer de hash por análisis y actualizaciones de progreso por porcentaje. Se comprueban el contenido y la copia conservada antes de solicitar el borrado. El ensayo de API 24 reconoce exclusivamente el aviso de ConfigUpdater observado en 50267954085. Validación física HDMI, HDR, SMB y caché de fabricante pendiente.
+
+## Exploración con mando (2026-12-18)
+Compose Foundation 1.13.1 y TV Material 1.1.0, sin cambios de dependencias. Menú lateral superpuesto, carpetas horizontales, miniaturas 16:9, foco menta y rutas abreviadas. Paginación según filas visibles en local y SMB. Al volver de una subcarpeta SMB se busca su nombre en el nuevo listado. Se conserva Pegar cuando hay archivos en el portapapeles. Referencias en UI.md. Pruebas nuevas de límites, rutas y mando. Pendiente de comprobación visual y de ejecución en TV.
+
+## Identidad del lanzador de TV (2026-12-18)
+Se usa la carpeta azul con la firma circular del propietario. PNG fuente de 1254 × 1254, SHA-256 `247051f5301715835316379e518d3e8c8679d8806fe47e4219e65703750f8afd`. El ajuste centra la carpeta sin alterar la proporción. El nombre se mantiene en la etiqueta del sistema.
+
+- Android 7 y 7.1 usan iconos cuadrados de 80 a 320 px. Desde API 26, icono adaptativo de 108 dp por capa con fondo negro. La firma forma parte del original. Android TV no usa iconos temáticos.
+- Banner 16:9 con el logo centrado sin texto, por elección del propietario, de 160 × 90 a 640 × 360. En xhdpi, 320 × 180. Misma marca para ambos idiomas.
+- Verificadas las dimensiones de 15 PNG y el encaje circular de los símbolos en cinco densidades. Pendiente de verificar en un lanzador físico.
+- https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines
+- https://developer.android.com/develop/ui/compose/system/icon_design_adaptive
+
+## Foco del limpiador y pausa HDMI (2026-12-18)
+En la [ejecución 50274551364](https://github.com/ReinierTutoriales/VireoExplorerTV/actions/runs/50274551364), API 28, 30 y 36 mostraron el inventario sin la pestaña Applications. El foco inicial ahora se solicita en la pestaña activa y deja de depender de la carga y composición de la primera fila. Al abrir duplicados se retiran el foco y el controlador Atrás del padre. La prueba de TV exige mando para entrar, volver de duplicados y abrir el análisis. Guarda capturas de las tres vistas.
+
+Durante el cambio HDMI, la pausa temporal de Media3 ya no invierte la acción del mando. La pausa explícita cancela la reanudación automática. Se añaden casos unitarios para pausa, cambio de modo y fin del vídeo. Queda pendiente la comprobación física del cambio de frecuencia.
+
+Se mantienen SDK 37.2, Media3 1.11.1 y Foundation 1.13.1. Las bibliotecas directas coinciden con Google Maven y Maven Central. Se mantiene la excepción de Kotlin 2.4.21 frente a 2.5.0 descrita en UPSTREAM_VERIFICATION.md para Gradle 9.9.3. Referencias de Android sobre [foco](https://developer.android.com/develop/ui/compose/touch-input/focus/request-focus), [frecuencia](https://developer.android.com/media/optimize/performance/frame-rate) y [MediaStore](https://developer.android.com/reference/android/provider/MediaStore).
+
+## Acceso parcial a multimedia (2026-12-18)
+En API 34 o posterior el limpiador solo consideraba los tres permisos completos. Ahora admite la selección visual de Android, permite modificarla y vuelve a consultar MediaStore al regresar con acceso parcial. Descarta confirmaciones obsoletas al cambiar los permisos. La verificación del espacio recuperado excluye las categorías donde una fila puede desaparecer por un cambio de selección. Pruebas de permisos de API 29 a 35 y referencia oficial en PERMISSIONS.md.
+
+## Soporte y actualizaciones
+La pestaña Soporte permite consultar bajo demanda la [última publicación estable](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) del repositorio. La consulta se ejecuta en IO con límites de conexión y lectura. Se compara la etiqueta numérica con BuildConfig.VERSION_NAME, también usado en Ajustes. Se comprobó la etiqueta 0.1.2 y su APK en GitHub. La descarga y la instalación quedan a cargo del usuario.
+
+Los enlaces a versiones, incidencias y aportes voluntarios de PayPal usan [ACTION_VIEW](https://developer.android.com/guide/components/intents-common#Browser). Los tres QR se generaron localmente con qrcode 8.3.1 y se decodificaron con ZXing para verificar los destinos. No se incluye ninguna biblioteca QR en la app. La prueba de mando recorre los destinos y regresa al inicio sin abrir enlaces externos.
+
+## Unidades USB y particiones (2026-12-18)
+
+El listado usa [StorageManager](https://developer.android.com/reference/android/os/storage/StorageManager) desde API 24 y contrasta los nombres de [MediaStore](https://developer.android.com/reference/android/provider/MediaStore#getExternalVolumeNames(android.content.Context)) desde API 29. También muestra volúmenes físicos secundarios sin la marca de extraíble. Cada partición expuesta por Android tiene una fila propia. La identificación de hardware mediante [USB Host](https://developer.android.com/develop/connectivity/usb/host) distingue una memoria conectada de un volumen montado. No se abre el dispositivo en modo USB directo.
+
+La ruta procede de [StorageVolume](https://developer.android.com/reference/android/os/storage/StorageVolume) desde API 30. En API 24 a 29 se comprueba con StorageManager la pertenencia de la raíz. Sin lectura directa se puede usar el [selector de carpetas](https://developer.android.com/training/data-storage/shared/documents-files). Se muestran las carpetas externas autorizadas aunque falte el UUID. Se consultan los datos de [StatFs](https://developer.android.com/reference/android/os/StatFs) en IO y se bloquean acciones de escritura en particiones de solo lectura. Las notificaciones y el botón Actualizar vuelven a consultar el sistema.
+
+Los [formatos multimedia](https://developer.android.com/media/platform/supported-formats) se clasifican por MIME y extensión. Para documentos externos de tipo genérico se consulta [MimeTypeMap](https://developer.android.com/reference/android/webkit/MimeTypeMap). La reproducción depende del contenedor, Media3 y los decodificadores disponibles. No se añaden permisos, controladores ni dependencias. Se mantiene el SDK 37.2 y el catálogo de la rama.
+
+La prueba de TV cubre el acceso desde Inicio, Actualizar y Atrás sin acceso global. En hardware queda verificar conexión en caliente, retirada durante una copia, particiones con etiquetas iguales y lectura/escritura por sistema de archivos. Android decide qué particiones monta y qué formatos admite cada TV. La aplicación no formatea discos.
+
+## Lectura USB opcional y reconexión (2026-12-18)
+
+En Inicio → USB, las unidades montadas siguen usando el acceso de Android. Desde API 30, las unidades recientes desconectadas aparecen por UUID si el sistema las recuerda. Al reconectar se vuelven a ofrecer carpetas recientes que coinciden con la ruta montada o con una concesión SAF de ese volumen. Se conserva el historial de la aplicación sin conceder permisos nuevos.
+
+**Leer USB directamente** pide permiso de Android para un dispositivo concreto. La app usa USB Host con SCSI transparente, Bulk-Only Transport y la primera unidad lógica. Reclama la interfaz con `force=false` y la libera al terminar cada operación. Un controlador del sistema puede mantener ocupada la interfaz incluso sin montar la partición. En ese caso se ofrece el selector del sistema. UAS y otras unidades lógicas requieren la vía del sistema.
+
+La lectura directa reconoce tablas MBR con particiones lógicas y GPT con comprobación del CRC de cabecera y tabla. Admite sectores lógicos de 512 a 4096 bytes, FAT32, exFAT y archivos ordinarios NTFS con datos residentes o extensiones simples. No admite BitLocker, NTFS comprimido, cifrado o disperso, ni flujos alternativos. Los límites incluyen 256 particiones, 10000 entradas por directorio, 64 niveles de navegación y 16 MiB de entradas por directorio FAT. Los formatos desconocidos se remiten al selector del sistema.
+
+Al elegir un archivo se pide confirmación para copiarlo a Descargas. La copia usa la verificación de tamaño y SHA-256 existente. Desde API 29 se publica con MediaStore tras verificarla. La vía directa no formatea, modifica ni monta el disco. Para reproducir un archivo por esta vía primero se guarda la copia.
+
+Se probaron en JVM cuatro imágenes de 96 MiB creadas con FATtools 1.1.23 (MBR y GPT con FAT32 y exFAT). En cada una se recuperó un archivo de 198913 bytes con nombre Unicode en una subcarpeta. Se verificaron también 25 archivos de una imagen NTFS de 128 MiB creada con mkntfs y ntfscp. Los bytes se compararon con los originales. Estas herramientas de prueba no se distribuyen. Las pruebas unitarias incluyen corrupción de tablas, lecturas cortas, direcciones de 64 bits, cancelación y registros NTFS inválidos. Falta comprobar la solicitud de permiso, el mando y la conexión física en Android TV y Google TV.

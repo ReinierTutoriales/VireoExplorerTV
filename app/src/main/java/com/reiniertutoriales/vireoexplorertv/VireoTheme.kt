@@ -46,6 +46,8 @@ import androidx.tv.material3.Text
 import androidx.tv.material3.darkColorScheme
 
 internal val VireoCardShape = RoundedCornerShape(24.dp)
+internal val VireoEntryShape = RoundedCornerShape(16.dp)
+internal val VireoThumbnailShape = RoundedCornerShape(10.dp)
 internal val VireoInputShape = RoundedCornerShape(16.dp)
 internal val VireoPillShape = CircleShape
 

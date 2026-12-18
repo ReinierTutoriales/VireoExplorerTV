@@ -2,6 +2,10 @@ package com.reiniertutoriales.vireoexplorertv
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
+import android.os.SystemClock
+import android.text.format.Formatter
+import android.view.SurfaceView
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,7 +47,10 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.upstream.DefaultAllocator
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -132,6 +139,13 @@ internal fun MediaViewer(
     var seekable by remember(activeEntry.uri) { mutableStateOf(false) }
     var firstFrame by remember(activeEntry.uri) { mutableStateOf(false) }
     var captionPresent by remember(activeEntry.uri) { mutableStateOf(false) }
+    // Diagnostics for the Info panel and the TV runtime tests; they do not change playback.
+    var firstFrameMs by remember(activeEntry.uri) { mutableLongStateOf(-1L) }
+    var throughput by remember(activeEntry.uri) { mutableStateOf<ActiveThroughput?>(null) }
+    var allocator by remember(activeEntry.uri) { mutableStateOf<DefaultAllocator?>(null) }
+    var droppedFrames by remember(activeEntry.uri) { mutableIntStateOf(0) }
+    var playerView by remember { mutableStateOf<PlayerView?>(null) }
+    var modeSwitching by remember(activeEntry.uri) { mutableStateOf(false) }
     var metadata by remember(activeEntry.uri) { mutableStateOf(MediaMetadata.EMPTY) }
     var captionSize by remember(defaultCaptionSize) { mutableIntStateOf(defaultCaptionSize.coerceIn(0, 2)) }
     val captionFractions = listOf(0.04f, 0.0533f, 0.07f)
@@ -201,7 +215,9 @@ internal fun MediaViewer(
             active?.let {
                 val resume = if (it.playbackState == Player.STATE_ENDED) 0L else it.currentPosition.coerceAtLeast(0L)
                 saveBoundedResumePosition(prefs, activeEntry.uri.toString(), resume)
-                wantsPlayback = it.playWhenReady && it.playbackState != Player.STATE_ENDED
+                wantsPlayback = playbackRequested(it.playWhenReady, modeSwitching, it.playbackState == Player.STATE_ENDED)
+                modeSwitching = false
+                if (playerView?.player === it) playerView?.player = null
                 savedTrackParameters = it.trackSelectionParameters
                 session?.release()
                 session = null
@@ -209,6 +225,8 @@ internal fun MediaViewer(
             }
             active = null
             player = null
+            allocator = null
+            throughput = null
             playing = false
             buffering = false
             seekable = false
@@ -219,15 +237,26 @@ internal fun MediaViewer(
         }
         fun start() {
             if (active != null) return
+            val startedAt = SystemClock.elapsedRealtime()
+            firstFrameMs = -1L
+            droppedFrames = 0
+            val meter = ActiveThroughput()
+            // Same allocator DefaultLoadControl creates by default, kept to read its size.
+            val bufferAllocator = DefaultAllocator(true, C.DEFAULT_BUFFER_SEGMENT_SIZE)
+            val load = DefaultLoadControl.Builder().setAllocator(bufferAllocator).build()
+            val base = sourceFactory ?: androidx.media3.datasource.DefaultDataSource.Factory(context)
+            val measured = androidx.media3.datasource.DataSource.Factory {
+                base.createDataSource().apply { addTransferListener(meter) }
+            }
             val builder = ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
                 .setSeekBackIncrementMs(10000)
                 .setSeekForwardIncrementMs(10000)
-                .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
-            if (sourceFactory != null) {
-                builder.setMediaSourceFactory(
-                    androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context).setDataSourceFactory(sourceFactory)
+                .setLoadControl(load)
+                .setMediaSourceFactory(
+                    androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context).setDataSourceFactory(measured)
                 )
-            }
+            throughput = meter
+            allocator = bufferAllocator
             val p = builder.build()
             active = p
             p.setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -241,20 +270,31 @@ internal fun MediaViewer(
                     if (ended) controlsVisible = true
                 }
                 override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
-                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) { wantsPlayback = playWhenReady }
+                override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (playWhenReady) modeSwitching = false
+                    if (!modeSwitching) wantsPlayback = playWhenReady
+                }
                 override fun onEvents(player: Player, events: Player.Events) {
                     seekable = player.isCurrentMediaItemSeekable
                     durationMs = player.duration
                     positionMs = player.currentPosition.coerceAtLeast(0L)
                 }
                 override fun onTracksChanged(value: Tracks) { tracks = value }
-                override fun onRenderedFirstFrame() { firstFrame = true }
+                override fun onRenderedFirstFrame() {
+                    if (!firstFrame) firstFrameMs = SystemClock.elapsedRealtime() - startedAt
+                    firstFrame = true
+                }
                 override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
                     captionPresent = cueGroup.cues.isNotEmpty()
                 }
                 override fun onPlayerError(value: PlaybackException) {
                     playbackFailure = value
                     error = value.errorCodeName
+                }
+            })
+            p.addAnalyticsListener(object : AnalyticsListener {
+                override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, count: Int, elapsedMs: Long) {
+                    droppedFrames += count
                 }
             })
             session = MediaSession.Builder(context, p).build()
@@ -273,11 +313,20 @@ internal fun MediaViewer(
         onStopOrDispose { stop() }
     }
     var interaction by remember(activeEntry.uri) { mutableIntStateOf(0) }
+    fun pausePlayback(p: Player?) {
+        // Media3 sends no state change if the HDMI switch already paused the player.
+        modeSwitching = false
+        wantsPlayback = false
+        p?.pause()
+    }
     fun togglePlayback(p: Player) {
-        if (p.playbackState == Player.STATE_ENDED) {
-            p.seekToDefaultPosition()
+        val atEnd = p.playbackState == Player.STATE_ENDED
+        if (playbackRequested(p.playWhenReady, modeSwitching, atEnd)) {
+            pausePlayback(p)
+        } else {
+            if (atEnd) p.seekToDefaultPosition()
             p.play()
-        } else if (p.playWhenReady) p.pause() else p.play()
+        }
     }
     fun stepSeek(p: Player?, forward: Boolean, repeatCount: Int) {
         if (p == null || !p.isCurrentMediaItemSeekable) return
@@ -356,6 +405,71 @@ internal fun MediaViewer(
 
     val colors = MaterialTheme.colorScheme
     val selectedDesc = stringResource(R.string.player_selected)
+    val unsupportedAudio = remember(tracks) {
+        unsupportedAudioCodecs(tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.flatMap { group ->
+            (0 until group.length).map { group.isTrackSupported(it) to (group.getTrackFormat(it).sampleMimeType ?: "audio") }
+        })
+    }
+    // Make a silent file explain itself once instead of hiding the cause in the Info panel.
+    LaunchedEffect(unsupportedAudio) {
+        if (unsupportedAudio != null) { controlsVisible = true; interaction++ }
+    }
+    // Leave ordinary frame pacing, speed and surface changes to Media3.
+    LaunchedEffect(player, playerView, firstFrame, ended, durationMs, speedIndex) {
+        val p = player ?: return@LaunchedEffect
+        val view = playerView ?: return@LaunchedEffect
+        if (Build.VERSION.SDK_INT < 31 || !firstFrame || ended || !p.playWhenReady || speeds[speedIndex] != 1f) {
+            return@LaunchedEffect
+        }
+        val fps = p.videoFormat?.frameRate ?: return@LaunchedEffect
+        val surface = (view.videoSurfaceView as? SurfaceView)?.holder?.surface ?: return@LaunchedEffect
+        var manual = false
+        try {
+            val manager = context.getSystemService(android.hardware.display.DisplayManager::class.java)
+            val preference = manager?.matchContentFrameRateUserPreference ?: return@LaunchedEffect
+            if (frameRateSwitch(Build.VERSION.SDK_INT, preference, p.duration, fps) != FrameRateSwitch.ALWAYS) return@LaunchedEffect
+            val changed = requestMovieMode(view, surface, fps) {
+                modeSwitching = true
+                // Drain the renderer command before the app votes on the same surface.
+                p.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF)
+                manual = true
+                p.pause()
+                val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+                p.createMessage { _, _ -> ready.complete(Unit) }.send()
+                kotlinx.coroutines.withTimeoutOrNull(1000L) { ready.await() } != null &&
+                    modeSwitching && player === p && p.playerError == null
+            }
+            if (changed) delay(2000L)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            // A removed display or surface must not break playback.
+        } finally {
+            if (player === p && manual) {
+                p.setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+            }
+            if (player === p && modeSwitching) {
+                modeSwitching = false
+                if (wantsPlayback && p.playerError == null && p.playbackState != Player.STATE_ENDED) p.play()
+            }
+        }
+    }
+    var videoFps by remember(activeEntry.uri) { mutableFloatStateOf(0f) }
+    var displayHz by remember(activeEntry.uri) { mutableFloatStateOf(0f) }
+    var bufferedMs by remember(activeEntry.uri) { mutableLongStateOf(0L) }
+    var bufferBytes by remember(activeEntry.uri) { mutableLongStateOf(0L) }
+    var readRate by remember(activeEntry.uri) { mutableLongStateOf(0L) }
+    LaunchedEffect(panel, player) {
+        val active = player ?: return@LaunchedEffect
+        while (panel == PlayerPanel.INFO) {
+            bufferedMs = active.totalBufferedDuration
+            bufferBytes = allocator?.totalBytesAllocated?.toLong() ?: 0L
+            readRate = throughput?.bytesPerSecond() ?: 0L
+            videoFps = active.videoFormat?.frameRate ?: 0f
+            displayHz = playerView?.display?.mode?.refreshRate ?: 0f
+            delay(1000L)
+        }
+    }
     val title = metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: activeEntry.name
     Box(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { event ->
@@ -375,7 +489,11 @@ internal fun MediaViewer(
                     true
                 }
                 Key.MediaPause -> {
-                    if (isFirstDown) { p?.pause(); controlsVisible = true; interaction++ }
+                    if (isFirstDown) {
+                        pausePlayback(p)
+                        controlsVisible = true
+                        interaction++
+                    }
                     true
                 }
                 Key.MediaFastForward -> {
@@ -442,6 +560,7 @@ internal fun MediaViewer(
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
+                    playerView = this
                     useController = false
                     isFocusable = false
                     layoutParams = ViewGroup.LayoutParams(-1, -1)
@@ -459,7 +578,7 @@ internal fun MediaViewer(
                 if (it.resizeMode != aspectModes[aspect]) it.resizeMode = aspectModes[aspect]
                 it.subtitleView?.setFractionalTextSize(captionFractions[captionSize])
             },
-            onRelease = { it.player = null; it.keepScreenOn = false },
+            onRelease = { it.player = null; it.keepScreenOn = false; playerView = null },
             modifier = Modifier.fillMaxSize()
         )
         if (!video) {
@@ -513,6 +632,7 @@ internal fun MediaViewer(
         // Loading state stays centered and visible even while the controls are hidden.
         val status = when {
             error != null -> null
+            modeSwitching -> stringResource(R.string.player_matching_refresh)
             buffering -> stringResource(R.string.player_buffering)
             video && !firstFrame && !ended -> stringResource(R.string.player_waiting_video)
             else -> null
@@ -536,6 +656,10 @@ internal fun MediaViewer(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                unsupportedAudio?.let {
+                    Text(stringResource(R.string.player_audio_unsupported_notice, it),
+                        style = MaterialTheme.typography.bodyLarge, color = colors.error, maxLines = 2)
+                }
                 if (playlist.size > 1) {
                     Text(stringResource(R.string.player_playlist_position, currentIndex + 1, playlist.size),
                         style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
@@ -708,7 +832,10 @@ internal fun MediaViewer(
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
                 when (panel) {
-                    PlayerPanel.INFO -> PlayerInfo(tracks, video, firstFrame, captionPresent, selectedDesc)
+                    PlayerPanel.INFO -> PlayerInfo(
+                        tracks, video, firstFrame, captionPresent, selectedDesc,
+                        PlaybackNumbers(firstFrameMs, readRate, bufferedMs, bufferBytes, droppedFrames, videoFps, displayHz)
+                    )
                     PlayerPanel.SUBTITLES -> if (p != null) {
                         val textGroups = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
                         val captionLabels = listOf(
@@ -798,14 +925,16 @@ internal fun MediaViewer(
                             }
                             for ((groupIndex, group) in groups.withIndex()) {
                                 for (i in 0 until group.length) {
-                                    if (!group.isTrackSupported(i)) continue
+                                    val supported = group.isTrackSupported(i)
                                     item(key = "$type:$groupIndex:$i") {
                                         val format = group.getTrackFormat(i)
                                         PanelOption(
                                             trackDisplayName(format, i),
                                             selected = !automatic && group.isTrackSelected(i),
                                             selectedDescription = selectedDesc,
-                                            supporting = describeTrack(format)
+                                            supporting = if (supported) describeTrack(format)
+                                            else stringResource(R.string.player_track_unsupported, describeTrack(format)),
+                                            enabled = supported
                                         ) { selectTrack(p, group, i) }
                                     }
                                 }
@@ -820,6 +949,16 @@ internal fun MediaViewer(
 }
 
 private enum class PlayerPanel { NONE, SUBTITLES, AUDIO, VIDEO, INFO }
+
+private data class PlaybackNumbers(
+    val firstFrameMs: Long,
+    val readBytesPerSecond: Long,
+    val bufferedMs: Long,
+    val bufferBytes: Long,
+    val droppedFrames: Int,
+    val videoFps: Float,
+    val displayHz: Float
+)
 
 @Composable
 private fun TransportButton(
@@ -860,11 +999,13 @@ private fun PanelOption(
     selectedDescription: String,
     modifier: Modifier = Modifier,
     supporting: String? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     ListItem(
         selected = selected,
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier,
         headlineContent = { Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = if (supporting != null) {
@@ -879,9 +1020,29 @@ private fun PanelOption(
 // Technical diagnostics for the Info panel; it holds no focusable controls.
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-private fun PlayerInfo(tracks: Tracks, video: Boolean, firstFrame: Boolean, captionPresent: Boolean, selectedDesc: String) {
+private fun PlayerInfo(
+    tracks: Tracks,
+    video: Boolean,
+    firstFrame: Boolean,
+    captionPresent: Boolean,
+    selectedDesc: String,
+    numbers: PlaybackNumbers
+) {
     val colors = MaterialTheme.colorScheme
+    val context = LocalContext.current
     Column(Modifier.padding(horizontal = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (numbers.firstFrameMs >= 0) Text(stringResource(R.string.player_stat_first_frame, numbers.firstFrameMs))
+        if (numbers.readBytesPerSecond > 0) {
+            Text(stringResource(R.string.player_stat_read_speed, Formatter.formatShortFileSize(context, numbers.readBytesPerSecond)))
+        }
+        Text(stringResource(R.string.player_stat_buffer, numbers.bufferedMs / 1000, Formatter.formatShortFileSize(context, numbers.bufferBytes)))
+        if (video) {
+            Text(stringResource(R.string.player_stat_dropped, numbers.droppedFrames))
+            if (numbers.videoFps > 0f && numbers.displayHz > 0f) {
+                Text(stringResource(R.string.player_stat_frame_rate,
+                    String.format(Locale.ROOT, "%.3f", numbers.videoFps), String.format(Locale.ROOT, "%.2f", numbers.displayHz)))
+            }
+        }
         if (video) {
             Text(stringResource(if (firstFrame) R.string.player_video_rendered else R.string.player_video_not_rendered))
         }
@@ -912,7 +1073,8 @@ private fun PlayerInfo(tracks: Tracks, video: Boolean, firstFrame: Boolean, capt
                             )
                         }
                         Text(
-                            describeTrack(group.getTrackFormat(i)) + if (group.isTrackSupported(i)) "" else " (unsupported)",
+                            if (group.isTrackSupported(i)) describeTrack(group.getTrackFormat(i))
+                            else stringResource(R.string.player_track_unsupported, describeTrack(group.getTrackFormat(i))),
                             color = if (selected) colors.primary else colors.onSurface,
                             style = MaterialTheme.typography.bodySmall
                         )

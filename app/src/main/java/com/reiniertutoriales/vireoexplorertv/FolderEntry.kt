@@ -4,12 +4,18 @@ import android.text.format.Formatter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -48,8 +54,55 @@ internal fun FolderEntry(
     }
 }
 
-internal val ExplorerGridWidth = 156.dp
-private val ExplorerGridArtworkHeight = 84.dp
+internal val ExplorerGridWidth = 180.dp
+
+// Page by measured rows. Preserve the column unless the last row is incomplete.
+internal fun explorerPageIndex(current: Int, count: Int, columns: Int, rows: Int, forward: Boolean): Int {
+    if (count <= 0) return -1
+    val width = columns.coerceAtLeast(1)
+    val index = current.coerceIn(0, count - 1)
+    val step = rows.coerceAtLeast(1)
+    val row = (index / width + if (forward) step else -step).coerceIn(0, (count - 1) / width)
+    return (row * width + index % width).coerceAtMost(count - 1)
+}
+
+internal fun Modifier.explorerPaging(
+    grid: Boolean,
+    gridState: LazyGridState,
+    listState: LazyListState,
+    count: Int,
+    focusedIndex: () -> Int,
+    move: (Int) -> Unit
+): Modifier = onPreviewKeyEvent { event ->
+    if (event.type != KeyEventType.KeyDown || count == 0) return@onPreviewKeyEvent false
+    val forward = when (event.key) {
+        Key.PageDown, Key.ChannelDown -> true
+        Key.PageUp, Key.ChannelUp -> false
+        else -> return@onPreviewKeyEvent false
+    }
+    val columns = if (grid) gridState.layoutInfo.maxSpan else 1
+    val rows = if (grid) {
+        val info = gridState.layoutInfo
+        info.visibleItemsInfo.filter {
+            it.row >= 0 && it.offset.y >= info.viewportStartOffset &&
+                it.offset.y + it.size.height <= info.viewportEndOffset
+        }.map { it.row }.distinct().size
+    } else {
+        val info = listState.layoutInfo
+        info.visibleItemsInfo.count {
+            it.offset >= info.viewportStartOffset && it.offset + it.size <= info.viewportEndOffset
+        }
+    }
+    val current = focusedIndex()
+    if (current < 0) return@onPreviewKeyEvent false
+    val target = explorerPageIndex(current, count, columns, rows, forward)
+    if (target != current) move(target)
+    true
+}
+
+internal fun compactFolderPath(parts: List<String>): String =
+    if (parts.size <= 3) parts.joinToString("  /  ")
+    else (listOf(parts.first(), "…") + parts.takeLast(2)).joinToString("  /  ")
 
 @Composable
 internal fun ExplorerLayoutButton(grid: Boolean, enabled: Boolean, onToggle: () -> Unit) {
@@ -78,11 +131,10 @@ internal fun ExplorerFileItem(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val shape = VireoCardShape
-    val listBadgeShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-    val restingBorder = Border(BorderStroke(1.dp, colors.borderVariant), shape = shape)
-    val selectedRestingBorder = Border(BorderStroke(1.dp, colors.primary), shape = shape)
-    val focusBorder = Border(BorderStroke(3.dp, colors.primary), shape = shape)
+    val shape = VireoEntryShape
+    val listBadgeShape = VireoThumbnailShape
+    val selectedRestingBorder = Border(BorderStroke(2.dp, colors.primary), shape = shape)
+    val focusBorder = Border(BorderStroke(2.dp, colors.onSurface), shape = shape)
     val size = remember(context, directory, bytes) {
         if (!directory && bytes >= 0) Formatter.formatFileSize(context, bytes) else null
     }
@@ -105,75 +157,64 @@ internal fun ExplorerFileItem(
                 contentColor = colors.onSurface,
                 selectedContainerColor = colors.primaryContainer,
                 selectedContentColor = colors.onPrimaryContainer,
-                focusedContainerColor = colors.surfaceVariant,
-                focusedContentColor = colors.onSurface,
-                focusedSelectedContainerColor = colors.primaryContainer,
-                focusedSelectedContentColor = colors.onPrimaryContainer
+                focusedContainerColor = colors.inverseSurface,
+                focusedContentColor = colors.inverseOnSurface,
+                focusedSelectedContainerColor = colors.inverseSurface,
+                focusedSelectedContentColor = colors.inverseOnSurface
             ),
             border = SelectableSurfaceDefaults.border(
-                border = restingBorder,
                 selectedBorder = selectedRestingBorder,
                 focusedBorder = focusBorder,
                 focusedSelectedBorder = focusBorder
             ),
-            scale = SelectableSurfaceDefaults.scale(focusedScale = 1.05f, focusedSelectedScale = 1.05f)
+            scale = SelectableSurfaceDefaults.scale(focusedScale = 1.035f, focusedSelectedScale = 1.035f)
         ) {
-            Column(Modifier.fillMaxWidth()) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(ExplorerGridArtworkHeight)
-                        .background(tone.container),
-                    contentAlignment = Alignment.Center
+            if (directory) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (directory) {
+                    Box(
+                        Modifier.size(44.dp).background(tone.container, listBadgeShape),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            painterResource(R.drawable.symbol_folder_filled),
-                            contentDescription = null,
-                            modifier = Modifier.size(44.dp),
-                            tint = tone.icon
+                            painterResource(if (selected) R.drawable.symbol_check else R.drawable.symbol_folder_filled),
+                            contentDescription = null, modifier = Modifier.size(32.dp), tint = tone.icon
                         )
-                    } else {
-                        artwork(Modifier.fillMaxSize())
                     }
-                    if (selected) {
-                        Box(
-                            Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp)
-                                .background(colors.primary, VireoPillShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.symbol_check),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                                tint = colors.onPrimary
-                            )
+                    Text(
+                        name, modifier = Modifier.weight(1f), maxLines = 2,
+                        overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium
+                    )
+                }
+            } else {
+                Column(Modifier.fillMaxWidth()) {
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(tone.container),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        artwork(Modifier.fillMaxSize())
+                        if (selected) {
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp)
+                                    .background(colors.primary, VireoPillShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(painterResource(R.drawable.symbol_check), null, modifier = Modifier.size(18.dp), tint = colors.onPrimary)
+                            }
                         }
                     }
-                }
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        name,
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleSmall
-                    )
-                    if (subtitle.isNotEmpty()) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text(
-                            subtitle,
-                            modifier = Modifier.fillMaxWidth(),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant
+                            name, minLines = 2, maxLines = 2,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall
                         )
-                    } else {
-                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
             }
@@ -198,8 +239,7 @@ internal fun ExplorerFileItem(
                     typeLabel,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant
+                    style = MaterialTheme.typography.labelMedium
                 )
             }} else null,
             leadingContent = {
@@ -213,7 +253,7 @@ internal fun ExplorerFileItem(
                         Icon(
                             painterResource(R.drawable.symbol_folder_filled),
                             null,
-                            modifier = Modifier.size(26.dp),
+                            modifier = Modifier.size(32.dp),
                             tint = tone.icon
                         )
                     } else {
@@ -237,20 +277,19 @@ internal fun ExplorerFileItem(
                     }
                 }
             } else size?.let {
-                { Text(it, style = MaterialTheme.typography.labelLarge, color = colors.primary) }
+                { Text(it, style = MaterialTheme.typography.labelLarge) }
             },
             colors = ListItemDefaults.colors(
                 containerColor = colors.surface,
                 contentColor = colors.onSurface,
                 selectedContainerColor = colors.primaryContainer,
                 selectedContentColor = colors.onPrimaryContainer,
-                focusedContainerColor = colors.surfaceVariant,
-                focusedContentColor = colors.onSurface,
-                focusedSelectedContainerColor = colors.primaryContainer,
-                focusedSelectedContentColor = colors.onPrimaryContainer
+                focusedContainerColor = colors.inverseSurface,
+                focusedContentColor = colors.inverseOnSurface,
+                focusedSelectedContainerColor = colors.inverseSurface,
+                focusedSelectedContentColor = colors.inverseOnSurface
             ),
             border = ListItemDefaults.border(
-                border = restingBorder,
                 selectedBorder = selectedRestingBorder,
                 focusedBorder = focusBorder,
                 focusedSelectedBorder = focusBorder
