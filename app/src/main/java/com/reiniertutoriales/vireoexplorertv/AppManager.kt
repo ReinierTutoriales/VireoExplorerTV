@@ -66,6 +66,7 @@ internal fun AppManager(
     var cleaningOwnCache by remember { mutableStateOf(false) }
     var confirmCacheCleanup by remember { mutableStateOf(false) }
     var systemCache by remember { mutableStateOf<CacheEstimate?>(null) }
+    var mediaDuplicatesOpen by rememberSaveable { mutableStateOf(false) }
     var releasingSystemCache by remember { mutableStateOf(false) }
     var confirmSystemCache by remember { mutableStateOf(false) }
     var systemFreedBytes by remember { mutableLongStateOf(0L) }
@@ -102,6 +103,10 @@ internal fun AppManager(
         if (!applicationsPage || !loading) primaryFocus.requestFocus()
     }
     BackHandler(onBack = onClose)
+    if (mediaDuplicatesOpen) {
+        MediaDuplicates(onClose = { mediaDuplicatesOpen = false; revision++ })
+        return
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         statsJob?.cancel()
@@ -411,6 +416,30 @@ internal fun AppManager(
                                     }
                                 }
                             }
+                        }
+
+                        item {
+                            ListItem(
+                                selected = false,
+                                onClick = { mediaDuplicatesOpen = true },
+                                leadingContent = {
+                                    Box(Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
+                                        ExplorerIcon(R.drawable.symbol_content_copy)
+                                    }
+                                },
+                                headlineContent = { Text(stringResource(R.string.media_duplicates_title)) },
+                                supportingContent = {
+                                    Text(stringResource(R.string.media_duplicates_subtitle), color = colors.onSurfaceVariant)
+                                },
+                                shape = ListItemDefaults.shape(VireoCardShape),
+                                colors = ListItemDefaults.colors(
+                                    containerColor = colors.surface,
+                                    contentColor = colors.onSurface,
+                                    focusedContainerColor = colors.surfaceVariant,
+                                    focusedContentColor = colors.onSurface
+                                ),
+                                border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
+                            )
                         }
 
                         item {

@@ -9,3 +9,6 @@ Source: https://developer.android.com/reference/android/os/storage/StorageManage
 - The estimate shown is `getAllocatableBytes − StorageStatsManager.getFreeBytes`, and the result is the measured change in free bytes.
 - Apps cannot read other apps' `Android/data` or private cache directories, even with all-files access.
 Duplicate and temporary-file review of shared storage still requires all-files access, or an authorized folder for SAF. Physical validation is pending.
+
+## Duplicate media without all-files access (2026-12-18)
+Some TV firmwares have no settings screen for all-files access, which left the internal-storage review unusable. "Duplicate photos, videos and music" reads MediaStore images, video and audio with the media read permission, groups them by exact size and then by full SHA-256, and keeps the oldest file of each group. It never allows selecting every copy of a group. Deletion uses `MediaStore.createDeleteRequest` on API 30+ and `ContentResolver.delete` with legacy write permission below. Temporary files that are not media remain visible only with all-files access or through an authorized folder. Physical validation is pending.

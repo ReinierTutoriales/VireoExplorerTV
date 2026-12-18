@@ -355,4 +355,18 @@
     <string name="cleaner_system_cache_confirm">Android will delete cached files of all apps to free space. Apps keep their data and settings; they may start slower the first time and download thumbnails again.</string>
     <string name="cleaner_system_cache_freed">Android freed %1$s of cached data.</string>
     <string name="cleaner_system_cache_nothing">Android found no cached data to free right now.</string>
+    <string name="media_duplicates_title">Duplicate photos, videos and music</string>
+    <string name="media_duplicates_subtitle">Finds identical copies by content using Android\'s media library. Works without all-files access.</string>
+    <string name="media_duplicates_permission">To compare your photos, videos and music, allow access to them. Files are only read on this TV.</string>
+    <string name="media_duplicates_allow">Allow access to media</string>
+    <string name="media_duplicates_scanning">Comparing contents… %1$d%%</string>
+    <string name="media_duplicates_none">No duplicate photos, videos or music found.</string>
+    <string name="media_duplicates_summary">%1$d groups · %2$s can be freed</string>
+    <string name="media_duplicates_delete">Delete copies (%1$d)</string>
+    <string name="media_duplicates_confirm">Delete %1$d copies (%2$s)? The oldest file of each group is kept. Android asks for confirmation.</string>
+    <string name="media_duplicates_deleted">Deleted copies: %1$s freed.</string>
+    <string name="media_duplicates_failed">Could not complete the duplicate review.</string>
+    <string name="media_duplicates_marked">Delete</string>
+    <string name="media_duplicates_kept">Keep (original)</string>
+    <string name="media_duplicates_kept_manual">Keep</string>
 </resources>

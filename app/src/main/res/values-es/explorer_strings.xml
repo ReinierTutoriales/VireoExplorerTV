@@ -359,4 +359,18 @@
     <string name="cleaner_system_cache_confirm">Android borrará los archivos en caché de todas las apps para liberar espacio. Las apps conservan sus datos y ajustes; puede que la primera vez tarden más en abrir y vuelvan a descargar miniaturas.</string>
     <string name="cleaner_system_cache_freed">Android liberó %1$s de datos en caché.</string>
     <string name="cleaner_system_cache_nothing">Android no encontró datos en caché que liberar ahora.</string>
+    <string name="media_duplicates_title">Fotos, vídeos y música duplicados</string>
+    <string name="media_duplicates_subtitle">Busca copias idénticas por contenido con la biblioteca multimedia de Android. Funciona sin acceso a todos los archivos.</string>
+    <string name="media_duplicates_permission">Para comparar tus fotos, vídeos y música, permite el acceso a ellos. Los archivos solo se leen en esta TV.</string>
+    <string name="media_duplicates_allow">Permitir acceso a multimedia</string>
+    <string name="media_duplicates_scanning">Comparando contenido… %1$d%%</string>
+    <string name="media_duplicates_none">No hay fotos, vídeos ni música duplicados.</string>
+    <string name="media_duplicates_summary">%1$d grupos · se pueden liberar %2$s</string>
+    <string name="media_duplicates_delete">Eliminar copias (%1$d)</string>
+    <string name="media_duplicates_confirm">¿Eliminar %1$d copias (%2$s)? Se conserva el archivo más antiguo de cada grupo. Android pedirá confirmación.</string>
+    <string name="media_duplicates_deleted">Copias eliminadas: %1$s liberados.</string>
+    <string name="media_duplicates_failed">No se pudo completar la revisión de duplicados.</string>
+    <string name="media_duplicates_marked">Eliminar</string>
+    <string name="media_duplicates_kept">Conservar (original)</string>
+    <string name="media_duplicates_kept_manual">Conservar</string>
 </resources>
