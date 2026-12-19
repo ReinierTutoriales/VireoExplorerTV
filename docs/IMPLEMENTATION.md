@@ -409,3 +409,13 @@ La lectura directa reconoce tablas MBR con particiones lógicas y GPT con compro
 Al elegir un archivo se pide confirmación para copiarlo a Descargas. La copia usa la verificación de tamaño y SHA-256 existente. Desde API 29 se publica con MediaStore tras verificarla. La vía directa no formatea, modifica ni monta el disco. Para reproducir un archivo por esta vía primero se guarda la copia.
 
 Se probaron en JVM cuatro imágenes de 96 MiB creadas con FATtools 1.1.23 (MBR y GPT con FAT32 y exFAT). En cada una se recuperó un archivo de 198913 bytes con nombre Unicode en una subcarpeta. Se verificaron también 25 archivos de una imagen NTFS de 128 MiB creada con mkntfs y ntfscp. Los bytes se compararon con los originales. Estas herramientas de prueba no se distribuyen. Las pruebas unitarias incluyen corrupción de tablas, lecturas cortas, direcciones de 64 bits, cancelación y registros NTFS inválidos. Falta comprobar la solicitud de permiso, el mando y la conexión física en Android TV y Google TV.
+
+## Carpeta azul petróleo del lanzador (2026-12-19)
+
+Se actualizaron los 15 PNG de mdpi a xxxhdpi. El banner de 640 × 360 coincide con el diseño aprobado (SHA-256 `e89ce926b76fe5308f4b093c5904ea99bfe80f162ec65a24cb24d4eaa01cf583`). El icono cuadrado usa la misma carpeta sobre negro. La capa adaptativa de 108 dp conserva la transparencia exterior y centra la carpeta a 50 dp de ancho. En las cinco densidades se verificaron las dimensiones y la ausencia de píxeles opacos o semitransparentes fuera del círculo adaptativo de 66 dp. Falta comprobar el resultado en TV física.
+
+El propietario eligió mantener el banner sin texto. La etiqueta del sistema no sustituye el nombre exigido por TV-BN.
+
+- [Recursos para TV](https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines)
+- [Zona segura adaptativa](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive)
+- [Calidad de TV](https://developer.android.com/develop/adaptive-apps/quality-guidelines/tv-app-quality)
