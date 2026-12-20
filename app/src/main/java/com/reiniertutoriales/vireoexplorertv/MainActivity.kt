@@ -1416,21 +1416,57 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                         item {
-                            Surface(
-                                shape = VireoCardShape,
-                                colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
-                                border = restingBorder,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(stringResource(R.string.settings_about_title), style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        stringResource(R.string.settings_about_subtitle, BuildConfig.VERSION_NAME),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = colors.onSurfaceVariant
-                                    )
-                                }
-                            }
+                            val abi = remember { Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "unknown" } }
+                            ListItem(
+                                selected = false,
+                                onClick = { navigateFromDrawer(ExplorerPage.SUPPORT) },
+                                leadingContent = {
+                                    Box(
+                                        Modifier.size(42.dp).background(VireoInternalTone.container, VireoThumbnailShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            painterResource(R.drawable.symbol_info),
+                                            contentDescription = null,
+                                            modifier = Modifier.size(22.dp),
+                                            tint = VireoInternalTone.icon
+                                        )
+                                    }
+                                },
+                                headlineContent = { Text(stringResource(R.string.settings_about_title)) },
+                                supportingContent = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            stringResource(
+                                                R.string.settings_about_details,
+                                                BuildConfig.VERSION_NAME,
+                                                BuildConfig.VERSION_CODE,
+                                                Build.VERSION.RELEASE,
+                                                Build.VERSION.SDK_INT,
+                                                abi
+                                            ),
+                                            color = colors.onSurfaceVariant
+                                        )
+                                        Text(
+                                            stringResource(R.string.settings_about_open_support),
+                                            color = colors.primary
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = ListItemDefaults.shape(VireoCardShape),
+                                colors = ListItemDefaults.colors(
+                                    containerColor = colors.surface,
+                                    contentColor = colors.onSurface,
+                                    focusedContainerColor = colors.surfaceVariant,
+                                    focusedContentColor = colors.onSurface
+                                ),
+                                border = ListItemDefaults.border(
+                                    border = Border.None,
+                                    focusedBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
+                                ),
+                                scale = ListItemDefaults.scale(focusedScale = 1.015f)
+                            )
                         }
                     }
                     else -> Unit

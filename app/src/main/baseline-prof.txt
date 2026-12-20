@@ -7,6 +7,6 @@ HSPLcom/reiniertutoriales/vireoexplorertv/ExplorerModel;->**(**)**
 Lcom/reiniertutoriales/vireoexplorertv/ExplorerModel;
 HSPLcom/reiniertutoriales/vireoexplorertv/ExplorerPreferences;->**(**)**
 HSPLcom/reiniertutoriales/vireoexplorertv/VolumesKt;->**(**)**
-Lcom/reiniertutoriales/vireoexplorertv/Storage;->**(**)**
+HSPLcom/reiniertutoriales/vireoexplorertv/Storage;->**(**)**
 Lcom/reiniertutoriales/vireoexplorertv/Storage;
 Lcom/reiniertutoriales/vireoexplorertv/Entry;

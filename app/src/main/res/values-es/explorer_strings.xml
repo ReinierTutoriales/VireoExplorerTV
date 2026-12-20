@@ -299,7 +299,6 @@
     <string name="settings_clear_resume">Borrar historial de reproducción</string>
     <string name="settings_resume_cleared">Historial de reproducción borrado</string>
     <string name="settings_about_title">Acerca de VireoExplorerTV</string>
-    <string name="settings_about_subtitle">Versión %1$s · Explorador nativo para Android TV y Google TV</string>
     <string name="smb_upload_cancelled">Subida cancelada. Revisa el destino antes de reintentar.</string>
     <string name="smb_upload_failed">No se pudo confirmar la subida. Revisa el destino, el permiso de escritura y la conexión.</string>
     <string name="smb_listing_truncated">Se muestran los primeros %1$d elementos devueltos por el servidor. La carpeta contiene más.</string>
@@ -451,4 +450,11 @@
     <string name="smb_save_credentials_failed">No se pudieron guardar las credenciales</string>
     <string name="smb_resolve_timeout">Tiempo de espera agotado al resolver el servidor</string>
     <string name="smb_resolve_failed">No se pudo resolver el servidor</string>
+    <string name="support_open_update">Abrir versión %1$s</string>
+    <string name="support_open_update_hint">Abre la última versión en GitHub o escanea el código QR.</string>
+    <string name="support_rate_limited">Se alcanzó el límite de consultas de GitHub. Inténtalo en unos minutos.</string>
+    <string name="support_status_current">Actualizado</string>
+    <string name="support_status_new">Nueva %1$s</string>
+    <string name="settings_about_details">Versión %1$s (%2$d) · Android %3$s (API %4$d) · %5$s</string>
+    <string name="settings_about_open_support">Buscar actualizaciones, informar de problemas y ver opciones de soporte</string>
 </resources>
