@@ -440,7 +440,7 @@
     <string name="smb_operation_failed">Operación fallida: conflicto de nombre, acceso o conexión</string>
     <string name="smb_download_cancelled">Descarga cancelada</string>
     <string name="smb_downloads_failed">No se pudo guardar en Descargas</string>
-    <string name="smb_picker_unavailable">Selector de destino del sistema no disponible</string>
+    <string name="smb_destination_picker_unavailable">Selector de destino del sistema no disponible</string>
     <string name="smb_renamed">Renombrado</string>
     <string name="smb_deleted">Elemento remoto eliminado</string>
     <string name="smb_delete_failed">No se pudo eliminar: el elemento cambió, la carpeta no está vacía, acceso o conexión</string>

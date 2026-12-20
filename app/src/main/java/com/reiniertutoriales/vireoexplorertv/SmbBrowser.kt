@@ -774,7 +774,7 @@ internal fun SmbBrowser(
                                     catch (_: Exception) {
                                         pending = null
                                         if (downloadsAvailable) saveDirectToDownloads(remotePath, selectedSmbItem)
-                                        else smbModel.status = resources.getString(R.string.smb_picker_unavailable)
+                                        else smbModel.status = resources.getString(R.string.smb_destination_picker_unavailable)
                                     }
                                 }
                             )
@@ -1403,7 +1403,7 @@ internal fun SmbBrowser(
                         } else {
                             pending = remotePath to entry
                             try { destination.launch(entry.name) }
-                            catch (_: Exception) { pending = null; smbModel.status = resources.getString(R.string.smb_picker_unavailable) }
+                            catch (_: Exception) { pending = null; smbModel.status = resources.getString(R.string.smb_destination_picker_unavailable) }
                         }
                     }
 

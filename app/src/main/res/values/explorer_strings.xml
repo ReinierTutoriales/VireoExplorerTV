@@ -436,7 +436,7 @@
     <string name="smb_operation_failed">Operation failed: name conflict, access or connection</string>
     <string name="smb_download_cancelled">Download cancelled</string>
     <string name="smb_downloads_failed">Could not save to Downloads</string>
-    <string name="smb_picker_unavailable">System destination picker unavailable</string>
+    <string name="smb_destination_picker_unavailable">System destination picker unavailable</string>
     <string name="smb_renamed">Renamed</string>
     <string name="smb_deleted">Remote item deleted</string>
     <string name="smb_delete_failed">Delete failed: item changed, folder not empty, access or connection</string>
