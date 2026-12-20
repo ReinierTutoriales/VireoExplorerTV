@@ -1,6 +1,10 @@
 package com.reiniertutoriales.vireoexplorertv
 
+import android.content.ContentResolver
+import android.database.ContentObserver
+import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.os.FileObserver
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.Dispatchers
@@ -37,3 +41,31 @@ private fun legacyFileObserver(directory: File, changed: () -> Unit): FileObserv
     object : FileObserver(directory.absolutePath, folderChangeEvents) {
         override fun onEvent(event: Int, path: String?) { changed() }
     }
+
+/**
+ * Document-provider folders announce changes through the notification URI of their children cursor. The cursor
+ * stays open while observed because providers such as ExternalStorageProvider only watch the directory while a
+ * cursor for it is alive. A provider that sends no notifications simply never emits.
+ */
+internal fun observeDocumentFolderChanges(resolver: ContentResolver, folder: Uri): Flow<Unit> = callbackFlow<Unit> {
+    val children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, DocumentsContract.getDocumentId(folder))
+    val cursor = try {
+        resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+    if (cursor == null) {
+        awaitClose()
+        return@callbackFlow
+    }
+    val observer = object : ContentObserver(null) {
+        override fun onChange(selfChange: Boolean) { trySend(Unit) }
+    }
+    cursor.registerContentObserver(observer)
+    awaitClose {
+        cursor.unregisterContentObserver(observer)
+        cursor.close()
+    }
+}.conflate().flowOn(Dispatchers.IO)

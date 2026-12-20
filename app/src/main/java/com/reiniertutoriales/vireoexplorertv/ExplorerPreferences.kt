@@ -38,7 +38,7 @@ internal class ExplorerPreferences(context: Context) {
         .map {
             ExplorerSettings(
                 grid = it[grid] ?: true,
-                sort = (it[sort] ?: 0).coerceIn(0, 3),
+                sort = (it[sort] ?: 0).coerceIn(0, EXPLORER_SORT_COUNT - 1),
                 showHidden = it[showHidden] ?: false,
                 captionSize = (it[captionSize] ?: 1).coerceIn(0, 2),
                 slideshowSeconds = (it[slideshowSeconds] ?: 5).let { sec -> if (sec in listOf(3, 5, 10)) sec else 5 },
@@ -49,8 +49,8 @@ internal class ExplorerPreferences(context: Context) {
 
     suspend fun toggleGrid() { store.edit { it[grid] = !(it[grid] ?: true) } }
     suspend fun setGrid(enabled: Boolean) { store.edit { it[grid] = enabled } }
-    suspend fun setSort(index: Int) { store.edit { it[sort] = index.coerceIn(0, 3) } }
-    suspend fun nextSort() { store.edit { it[sort] = ((it[sort] ?: 0).coerceIn(0, 3) + 1) % 4 } }
+    suspend fun setSort(index: Int) { store.edit { it[sort] = index.coerceIn(0, EXPLORER_SORT_COUNT - 1) } }
+    suspend fun nextSort() { store.edit { it[sort] = ((it[sort] ?: 0).coerceIn(0, EXPLORER_SORT_COUNT - 1) + 1) % EXPLORER_SORT_COUNT } }
     suspend fun setShowHidden(enabled: Boolean) { store.edit { it[showHidden] = enabled } }
     suspend fun toggleShowHidden() { store.edit { it[showHidden] = !(it[showHidden] ?: false) } }
     suspend fun setCaptionSize(index: Int) { store.edit { it[captionSize] = index.coerceIn(0, 2) } }

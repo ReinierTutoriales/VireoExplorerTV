@@ -24,7 +24,16 @@ import java.security.MessageDigest
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
-data class Entry(val uri: Uri, val name: String, val mime: String, val size: Long, val flags: Int, val cleanupStamp: CleanupStamp? = null) {
+data class Entry(
+    val uri: Uri,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val flags: Int,
+    val cleanupStamp: CleanupStamp? = null,
+    /** Last modification in epoch milliseconds, or 0 when the provider does not report it. */
+    val modified: Long = 0L
+) {
     val directory get() = mime == D.Document.MIME_TYPE_DIR
 }
 
@@ -109,7 +118,7 @@ class Storage(private val resolver: ContentResolver) {
         if (mime.startsWith("image/") || mime.startsWith("video/")) {
             flags = flags or D.Document.FLAG_SUPPORTS_THUMBNAIL
         }
-        return Entry(Uri.fromFile(file), file.name.ifEmpty { file.path }, mime, size, flags)
+        return Entry(Uri.fromFile(file), file.name.ifEmpty { file.path }, mime, size, flags, modified = file.lastModified())
     }
 
     private fun requireGrant(uri: Uri, write: Boolean = false) {
@@ -214,17 +223,18 @@ class Storage(private val resolver: ContentResolver) {
             D.Document.COLUMN_DISPLAY_NAME,
             D.Document.COLUMN_MIME_TYPE,
             D.Document.COLUMN_SIZE,
-            D.Document.COLUMN_FLAGS
+            D.Document.COLUMN_FLAGS,
+            D.Document.COLUMN_LAST_MODIFIED
         )
-        val projection = if (reviewCleanup) columns + D.Document.COLUMN_LAST_MODIFIED else columns
-        val cursor = resolver.query(uri, projection, null, null, null) ?: error("Storage unavailable")
+        val cursor = resolver.query(uri, columns, null, null, null) ?: error("Storage unavailable")
         cursor.use { c ->
-            val modifiedColumn = if (reviewCleanup) {
-                runCatching { c.getColumnIndexOrThrow(D.Document.COLUMN_LAST_MODIFIED) }.getOrNull()
-            } else null
+            val modifiedColumn = c.getColumnIndex(D.Document.COLUMN_LAST_MODIFIED)
             buildList {
                 while (size < limit && c.moveToNext()) {
                     coroutineContext.ensureActive()
+                    val modified = if (modifiedColumn >= 0 && !c.isNull(modifiedColumn)) {
+                        c.getLong(modifiedColumn).coerceAtLeast(0L)
+                    } else 0L
                     add(
                         Entry(
                             D.buildDocumentUriUsingTree(parent, c.getString(0)),
@@ -232,9 +242,8 @@ class Storage(private val resolver: ContentResolver) {
                             c.getString(2) ?: "application/octet-stream",
                             if (c.isNull(3)) -1 else c.getLong(3),
                             c.getInt(4),
-                            if (modifiedColumn != null && !c.isNull(modifiedColumn))
-                                c.getLong(modifiedColumn).takeIf { it > 0 }?.let { CleanupStamp(it, null) }
-                            else null
+                            if (reviewCleanup && modified > 0) CleanupStamp(modified, null) else null,
+                            modified
                         )
                     )
                 }
@@ -763,10 +772,16 @@ class Storage(private val resolver: ContentResolver) {
             }
             return current
         }
-        val columns = arrayOf(D.Document.COLUMN_DISPLAY_NAME, D.Document.COLUMN_SIZE, D.Document.COLUMN_FLAGS, D.Document.COLUMN_MIME_TYPE)
+        val columns = arrayOf(
+            D.Document.COLUMN_DISPLAY_NAME, D.Document.COLUMN_SIZE, D.Document.COLUMN_FLAGS,
+            D.Document.COLUMN_MIME_TYPE, D.Document.COLUMN_LAST_MODIFIED
+        )
         val current = checkNotNull(resolver.query(entry.uri, columns, null, null, null)).use { c ->
             check(c.moveToFirst()) { "File unavailable" }
-            Entry(entry.uri, c.getString(0), c.getString(3), if (c.isNull(1)) -1 else c.getLong(1), c.getInt(2))
+            Entry(
+                entry.uri, c.getString(0), c.getString(3), if (c.isNull(1)) -1 else c.getLong(1), c.getInt(2),
+                modified = if (c.isNull(4)) 0L else c.getLong(4).coerceAtLeast(0L)
+            )
         }
         check(current.name == entry.name && current.size == entry.size && current.mime == entry.mime) { "File changed; scan again" }
         return current
@@ -880,7 +895,7 @@ class Storage(private val resolver: ContentResolver) {
             val folderId = documentIdentity(folder.uri)
             check(seen.add(folderId)) { "Directory cycle detected" }
             check(folder.uri.scheme != parent.scheme || folder.uri.authority != parent.authority || folderId != parentId) { "Cannot copy into source directory" }
-            val items = children(folder.uri)
+            val items = listChildren(folder.uri, sorted = false, includeWriteFlags = false)
             check(items.size <= 10000 - count) { "Directory copy limit exceeded" }
             count += items.count { !it.directory }
             plan[folder] = items
@@ -896,14 +911,17 @@ class Storage(private val resolver: ContentResolver) {
             for ((folder, items) in plan) {
                 coroutineContext.ensureActive()
                 val destination = checkNotNull(destinations[folder.uri])
+                // Every destination folder is created empty by this copy, so its names are tracked here
+                // instead of listing it again before each child (quadratic on document providers).
+                val occupied = HashSet<String>(items.size * 2)
                 for (item in items) {
                     coroutineContext.ensureActive()
-                    revalidate(item)
+                    check(occupied.add(item.name.lowercase(Locale.ROOT))) { "Destination already exists: ${item.name}" }
                     if (item.directory) {
-                        check(!hasChildNamed(destination, item.name))
+                        revalidate(item)
                         destinations[item.uri] = create(destination, item.name)
                     } else {
-                        transfer(item, destination, false) { progress(Math.addExact(total, it)) }
+                        transfer(item, destination, false, checkDestination = false) { progress(Math.addExact(total, it)) }
                         if (item.size >= 0) total = Math.addExact(total, item.size)
                     }
                 }
@@ -915,14 +933,28 @@ class Storage(private val resolver: ContentResolver) {
         }
     }
 
-    suspend fun transfer(entry: Entry, parent: Uri, move: Boolean, destinationName: String = entry.name, progress: (Long) -> Unit): Uri = withContext(Dispatchers.IO) {
+    suspend fun transfer(
+        entry: Entry,
+        parent: Uri,
+        move: Boolean,
+        destinationName: String = entry.name,
+        sourceParent: Uri? = null,
+        checkDestination: Boolean = true,
+        progress: (Long) -> Unit
+    ): Uri = withContext(Dispatchers.IO) {
         requireGrant(entry.uri, move)
         requireGrant(parent, true)
         require(!entry.directory && validName(entry.name) && validName(destinationName))
         val current = revalidate(entry)
         if (move) check(current.flags and D.Document.FLAG_SUPPORTS_DELETE != 0)
-        check(!hasChildNamed(parent, destinationName)) { "Destination already exists" }
+        if (checkDestination) check(!hasChildNamed(parent, destinationName)) { "Destination already exists" }
         coroutineContext.ensureActive()
+        if (destinationName == entry.name) {
+            nativeDocumentTransfer(entry, current, sourceParent, parent, move, destinationName)?.let { moved ->
+                progress(entry.size.coerceAtLeast(0L))
+                return@withContext moved
+            }
+        }
         if (move && isFileUri(entry.uri) && isFileUri(parent)) {
             val src = toFile(entry.uri)
             val dst = File(toFile(parent), destinationName)
@@ -942,10 +974,11 @@ class Storage(private val resolver: ContentResolver) {
                     transferDigest(input, output, expectedSize, progress)
                 }
             }
-            suspend fun verify(uri: Uri): TransferDigest =
-                openInput(uri).use { transferDigest(it, expected = original.bytes) }
-            check(original.matches(verify(target))) { "Destination verification failed" }
-            if (move) check(original.matches(verify(entry.uri))) { "Source changed during transfer" }
+            val copied = openInput(target).use { transferDigest(it, expected = original.bytes) }
+            check(original.matches(copied)) { "Destination verification failed" }
+            // The destination is reread in full. The source is only checked for name, size and modification
+            // time before it is deleted, which avoids a third full read of large files.
+            if (move) check(revalidate(entry).modified == current.modified) { "Source changed during transfer" }
             coroutineContext.ensureActive()
             verified = true
             if (move) delete(entry)
@@ -956,6 +989,45 @@ class Storage(private val resolver: ContentResolver) {
             }
         }
     }
+
+    /**
+     * Uses the provider's own move or copy when it advertises one inside the same tree grant, so a file on
+     * the same volume is not streamed through the app. Returns null to fall back to the verified stream copy.
+     */
+    private suspend fun nativeDocumentTransfer(
+        entry: Entry,
+        current: Entry,
+        sourceParent: Uri?,
+        parent: Uri,
+        move: Boolean,
+        destinationName: String
+    ): Uri? {
+        if (isFileUri(entry.uri) || isFileUri(parent) || !sameDocumentTree(entry.uri, parent)) return null
+        val supported = if (move) {
+            sourceParent != null && !isFileUri(sourceParent) && sameDocumentTree(sourceParent, parent) &&
+                current.flags and D.Document.FLAG_SUPPORTS_MOVE != 0
+        } else current.flags and D.Document.FLAG_SUPPORTS_COPY != 0
+        if (!supported) return null
+        if (move && D.getDocumentId(checkNotNull(sourceParent)) == D.getDocumentId(parent)) return null
+        val result = try {
+            if (move) D.moveDocument(resolver, entry.uri, sourceParent!!, parent)
+            else D.copyDocument(resolver, entry.uri, parent)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (result != null) return result
+        // Fall back only when the failed call left nothing behind.
+        check(!hasChildNamed(parent, destinationName)) { "Provider transfer failed after creating the destination" }
+        if (move) revalidate(entry)
+        return null
+    }
+
+    private fun sameDocumentTree(first: Uri, second: Uri): Boolean =
+        first.authority == second.authority &&
+            D.isTreeUri(first) && D.isTreeUri(second) &&
+            D.getTreeDocumentId(first) == D.getTreeDocumentId(second)
 
     suspend fun availableBytes(parent: Uri): Long? = withContext(Dispatchers.IO) {
         requireGrant(parent)

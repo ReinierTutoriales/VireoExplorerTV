@@ -74,7 +74,6 @@ internal fun FolderWorkspace(
 @Composable
 internal fun FolderDetails(
     entry: Entry?,
-    revision: Int,
     enabled: Boolean,
     canMove: Boolean,
     onOpen: () -> Unit,
@@ -118,7 +117,7 @@ internal fun FolderDetails(
                         tint = tone.icon
                     )
                 } else {
-                    FileThumbnail(entry, revision, Modifier.fillMaxSize(), preview = true, iconSize = 64.dp)
+                    FileThumbnail(entry, Modifier.fillMaxSize(), preview = true, iconSize = 64.dp)
                 }
             }
             Text(
