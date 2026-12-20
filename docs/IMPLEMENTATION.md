@@ -419,3 +419,6 @@ El propietario eligió mantener el banner sin texto. La etiqueta del sistema no 
 - [Recursos para TV](https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines)
 - [Zona segura adaptativa](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive)
 - [Calidad de TV](https://developer.android.com/develop/adaptive-apps/quality-guidelines/tv-app-quality)
+
+## Publicación automática de versiones (2026-12-20)
+`signed-apk.yml` añade el job `release`, que depende de la firma. Solo se ejecuta cuando la firma produce un APK desde `main` cuyo `versionName` aún no tiene etiqueta. Antes de publicar comprueba `BUILD.txt` contra el commit y verifica `SHA256SUMS`. Después crea la release con el APK, `SHA256SUMS`, `BUILD.txt` y notas generadas por GitHub. El permiso `contents: write` queda limitado a ese job y la clave de firma no llega a él. Un merge sin cambio de versión no publica nada.

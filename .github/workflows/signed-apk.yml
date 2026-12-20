@@ -24,6 +24,8 @@ jobs:
        github.event.workflow_run.head_repository.full_name == github.repository &&
        github.event.workflow_run.event != 'pull_request')
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.sign.outputs.version }}
     steps:
       - name: Verify build provenance
         id: source
@@ -57,6 +59,7 @@ jobs:
           path: signing-input
 
       - name: Sign and verify the installable APK
+        id: sign
         if: steps.source.outputs.run_id != ''
         env:
           SIGNING_BUNDLE: ${{ secrets.VIREO_ANDROID_SIGNING }}
@@ -99,6 +102,7 @@ jobs:
             printf 'Version: %s\nSource commit: %s\nAndroid build run: %s\nSigning certificate SHA-256: %s\n' \
               "$version" "$GITHUB_SHA" "$SOURCE_RUN" "$actual" > BUILD.txt
           )
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Upload the installable APK
         if: steps.source.outputs.run_id != ''
@@ -107,3 +111,36 @@ jobs:
           name: VireoExplorerTV-signed
           path: signed/
           if-no-files-found: error
+
+  # Publishes a release only when main carries a versionName that has no tag yet, so merges
+  # without a version bump never publish. Write access is limited to this job; the signing key
+  # never reaches it.
+  release:
+    needs: apk
+    if: needs.apk.outputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the signed APK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: VireoExplorerTV-signed
+          path: signed
+
+      - name: Publish the release for a new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.apk.outputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+          grep -qx "Source commit: $GITHUB_SHA" signed/BUILD.txt
+          (cd signed && sha256sum -c SHA256SUMS)
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::Release $VERSION already exists; nothing published."
+            exit 0
+          fi
+          gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "VireoExplorerTV $VERSION" --generate-notes --latest \
+            "signed/VireoExplorerTV-$VERSION.apk" signed/SHA256SUMS signed/BUILD.txt
