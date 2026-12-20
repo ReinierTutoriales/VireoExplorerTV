@@ -149,20 +149,6 @@ class Storage(private val resolver: ContentResolver) {
         if (isFileUri(uri)) FileInputStream(toFile(uri))
         else checkNotNull(resolver.openInputStream(uri)) { "Cannot open input stream" }
 
-    internal fun openOutputForNewChild(parent: Uri, mime: String, name: String): Pair<Uri, OutputStream> {
-        val target = createChildDocument(parent, mime, name)
-        return try {
-            target to openOutput(target)
-        } catch (e: Exception) {
-            runCatching { deleteDocumentRaw(target) }
-            throw e
-        }
-    }
-
-    internal fun removeIncompleteDocument(uri: Uri) {
-        runCatching { deleteDocumentRaw(uri) }
-    }
-
     private fun openOutput(uri: Uri): OutputStream =
         if (isFileUri(uri)) FileOutputStream(toFile(uri), false)
         else checkNotNull(resolver.openOutputStream(uri, "w")) { "Cannot open output stream" }

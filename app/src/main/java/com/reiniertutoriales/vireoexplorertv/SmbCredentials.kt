@@ -148,8 +148,8 @@ internal class SmbCredentials(context: Context) {
         )
         for (i in 0 until existing.length()) {
             if (updated.length() >= 20) break
-            val item = existing.getJSONObject(i)
-            val id = serverId(item)
+            val item = runCatching { existing.getJSONObject(i) }.getOrNull() ?: continue
+            val id = runCatching { serverId(item) }.getOrNull() ?: continue
             if (id != targetId) updated.put(item)
         }
         writeEncryptedArray(updated)
@@ -161,8 +161,8 @@ internal class SmbCredentials(context: Context) {
         val chosen = if (id == null) {
             array.getJSONObject(0)
         } else {
-            (0 until array.length()).map { array.getJSONObject(it) }.firstOrNull {
-                serverId(it) == id
+            (0 until array.length()).mapNotNull { runCatching { array.getJSONObject(it) }.getOrNull() }.firstOrNull {
+                runCatching { serverId(it) == id }.getOrDefault(false)
             } ?: return@withContext null
         }
         val service = savedService(chosen)
@@ -181,8 +181,9 @@ internal class SmbCredentials(context: Context) {
         val array = runCatching { readDecryptedArray() }.getOrElse { return@withContext }
         val updated = JSONArray()
         for (i in 0 until array.length()) {
-            val item = array.getJSONObject(i)
-            if (serverId(item) != id) {
+            val item = runCatching { array.getJSONObject(i) }.getOrNull() ?: continue
+            val itemId = runCatching { serverId(item) }.getOrNull() ?: continue
+            if (itemId != id) {
                 updated.put(item)
             }
         }

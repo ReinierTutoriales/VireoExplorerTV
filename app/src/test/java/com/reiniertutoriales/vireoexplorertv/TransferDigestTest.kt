@@ -17,4 +17,12 @@ class TransferDigestTest {
             assertTrue(runCatching { transferDigest(byteArrayOf(1,2).inputStream(), expected = size) }.isFailure)
         }
     }
+    @Test fun throttledProgressEmitsFinalTotal() = runBlocking {
+        val size = 2 * 1024 * 1024 + 50_000
+        val events = mutableListOf<Long>()
+        val digest = transferDigest(ByteArray(size).inputStream(), expected = size.toLong()) { events.add(it) }
+        assertEquals(size.toLong(), digest.bytes)
+        assertEquals(size.toLong(), events.last())
+        assertTrue(events.size < 10)
+    }
 }

@@ -119,11 +119,11 @@ internal fun MediaViewer(
                         .setMimeType(mime).setLabel(name ?: uri.lastPathSegment ?: "External subtitle")
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
                     subtitleError = null
-                } else subtitleError = "Unsupported subtitle format"
+                } else subtitleError = context.getString(R.string.player_subtitle_unsupported)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                subtitleError = "Cannot read subtitle"
+                subtitleError = context.getString(R.string.player_subtitle_unreadable)
             }
         }
     }
@@ -133,7 +133,6 @@ internal fun MediaViewer(
     var wantsPlayback by remember(activeEntry.uri) { mutableStateOf(true) }
     var ended by remember(activeEntry.uri) { mutableStateOf(false) }
     var savedTrackParameters by remember(activeEntry.uri) { mutableStateOf<androidx.media3.common.TrackSelectionParameters?>(null) }
-    var positionMs by remember(activeEntry.uri) { mutableLongStateOf(0L) }
     var durationMs by remember(activeEntry.uri) { mutableLongStateOf(C.TIME_UNSET) }
     var buffering by remember(activeEntry.uri) { mutableStateOf(false) }
     var seekable by remember(activeEntry.uri) { mutableStateOf(false) }
@@ -172,15 +171,6 @@ internal fun MediaViewer(
     )
     LaunchedEffect(player, speedIndex) { player?.setPlaybackSpeed(speeds[speedIndex]) }
     var controlsVisible by remember(activeEntry.uri) { mutableStateOf(true) }
-    LaunchedEffect(player, controlsVisible, playing) {
-        val active = player ?: return@LaunchedEffect
-        if (!controlsVisible) return@LaunchedEffect
-        while (true) {
-            positionMs = active.currentPosition.coerceAtLeast(0L)
-            if (!playing) break
-            delay(500L)
-        }
-    }
     var tracks by remember(activeEntry.uri) { mutableStateOf(Tracks.EMPTY) }
     fun buildConfiguredMediaItem(): MediaItem {
         val manual = manualSubtitle
@@ -189,20 +179,21 @@ internal fun MediaViewer(
         return MediaItem.Builder().setUri(activeEntry.uri).setSubtitleConfigurations(subs).build()
     }
     LaunchedEffect(manualSubtitle, automaticSubtitles, player) {
-        val p = player
-        if (p != null) {
-            val item = buildConfiguredMediaItem()
-            if (p.currentMediaItem?.localConfiguration?.subtitleConfigurations != item.localConfiguration?.subtitleConfigurations) {
-                val position = p.currentPosition
-                p.setMediaItem(item, position)
-                if (manualSubtitle != null) {
-                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                        .build()
-                }
-                p.prepare()
+        val p = player ?: return@LaunchedEffect
+        val currentConfig = p.currentMediaItem?.localConfiguration ?: return@LaunchedEffect
+        if (currentConfig.uri != activeEntry.uri) return@LaunchedEffect
+        val item = buildConfiguredMediaItem()
+        val nextSubs = item.localConfiguration?.subtitleConfigurations.orEmpty()
+        if (currentConfig.subtitleConfigurations != nextSubs) {
+            val position = p.currentPosition
+            p.setMediaItem(item, position)
+            if (manualSubtitle != null) {
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .build()
             }
+            p.prepare()
         }
     }
     var retry by remember(activeEntry.uri) { mutableIntStateOf(0) }
@@ -277,7 +268,6 @@ internal fun MediaViewer(
                 override fun onEvents(player: Player, events: Player.Events) {
                     seekable = player.isCurrentMediaItemSeekable
                     durationMs = player.duration
-                    positionMs = player.currentPosition.coerceAtLeast(0L)
                 }
                 override fun onTracksChanged(value: Tracks) { tracks = value }
                 override fun onRenderedFirstFrame() {
@@ -308,7 +298,7 @@ internal fun MediaViewer(
         playbackFailure = null
         try { start() } catch (e: Exception) {
             stop()
-            error = e.localizedMessage ?: "Cannot initialize player"
+            error = e.localizedMessage ?: context.getString(R.string.player_init_failed)
         }
         onStopOrDispose { stop() }
     }
@@ -338,7 +328,6 @@ internal fun MediaViewer(
             (p.currentPosition - delta).coerceAtLeast(0L)
         }
         p.seekTo(target)
-        positionMs = target
         interaction++
     }
 
@@ -392,7 +381,7 @@ internal fun MediaViewer(
     fun launchSubtitlePicker() {
         closePanel()
         try { picker.launch(arrayOf("*/*")) }
-        catch (_: Exception) { subtitleError = "Subtitle picker unavailable" }
+        catch (_: Exception) { subtitleError = context.getString(R.string.player_subtitle_picker_unavailable) }
     }
     BackHandler {
         when {
@@ -715,17 +704,16 @@ internal fun MediaViewer(
             ) {
                 subtitleError?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
                 if (durationMs > 0) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        VireoSeekBar(
-                            progress = (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat(),
-                            enabled = seekable && p != null,
-                            onStepBackward = { repeats -> stepSeek(p, forward = false, repeatCount = repeats) },
-                            onStepForward = { repeats -> stepSeek(p, forward = true, repeatCount = repeats) },
-                            onSelect = { p?.let(::togglePlayback) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(playbackTime(positionMs) + " / " + playbackTime(durationMs), style = MaterialTheme.typography.labelLarge)
-                    }
+                    PlayerProgressRow(
+                        player = p,
+                        durationMs = durationMs,
+                        playing = playing,
+                        seekable = seekable && p != null,
+                        interaction = interaction,
+                        onStepBackward = { repeats -> stepSeek(p, forward = false, repeatCount = repeats) },
+                        onStepForward = { repeats -> stepSeek(p, forward = true, repeatCount = repeats) },
+                        onSelect = { p?.let(::togglePlayback) }
+                    )
                 }
                 Row(
                     Modifier.fillMaxWidth(),
@@ -1202,4 +1190,37 @@ private fun saveBoundedResumePosition(prefs: android.content.SharedPreferences, 
     for ((k, v) in trimmed) editor.putLong(k, v)
     editor.putString(RESUME_LRU_ORDER_KEY, trimmed.keys.joinToString("\n"))
     editor.apply()
+}
+
+@Composable
+private fun PlayerProgressRow(
+    player: Player?,
+    durationMs: Long,
+    playing: Boolean,
+    seekable: Boolean,
+    interaction: Int,
+    onStepBackward: (repeatCount: Int) -> Unit,
+    onStepForward: (repeatCount: Int) -> Unit,
+    onSelect: () -> Unit
+) {
+    var positionMs by remember(player) { mutableLongStateOf(player?.currentPosition?.coerceAtLeast(0L) ?: 0L) }
+    LaunchedEffect(player, playing, interaction) {
+        val active = player ?: return@LaunchedEffect
+        while (true) {
+            positionMs = active.currentPosition.coerceAtLeast(0L)
+            if (!playing) break
+            delay(500L)
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        VireoSeekBar(
+            progress = (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat(),
+            enabled = seekable,
+            onStepBackward = onStepBackward,
+            onStepForward = onStepForward,
+            onSelect = onSelect,
+            modifier = Modifier.weight(1f)
+        )
+        Text(playbackTime(positionMs) + " / " + playbackTime(durationMs), style = MaterialTheme.typography.labelLarge)
+    }
 }

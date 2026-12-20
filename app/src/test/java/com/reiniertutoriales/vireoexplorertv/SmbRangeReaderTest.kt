@@ -29,4 +29,23 @@ class SmbRangeReaderTest {
         assertEquals(2, reader.read(ByteArray(4), 0, 4))
         assertThrows(IOException::class.java) { reader.read(ByteArray(4), 0, 4) }
     }
+
+    @Test fun skipFullyHandlesPartialAndZeroReturns() {
+        val base = ByteArrayInputStream(ByteArray(10) { it.toByte() })
+        val flaky = object : java.io.FilterInputStream(base) {
+            private var call = 0
+            override fun skip(n: Long): Long = when (call++) {
+                0 -> super.skip(minOf(n, 2L))
+                1 -> 0L
+                else -> super.skip(minOf(n, 1L))
+            }
+        }
+        skipFully(flaky, 5L)
+        assertEquals(5, flaky.read())
+    }
+
+    @Test fun skipFullyThrowsOnPrematureEof() {
+        val short = ByteArrayInputStream(byteArrayOf(1, 2, 3))
+        assertThrows(IOException::class.java) { skipFully(short, 5L) }
+    }
 }

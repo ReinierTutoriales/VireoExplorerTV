@@ -207,13 +207,32 @@ internal class UsbNtfsReader(private val disk: UsbDisk, private val part: UsbPar
         require(data.size == entry.size)
         return object : InputStream() {
             var pos = 0L
-            override fun read(): Int = if (pos == data.size) -1 else data.read(pos++, 1)[0].toInt() and 255
+            var chunk = ByteArray(0)
+            var offset = 0
+
+            private fun ensureChunk(): Boolean {
+                if (pos >= data.size) return false
+                if (offset == chunk.size) {
+                    val n = minOf(data.size - pos, 65536L).toInt()
+                    chunk = data.read(pos, n)
+                    offset = 0
+                }
+                return true
+            }
+
+            override fun read(): Int {
+                if (!ensureChunk()) return -1
+                pos++
+                return chunk[offset++].toInt() and 0xFF
+            }
+
             override fun read(buffer: ByteArray, off: Int, len: Int): Int {
                 require(off >= 0 && len >= 0 && off <= buffer.size - len)
                 if (len == 0) return 0
-                if (pos == data.size) return -1
-                val n = minOf(data.size - pos, len.toLong(), 65536L).toInt()
-                data.read(pos, n).copyInto(buffer, off)
+                if (!ensureChunk()) return -1
+                val n = minOf(len, chunk.size - offset)
+                chunk.copyInto(buffer, off, offset, offset + n)
+                offset += n
                 pos += n
                 return n
             }

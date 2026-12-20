@@ -193,6 +193,20 @@ internal class SmbRangeReader(private val stream: java.io.InputStream, private v
     override fun close() = stream.close()
 }
 
+internal fun skipFully(stream: InputStream, count: Long) {
+    var remaining = count
+    while (remaining > 0L) {
+        val skipped = stream.skip(remaining)
+        if (skipped > 0L) {
+            remaining -= skipped
+            continue
+        }
+        // Fallback single-byte read per InputStream.skip contract to distinguish EOF from a 0-return skip.
+        if (stream.read() == -1) throw IOException("SMB stream could not reach the requested position")
+        remaining--
+    }
+}
+
 @UnstableApi
 internal class SmbDataSource(
     private val session: SmbShareSession,
@@ -214,7 +228,7 @@ internal class SmbDataSource(
             if (position > size) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
             val length = if (dataSpec.length == C.LENGTH_UNSET.toLong()) size - position else minOf(dataSpec.length, size - position)
             val stream = f.inputStream
-            check(stream.skip(position) == position) { "SMB stream could not reach the requested position" }
+            skipFully(stream, position)
             reader = SmbRangeReader(stream, length)
             uri = dataSpec.uri
             started = true

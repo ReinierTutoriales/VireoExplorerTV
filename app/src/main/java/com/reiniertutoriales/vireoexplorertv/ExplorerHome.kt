@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,24 +113,37 @@ internal fun ExplorerHome(
                 }
             }
             searchHeader?.invoke()
-            key(page, searchPage) {
+            androidx.compose.animation.Crossfade(
+                targetState = page to searchPage,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 160),
+                modifier = Modifier.weight(1f),
+                label = "explorer_page"
+            ) { (activePage, _) ->
                 LazyColumn(
-                    Modifier.weight(1f),
+                    Modifier.fillMaxSize(),
                     state = rememberLazyListState(),
-                    contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 8.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 8.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    if (page == ExplorerPage.HOME) {
-                        item { Text(stringResource(R.string.explorer_storage), style = MaterialTheme.typography.titleLarge) }
+                    if (activePage == ExplorerPage.HOME) {
                         item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Text(
+                                stringResource(R.string.explorer_storage),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 ExplorerTile(
                                     label = R.string.explorer_internal,
                                     subtitleText = internalSummary ?: stringResource(R.string.explorer_internal_subtitle),
                                     progress = internalFraction,
                                     icon = R.drawable.symbol_hard_drive,
                                     tone = VireoInternalTone,
-                                    modifier = Modifier.weight(1f).focusRequester(initialFocus),
+                                    modifier = Modifier.weight(1f).then(
+                                        if (activePage == page) Modifier.focusRequester(initialFocus) else Modifier
+                                    ),
                                     onClick = onInternal
                                 )
                                 ExplorerTile(
@@ -145,7 +157,7 @@ internal fun ExplorerHome(
                             }
                         }
                         item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                 ExplorerTile(
                                     label = R.string.explorer_local_network,
                                     subtitleText = stringResource(R.string.explorer_local_network_subtitle),
@@ -164,11 +176,18 @@ internal fun ExplorerHome(
                                 )
                             }
                         }
-                        if (notice != null) item { Text(notice, color = colors.primary) }
-                        item { Text(stringResource(R.string.explorer_categories), style = MaterialTheme.typography.titleLarge) }
+                        if (notice != null) item { Text(notice, color = colors.primary, style = MaterialTheme.typography.bodyMedium) }
+                        item {
+                            Text(
+                                stringResource(R.string.explorer_categories),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = colors.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 6.dp)
+                            )
+                        }
                         FileCategory.entries.chunked(3).forEach { row ->
                             item {
-                                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                                     row.forEach { category ->
                                         ExplorerTile(
                                             label = category.label,
@@ -186,7 +205,7 @@ internal fun ExplorerHome(
                         }
                         homeExtra?.invoke(this)
                     } else {
-                        if (notice != null) item { Text(notice, color = colors.primary) }
+                        if (notice != null) item { Text(notice, color = colors.primary, style = MaterialTheme.typography.bodyMedium) }
                         content()
                     }
                 }
@@ -225,23 +244,23 @@ private fun ExplorerTile(
         colors = CardDefaults.colors(
             containerColor = colors.surface,
             contentColor = colors.onSurface,
-            focusedContainerColor = colors.primaryContainer,
-            focusedContentColor = colors.onPrimaryContainer,
-            pressedContainerColor = colors.primary,
-            pressedContentColor = colors.onPrimary
+            focusedContainerColor = colors.surfaceVariant,
+            focusedContentColor = colors.onSurface,
+            pressedContainerColor = colors.primaryContainer,
+            pressedContentColor = colors.onPrimaryContainer
         ),
-        scale = CardDefaults.scale(focusedScale = 1.04f),
+        scale = CardDefaults.scale(focusedScale = 1.035f),
         border = CardDefaults.border(
-            border = Border(BorderStroke(1.dp, colors.borderVariant), shape = shape),
-            focusedBorder = Border(BorderStroke(3.dp, colors.primary), shape = shape)
+            border = Border.None,
+            focusedBorder = Border(BorderStroke(2.dp, colors.primary), shape = shape)
         )
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (compact) 64.dp else 84.dp)
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                .heightIn(min = if (compact) 68.dp else 92.dp)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -291,7 +310,7 @@ internal fun ExplorerOption(
     content: @Composable () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
-    val restingBorder = Border(BorderStroke(1.dp, if (selected) colors.primary else colors.border), shape = VireoPillShape)
+    val selectedBorder = Border(BorderStroke(1.5.dp, colors.primary), shape = VireoPillShape)
     val focus = Border(BorderStroke(2.dp, colors.primary), shape = VireoPillShape)
     Surface(
         modifier = modifier,
@@ -309,10 +328,10 @@ internal fun ExplorerOption(
             focusedSelectedContainerColor = colors.primaryContainer,
             focusedSelectedContentColor = colors.onPrimaryContainer
         ),
-        scale = SelectableSurfaceDefaults.scale(focusedScale = 1.02f, focusedSelectedScale = 1.02f),
+        scale = SelectableSurfaceDefaults.scale(focusedScale = 1.03f, focusedSelectedScale = 1.03f),
         border = SelectableSurfaceDefaults.border(
-            border = restingBorder,
-            selectedBorder = restingBorder,
+            border = Border.None,
+            selectedBorder = selectedBorder,
             focusedBorder = focus,
             focusedSelectedBorder = focus
         )

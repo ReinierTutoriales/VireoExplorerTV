@@ -65,7 +65,7 @@ internal fun DirectUsbScreen(device: UsbDevice, onPicker: () -> Unit, onClose: (
             }
         }
         ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
-        onDispose { context.unregisterReceiver(receiver) }
+        onDispose { runCatching { context.unregisterReceiver(receiver) } }
     }
 
     fun request() {
@@ -145,7 +145,10 @@ internal fun DirectUsbScreen(device: UsbDevice, onPicker: () -> Unit, onClose: (
                                 saveVerifiedDownload(context, target.name, inferFileMime(target.name), target.size,
                                     openSource = { reader.open(target) },
                                     progress = { copied ->
-                                        if (target.size > 0) percent = (copied.toDouble() / target.size * 100).toInt()
+                                        if (target.size > 0) {
+                                            val next = (copied.toDouble() / target.size * 100).toInt().coerceIn(0, 100)
+                                            if (percent != next) percent = next
+                                        }
                                     })
                             }
                         }

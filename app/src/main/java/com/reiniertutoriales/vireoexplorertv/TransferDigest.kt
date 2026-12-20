@@ -15,6 +15,9 @@ internal suspend fun transferDigest(input: InputStream, output: OutputStream? = 
     val digest = MessageDigest.getInstance("SHA-256")
     val buffer = ByteArray(128 * 1024)
     var total = 0L
+    var lastProgressBytes = 0L
+    var lastProgressNs = System.nanoTime()
+    val progressIntervalNs = 100_000_000L
     while (true) {
         coroutineContext.ensureActive()
         val n = input.read(buffer)
@@ -24,9 +27,15 @@ internal suspend fun transferDigest(input: InputStream, output: OutputStream? = 
         check(expected == null || total <= expected) { "File size changed" }
         output?.write(buffer, 0, n)
         digest.update(buffer, 0, n)
-        progress(total)
+        val now = System.nanoTime()
+        if (now - lastProgressNs >= progressIntervalNs || total - lastProgressBytes >= 1024L * 1024L) {
+            lastProgressNs = now
+            lastProgressBytes = total
+            progress(total)
+        }
     }
     check(expected == null || total == expected) { "Incomplete transfer" }
+    if (total != lastProgressBytes) progress(total)
     return TransferDigest(total, digest.digest())
 }
 

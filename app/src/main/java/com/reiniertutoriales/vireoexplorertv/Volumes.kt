@@ -186,7 +186,7 @@ internal fun observeVolumes(context: Context): Flow<VolumeSnapshot> {
             }, notify)
         }
         notify()
-        awaitClose { listeners.forEach { unregister -> unregister() } }
+        awaitClose { listeners.forEach { unregister -> runCatching { unregister() } } }
     }.conflate().map {
         val devices = try { usbStorage(context) } catch (_: RuntimeException) { emptyList() }
         try {

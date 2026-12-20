@@ -148,8 +148,12 @@ internal class ExplorerModel(application: Application, private val savedState: S
             val root = restored.first()
             if (root.scheme == "file") {
                 if (!hasDirectStorageAccess(application)) return emptyList()
-                val rootFile = java.io.File(root.path ?: return emptyList())
-                if (!rootFile.exists() || restored.any { it.scheme != "file" || !(java.io.File(it.path ?: "").exists()) }) {
+                val rootPath = root.path ?: return emptyList()
+                if (restored.any { it.scheme != "file" || it.path.isNullOrBlank() }) {
+                    return emptyList()
+                }
+                val rootFile = java.io.File(rootPath)
+                if (!rootFile.isDirectory || restored.any { !java.io.File(it.path!!).isDirectory }) {
                     return emptyList()
                 }
                 return restored.zip(labels)
@@ -345,7 +349,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                     multi = false
                     selected = null
                     freeBytes = null
-                    error = e.localizedMessage ?: "Cannot read folder"
+                    error = e.localizedMessage ?: getApplication<Application>().getString(R.string.explorer_read_folder_failed)
                 }
             }
             finally { if (generation == loadGeneration) busy = false }
@@ -371,7 +375,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
         viewModelScope.launch {
             try { action(); selected = null; revision++ }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.localizedMessage ?: "Operation failed" }
+            catch (e: Exception) { error = e.localizedMessage ?: getApplication<Application>().getString(R.string.explorer_operation_failed) }
             finally { mutating = false }
         }
     }
@@ -383,8 +387,11 @@ internal class ExplorerModel(application: Application, private val savedState: S
         error = null
         transferJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try { action { mutableProgress.value = it }; selected = null }
-            catch (e: CancellationException) { error = "Archive operation cancelled; partial output may remain"; throw e }
-            catch (e: Exception) { error = e.localizedMessage ?: "Archive operation failed" }
+            catch (e: CancellationException) {
+                error = getApplication<Application>().getString(R.string.explorer_archive_cancelled)
+                throw e
+            }
+            catch (e: Exception) { error = e.localizedMessage ?: getApplication<Application>().getString(R.string.explorer_archive_failed) }
             finally { mutating = false; transferJob = null; revision++ }
         }
         transferJob?.start()
@@ -394,6 +401,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
         if (mutating) return
         val pending = clipboard ?: return
         val policy = conflictPolicy
+        val app = getApplication<Application>()
         mutating = true
         mutableProgress.value = 0
         transferJob = viewModelScope.launch {
@@ -409,7 +417,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                         if (name == null) skipped++
                         else {
                             if (entry.directory && pending.second) {
-                                check(name == entry.name) { "Native folder move cannot rename on conflict" }
+                                check(name == entry.name) { app.getString(R.string.explorer_move_folder_conflict) }
                                 storage.moveDirectory(entry, checkNotNull(clipboardParent), destination)
                             } else if (entry.directory) storage.copyDirectory(entry, destination, name, report)
                             else storage.transfer(entry, destination, pending.second, name, report)
@@ -418,12 +426,17 @@ internal class ExplorerModel(application: Application, private val savedState: S
                         completed++
                         clipboard = pending.first.drop(completed).takeIf { it.isNotEmpty() }?.let { it to pending.second }
                     } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { throw IllegalStateException("$completed of ${pending.first.size} items completed: ${e.localizedMessage}", e) }
+                    catch (e: Exception) {
+                        throw IllegalStateException(
+                            app.getString(R.string.explorer_transfer_partial, completed, pending.first.size, e.localizedMessage.orEmpty()),
+                            e
+                        )
+                    }
                 }
                 clipboard = null
-                if (skipped > 0) error = "$skipped conflicting items skipped; originals preserved"
+                if (skipped > 0) error = app.getString(R.string.explorer_transfer_skipped, skipped)
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.localizedMessage ?: "Transfer failed" }
+            catch (e: Exception) { error = e.localizedMessage ?: app.getString(R.string.explorer_transfer_failed) }
             finally { mutating = false; transferJob = null; revision++ }
         }
     }
