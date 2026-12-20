@@ -11,7 +11,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -118,11 +117,8 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
         contentColor = colors.onSurface,
         selectedContainerColor = colors.primaryContainer,
         selectedContentColor = colors.onPrimaryContainer,
-        focusedContainerColor = colors.surfaceVariant,
-        focusedContentColor = colors.onSurface
     )
     val itemBorders = ListItemDefaults.border(border = Border.None, focusedBorder = focusBorder)
-    val itemScale = ListItemDefaults.scale(focusedScale = 1.02f)
 
     var active by remember { mutableStateOf(SupportLink.RELEASES) }
     var unavailable by remember { mutableStateOf(false) }
@@ -249,15 +245,11 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
                             Text(stringResource(R.string.support_open_update, currentUpdate.release.tag))
                         },
                         supportingContent = {
-                            Text(
-                                stringResource(R.string.support_open_update_hint),
-                                color = colors.onPrimaryContainer
-                            )
+                            Text(stringResource(R.string.support_open_update_hint))
                         },
                         shape = ListItemDefaults.shape(VireoCardShape),
                         colors = itemColors,
                         border = itemBorders,
-                        scale = itemScale
                     )
                 }
                 ListItem(
@@ -279,13 +271,12 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
                                 UpdateState.RateLimited -> stringResource(R.string.support_rate_limited)
                                 UpdateState.Failed -> stringResource(R.string.support_failed)
                             },
-                            color = colors.onSurfaceVariant
+                            color = vireoMutedContent()
                         )
                     },
                     shape = ListItemDefaults.shape(VireoCardShape),
                     colors = itemColors,
                     border = itemBorders,
-                    scale = itemScale
                 )
                 SupportLink.entries.forEach { link ->
                     val tone = when (link) {
@@ -304,7 +295,6 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
                         shape = ListItemDefaults.shape(VireoCardShape),
                         colors = itemColors,
                         border = itemBorders,
-                        scale = itemScale
                     )
                 }
             }
@@ -330,7 +320,7 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
                     Spacer(Modifier.height(16.dp))
                     Box(
                         Modifier
-                            .background(Color.White, RoundedCornerShape(16.dp))
+                            .background(Color.White, VireoCardShape)
                             .padding(14.dp)
                     ) {
                         Image(

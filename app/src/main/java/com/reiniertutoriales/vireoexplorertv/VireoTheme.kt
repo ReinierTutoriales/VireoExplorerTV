@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -35,24 +36,23 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Button
 import androidx.tv.material3.Icon
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
-import androidx.tv.material3.Typography
 import androidx.tv.material3.darkColorScheme
 
-internal val VireoCardShape = RoundedCornerShape(20.dp)
-internal val VireoEntryShape = RoundedCornerShape(16.dp)
-internal val VireoThumbnailShape = RoundedCornerShape(12.dp)
-internal val VireoInputShape = RoundedCornerShape(16.dp)
+// Corner radii from the official TV Material shape tokens (androidx.tv.material3 ShapeTokens):
+// medium 12 dp for cards and panels, small 8 dp for list items (ListItemDefaults) and badges.
+internal val VireoCardShape = RoundedCornerShape(12.dp)
+internal val VireoEntryShape = RoundedCornerShape(8.dp)
+internal val VireoThumbnailShape = RoundedCornerShape(8.dp)
+internal val VireoInputShape = RoundedCornerShape(8.dp)
 internal val VireoPillShape = CircleShape
 
 private val AmoledColors = darkColorScheme(
@@ -78,72 +78,9 @@ private val AmoledColors = darkColorScheme(
     onError = Color(0xFF690005)
 )
 
-private val VireoTypography = Typography(
-    headlineLarge = TextStyle(
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 32.sp,
-        lineHeight = 38.sp,
-        letterSpacing = (-0.5).sp
-    ),
-    headlineMedium = TextStyle(
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 26.sp,
-        lineHeight = 32.sp,
-        letterSpacing = (-0.25).sp
-    ),
-    headlineSmall = TextStyle(
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp
-    ),
-    titleLarge = TextStyle(
-        fontWeight = FontWeight.Medium,
-        fontSize = 19.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.sp
-    ),
-    titleMedium = TextStyle(
-        fontWeight = FontWeight.Medium,
-        fontSize = 16.sp,
-        lineHeight = 21.sp,
-        letterSpacing = 0.1.sp
-    ),
-    titleSmall = TextStyle(
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 19.sp,
-        letterSpacing = 0.1.sp
-    ),
-    bodyMedium = TextStyle(
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.15.sp
-    ),
-    bodySmall = TextStyle(
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.2.sp
-    ),
-    labelLarge = TextStyle(
-        fontWeight = FontWeight.Medium,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.15.sp
-    ),
-    labelMedium = TextStyle(
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.25.sp
-    )
-)
-
 @Composable
 fun VireoTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = AmoledColors, typography = VireoTypography) {
+    MaterialTheme(colorScheme = AmoledColors) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             colors = SurfaceDefaults.colors(
@@ -154,6 +91,26 @@ fun VireoTheme(content: @Composable () -> Unit) {
             content()
         }
     }
+}
+
+// TV Material focuses items with inverseSurface and a dark content color. Secondary, accent and
+// error text keeps its tone at rest and follows the focused content color so it stays legible.
+@Composable
+internal fun vireoMutedContent(): Color {
+    val content = LocalContentColor.current
+    return if (content.luminance() < 0.5f) content.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+@Composable
+internal fun vireoAccentContent(): Color {
+    val content = LocalContentColor.current
+    return if (content.luminance() < 0.5f) content else MaterialTheme.colorScheme.primary
+}
+
+@Composable
+internal fun vireoErrorContent(): Color {
+    val content = LocalContentColor.current
+    return if (content.luminance() < 0.5f) content else MaterialTheme.colorScheme.error
 }
 
 @Composable
