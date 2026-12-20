@@ -35,7 +35,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Button
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
@@ -43,11 +46,12 @@ import androidx.tv.material3.OutlinedButton
 import androidx.tv.material3.Surface
 import androidx.tv.material3.SurfaceDefaults
 import androidx.tv.material3.Text
+import androidx.tv.material3.Typography
 import androidx.tv.material3.darkColorScheme
 
-internal val VireoCardShape = RoundedCornerShape(24.dp)
+internal val VireoCardShape = RoundedCornerShape(20.dp)
 internal val VireoEntryShape = RoundedCornerShape(16.dp)
-internal val VireoThumbnailShape = RoundedCornerShape(10.dp)
+internal val VireoThumbnailShape = RoundedCornerShape(12.dp)
 internal val VireoInputShape = RoundedCornerShape(16.dp)
 internal val VireoPillShape = CircleShape
 
@@ -58,25 +62,88 @@ private val AmoledColors = darkColorScheme(
     onPrimaryContainer = Color(0xFFA6F5DC),
     secondary = Color(0xFFB3CCC2),
     onSecondary = Color(0xFF1E352E),
-    secondaryContainer = Color(0xFF1D2925),
+    secondaryContainer = Color(0xFF18221F),
     onSecondaryContainer = Color(0xFFD6E6DF),
-    inverseSurface = Color(0xFF80DCC0),
-    inverseOnSurface = Color(0xFF00382B),
+    inverseSurface = Color(0xFFF2F4F3),
+    inverseOnSurface = Color(0xFF0E1412),
     background = Color.Black,
     onBackground = Color(0xFFF2F4F3),
     surface = Color(0xFF121212),
     onSurface = Color(0xFFF2F4F3),
-    surfaceVariant = Color(0xFF1E2422),
-    onSurfaceVariant = Color(0xFFBFC9C4),
-    border = Color(0xFF35423E),
-    borderVariant = Color(0xFF242D2A),
+    surfaceVariant = Color(0xFF1C2321),
+    onSurfaceVariant = Color(0xFFAEB9B4),
+    border = Color(0xFF2F3B37),
+    borderVariant = Color(0xFF1D2522),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005)
 )
 
+private val VireoTypography = Typography(
+    headlineLarge = TextStyle(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 32.sp,
+        lineHeight = 38.sp,
+        letterSpacing = (-0.5).sp
+    ),
+    headlineMedium = TextStyle(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.25).sp
+    ),
+    headlineSmall = TextStyle(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = 0.sp
+    ),
+    titleLarge = TextStyle(
+        fontWeight = FontWeight.Medium,
+        fontSize = 19.sp,
+        lineHeight = 24.sp,
+        letterSpacing = 0.sp
+    ),
+    titleMedium = TextStyle(
+        fontWeight = FontWeight.Medium,
+        fontSize = 16.sp,
+        lineHeight = 21.sp,
+        letterSpacing = 0.1.sp
+    ),
+    titleSmall = TextStyle(
+        fontWeight = FontWeight.Medium,
+        fontSize = 14.sp,
+        lineHeight = 19.sp,
+        letterSpacing = 0.1.sp
+    ),
+    bodyMedium = TextStyle(
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.15.sp
+    ),
+    bodySmall = TextStyle(
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.2.sp
+    ),
+    labelLarge = TextStyle(
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.15.sp
+    ),
+    labelMedium = TextStyle(
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.25.sp
+    )
+)
+
 @Composable
 fun VireoTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = AmoledColors) {
+    MaterialTheme(colorScheme = AmoledColors, typography = VireoTypography) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             colors = SurfaceDefaults.colors(
@@ -92,10 +159,10 @@ fun VireoTheme(content: @Composable () -> Unit) {
 @Composable
 internal fun VireoProgressBar(progress: Float, modifier: Modifier = Modifier) {
     val clamped = progress.coerceIn(0f, 1f)
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val trackColor = MaterialTheme.colorScheme.border
     val activeColor = MaterialTheme.colorScheme.primary
     Canvas(
-        modifier.fillMaxWidth().height(8.dp).semantics {
+        modifier.fillMaxWidth().height(6.dp).semantics {
             progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
         }
     ) {

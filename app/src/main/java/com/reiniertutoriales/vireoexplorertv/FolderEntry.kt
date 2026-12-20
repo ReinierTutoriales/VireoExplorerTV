@@ -134,7 +134,8 @@ internal fun ExplorerFileItem(
     val shape = VireoEntryShape
     val listBadgeShape = VireoThumbnailShape
     val selectedRestingBorder = Border(BorderStroke(2.dp, colors.primary), shape = shape)
-    val focusBorder = Border(BorderStroke(2.dp, colors.onSurface), shape = shape)
+    val focusBorder = Border(BorderStroke(2.dp, colors.primary), shape = shape)
+    val focusSelectedBorder = Border(BorderStroke(2.dp, colors.onSurface), shape = shape)
     val size = remember(context, directory, bytes) {
         if (!directory && bytes >= 0) Formatter.formatFileSize(context, bytes) else null
     }
@@ -157,31 +158,32 @@ internal fun ExplorerFileItem(
                 contentColor = colors.onSurface,
                 selectedContainerColor = colors.primaryContainer,
                 selectedContentColor = colors.onPrimaryContainer,
-                focusedContainerColor = colors.inverseSurface,
-                focusedContentColor = colors.inverseOnSurface,
-                focusedSelectedContainerColor = colors.inverseSurface,
-                focusedSelectedContentColor = colors.inverseOnSurface
+                focusedContainerColor = colors.surfaceVariant,
+                focusedContentColor = colors.onSurface,
+                focusedSelectedContainerColor = colors.primaryContainer,
+                focusedSelectedContentColor = colors.onPrimaryContainer
             ),
             border = SelectableSurfaceDefaults.border(
+                border = Border.None,
                 selectedBorder = selectedRestingBorder,
                 focusedBorder = focusBorder,
-                focusedSelectedBorder = focusBorder
+                focusedSelectedBorder = focusSelectedBorder
             ),
-            scale = SelectableSurfaceDefaults.scale(focusedScale = 1.035f, focusedSelectedScale = 1.035f)
+            scale = SelectableSurfaceDefaults.scale(focusedScale = 1.04f, focusedSelectedScale = 1.04f)
         ) {
             if (directory) {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 76.dp).padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
-                        Modifier.size(44.dp).background(tone.container, listBadgeShape),
+                        Modifier.size(46.dp).background(tone.container, listBadgeShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             painterResource(if (selected) R.drawable.symbol_check else R.drawable.symbol_folder_filled),
-                            contentDescription = null, modifier = Modifier.size(32.dp), tint = tone.icon
+                            contentDescription = null, modifier = Modifier.size(30.dp), tint = tone.icon
                         )
                     }
                     Text(
@@ -206,14 +208,15 @@ internal fun ExplorerFileItem(
                             }
                         }
                     }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             name, minLines = 2, maxLines = 2,
                             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall
                         )
                         Text(
                             subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.labelMedium
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant
                         )
                     }
                 }
@@ -284,17 +287,18 @@ internal fun ExplorerFileItem(
                 contentColor = colors.onSurface,
                 selectedContainerColor = colors.primaryContainer,
                 selectedContentColor = colors.onPrimaryContainer,
-                focusedContainerColor = colors.inverseSurface,
-                focusedContentColor = colors.inverseOnSurface,
-                focusedSelectedContainerColor = colors.inverseSurface,
-                focusedSelectedContentColor = colors.inverseOnSurface
+                focusedContainerColor = colors.surfaceVariant,
+                focusedContentColor = colors.onSurface,
+                focusedSelectedContainerColor = colors.primaryContainer,
+                focusedSelectedContentColor = colors.onPrimaryContainer
             ),
             border = ListItemDefaults.border(
+                border = Border.None,
                 selectedBorder = selectedRestingBorder,
                 focusedBorder = focusBorder,
-                focusedSelectedBorder = focusBorder
+                focusedSelectedBorder = focusSelectedBorder
             ),
-            scale = ListItemDefaults.scale(focusedScale = 1.01f, focusedSelectedScale = 1.01f)
+            scale = ListItemDefaults.scale(focusedScale = 1.015f, focusedSelectedScale = 1.015f)
         )
     }
 }
