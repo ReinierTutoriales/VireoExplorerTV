@@ -189,10 +189,6 @@ internal fun ExplorerFileItem(
                 contentColor = colors.onSurface,
                 selectedContainerColor = colors.primaryContainer,
                 selectedContentColor = colors.onPrimaryContainer,
-                focusedContainerColor = colors.surfaceVariant,
-                focusedContentColor = colors.onSurface,
-                focusedSelectedContainerColor = colors.primaryContainer,
-                focusedSelectedContentColor = colors.onPrimaryContainer
             ),
             border = SelectableSurfaceDefaults.border(
                 border = Border.None,
@@ -200,7 +196,6 @@ internal fun ExplorerFileItem(
                 focusedBorder = focusBorder,
                 focusedSelectedBorder = focusSelectedBorder
             ),
-            scale = SelectableSurfaceDefaults.scale(focusedScale = 1.04f, focusedSelectedScale = 1.04f)
         ) {
             if (directory) {
                 Row(
@@ -247,7 +242,7 @@ internal fun ExplorerFileItem(
                         Text(
                             subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurfaceVariant
+                            color = vireoMutedContent()
                         )
                     }
                 }
@@ -318,10 +313,6 @@ internal fun ExplorerFileItem(
                 contentColor = colors.onSurface,
                 selectedContainerColor = colors.primaryContainer,
                 selectedContentColor = colors.onPrimaryContainer,
-                focusedContainerColor = colors.surfaceVariant,
-                focusedContentColor = colors.onSurface,
-                focusedSelectedContainerColor = colors.primaryContainer,
-                focusedSelectedContentColor = colors.onPrimaryContainer
             ),
             border = ListItemDefaults.border(
                 border = Border.None,
@@ -329,7 +320,6 @@ internal fun ExplorerFileItem(
                 focusedBorder = focusBorder,
                 focusedSelectedBorder = focusSelectedBorder
             ),
-            scale = ListItemDefaults.scale(focusedScale = 1.015f, focusedSelectedScale = 1.015f)
         )
     }
 }
