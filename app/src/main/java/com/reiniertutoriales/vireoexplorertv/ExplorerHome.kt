@@ -141,7 +141,9 @@ internal fun ExplorerHome(
                                     progress = internalFraction,
                                     icon = R.drawable.symbol_hard_drive,
                                     tone = VireoInternalTone,
-                                    modifier = Modifier.weight(1f).focusRequester(initialFocus),
+                                    modifier = Modifier.weight(1f).then(
+                                        if (activePage == page) Modifier.focusRequester(initialFocus) else Modifier
+                                    ),
                                     onClick = onInternal
                                 )
                                 ExplorerTile(
