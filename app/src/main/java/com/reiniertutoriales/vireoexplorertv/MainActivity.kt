@@ -987,7 +987,7 @@ class MainActivity : ComponentActivity() {
                                         val access = if (volume.readOnly) stringResource(R.string.explorer_storage_read_only) else null
                                         Text(
                                             listOfNotNull(access, capacity, hint).joinToString(" · "),
-                                            color = colors.onSurfaceVariant
+                                            color = vireoMutedContent()
                                         )
                                     },
                                     shape = ListItemDefaults.shape(VireoCardShape),
@@ -1055,11 +1055,8 @@ class MainActivity : ComponentActivity() {
                                     colors = CardDefaults.colors(
                                         containerColor = colors.surface,
                                         contentColor = colors.onSurface,
-                                        focusedContainerColor = colors.primaryContainer,
-                                        focusedContentColor = colors.onPrimaryContainer
                                     ),
                                     border = CardDefaults.border(border = restingBorder, focusedBorder = focusBorder),
-                                    scale = CardDefaults.scale(focusedScale = 1.04f)
                                 ) {
                                     Row(
                                         Modifier.fillMaxWidth().padding(20.dp),
@@ -1076,18 +1073,18 @@ class MainActivity : ComponentActivity() {
                                             Text(
                                                 stringResource(R.string.explorer_grant_storage_title),
                                                 style = MaterialTheme.typography.titleMedium,
-                                                color = colors.primary
+                                                color = vireoAccentContent()
                                             )
                                             Text(
                                                 stringResource(R.string.explorer_grant_storage_subtitle),
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = colors.onSurfaceVariant
+                                                color = vireoMutedContent()
                                             )
                                         }
                                         Text(
                                             stringResource(R.string.explorer_grant_storage_action),
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = colors.primary
+                                            color = vireoAccentContent()
                                         )
                                     }
                                 }
@@ -1184,7 +1181,7 @@ class MainActivity : ComponentActivity() {
                                         },
                                         headlineContent = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                         supportingContent = {
-                                            Text(parsed.path ?: value, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
+                                            Text(parsed.path ?: value, maxLines = 1, overflow = TextOverflow.Ellipsis, color = vireoMutedContent())
                                         },
                                         shape = ListItemDefaults.shape(VireoCardShape),
                                         border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
@@ -1220,7 +1217,7 @@ class MainActivity : ComponentActivity() {
                                     },
                                     headlineContent = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     supportingContent = {
-                                        Text(parsed.path ?: value, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
+                                        Text(parsed.path ?: value, maxLines = 1, overflow = TextOverflow.Ellipsis, color = vireoMutedContent())
                                     },
                                     shape = ListItemDefaults.shape(VireoCardShape),
                                     border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
@@ -1289,7 +1286,7 @@ class MainActivity : ComponentActivity() {
                                         Text(
                                             stringResource(R.string.explorer_transfer_progress, Formatter.formatFileSize(this@MainActivity, bytes)),
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = colors.primary
+                                            color = vireoAccentContent()
                                         )
                                         ExplorerOption(
                                             selected = false,
@@ -1318,7 +1315,7 @@ class MainActivity : ComponentActivity() {
                                         Text(
                                             "SMB · " + stringResource(R.string.explorer_transfer_progress, Formatter.formatFileSize(this@MainActivity, smbBytes)),
                                             style = MaterialTheme.typography.titleMedium,
-                                            color = colors.primary
+                                            color = vireoAccentContent()
                                         )
                                         ExplorerOption(
                                             selected = false,
@@ -1445,11 +1442,11 @@ class MainActivity : ComponentActivity() {
                                                 Build.VERSION.SDK_INT,
                                                 abi
                                             ),
-                                            color = colors.onSurfaceVariant
+                                            color = vireoMutedContent()
                                         )
                                         Text(
                                             stringResource(R.string.settings_about_open_support),
-                                            color = colors.primary
+                                            color = vireoAccentContent()
                                         )
                                     }
                                 },
@@ -1458,14 +1455,11 @@ class MainActivity : ComponentActivity() {
                                 colors = ListItemDefaults.colors(
                                     containerColor = colors.surface,
                                     contentColor = colors.onSurface,
-                                    focusedContainerColor = colors.surfaceVariant,
-                                    focusedContentColor = colors.onSurface
                                 ),
                                 border = ListItemDefaults.border(
                                     border = Border.None,
                                     focusedBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
                                 ),
-                                scale = ListItemDefaults.scale(focusedScale = 1.015f)
                             )
                         }
                     }
@@ -1669,7 +1663,7 @@ class MainActivity : ComponentActivity() {
                         Text(item.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             if (item.size >= 0) Formatter.formatFileSize(this@MainActivity, item.size) else item.mime,
-                            color = colors.onSurfaceVariant
+                            color = vireoMutedContent()
                         )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -2230,12 +2224,7 @@ private fun ClearFilterButton(label: String, icon: Int, enabled: Boolean, onClea
             contentColor = colors.onSurface,
             selectedContainerColor = colors.primaryContainer,
             selectedContentColor = colors.onPrimaryContainer,
-            focusedContainerColor = colors.surfaceVariant,
-            focusedContentColor = colors.onSurface,
-            focusedSelectedContainerColor = colors.primaryContainer,
-            focusedSelectedContentColor = colors.onPrimaryContainer
         ),
-        scale = SelectableSurfaceDefaults.scale(focusedScale = 1.02f, focusedSelectedScale = 1.02f),
         border = SelectableSurfaceDefaults.border(
             border = restingBorder,
             selectedBorder = restingBorder,
@@ -2277,7 +2266,7 @@ private fun ClearFilterButton(label: String, icon: Int, enabled: Boolean, onClea
                 painterResource(R.drawable.symbol_close),
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = colors.primary
+                tint = vireoAccentContent()
             )
         }
     }

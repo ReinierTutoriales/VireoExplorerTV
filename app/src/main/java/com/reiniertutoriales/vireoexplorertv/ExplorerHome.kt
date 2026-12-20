@@ -236,7 +236,7 @@ private fun ExplorerTile(
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = VireoCardShape
-    val badgeShape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    val badgeShape = VireoThumbnailShape
     Card(
         onClick = onClick,
         modifier = modifier,
@@ -244,12 +244,9 @@ private fun ExplorerTile(
         colors = CardDefaults.colors(
             containerColor = colors.surface,
             contentColor = colors.onSurface,
-            focusedContainerColor = colors.surfaceVariant,
-            focusedContentColor = colors.onSurface,
             pressedContainerColor = colors.primaryContainer,
             pressedContentColor = colors.onPrimaryContainer
         ),
-        scale = CardDefaults.scale(focusedScale = 1.035f),
         border = CardDefaults.border(
             border = Border.None,
             focusedBorder = Border(BorderStroke(2.dp, colors.primary), shape = shape)
@@ -287,7 +284,7 @@ private fun ExplorerTile(
                     Text(
                         subtitleText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
+                        color = vireoMutedContent(),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -323,12 +320,7 @@ internal fun ExplorerOption(
             contentColor = colors.onSurface,
             selectedContainerColor = colors.primaryContainer,
             selectedContentColor = colors.onPrimaryContainer,
-            focusedContainerColor = colors.surfaceVariant,
-            focusedContentColor = colors.onSurface,
-            focusedSelectedContainerColor = colors.primaryContainer,
-            focusedSelectedContentColor = colors.onPrimaryContainer
         ),
-        scale = SelectableSurfaceDefaults.scale(focusedScale = 1.03f, focusedSelectedScale = 1.03f),
         border = SelectableSurfaceDefaults.border(
             border = Border.None,
             selectedBorder = selectedBorder,

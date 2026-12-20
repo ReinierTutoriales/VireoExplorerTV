@@ -727,7 +727,7 @@ internal fun SmbBrowser(
                 ) {
                     Text(selectedSmbItem.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (!selectedSmbItem.directory && selectedSmbItem.bytes >= 0) {
-                        Text(Formatter.formatFileSize(context, selectedSmbItem.bytes), color = colors.onSurfaceVariant)
+                        Text(Formatter.formatFileSize(context, selectedSmbItem.bytes), color = vireoMutedContent())
                     }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1133,11 +1133,8 @@ internal fun SmbBrowser(
                                 colors = CardDefaults.colors(
                                     containerColor = colors.surface,
                                     contentColor = colors.onSurface,
-                                    focusedContainerColor = colors.primaryContainer,
-                                    focusedContentColor = colors.onPrimaryContainer
                                 ),
                                 border = CardDefaults.border(border = restingBorder, focusedBorder = focusBorder),
-                                scale = CardDefaults.scale(focusedScale = 1.02f)
                             ) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(20.dp),
@@ -1152,7 +1149,7 @@ internal fun SmbBrowser(
                                     }
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(stringResource(R.string.smb_connect_card_title), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(stringResource(R.string.smb_connect_card_subtitle), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(stringResource(R.string.smb_connect_card_subtitle), style = MaterialTheme.typography.bodySmall, color = vireoMutedContent(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -1164,11 +1161,8 @@ internal fun SmbBrowser(
                                 colors = CardDefaults.colors(
                                     containerColor = colors.surface,
                                     contentColor = colors.onSurface,
-                                    focusedContainerColor = colors.primaryContainer,
-                                    focusedContentColor = colors.onPrimaryContainer
                                 ),
                                 border = CardDefaults.border(border = restingBorder, focusedBorder = focusBorder),
-                                scale = CardDefaults.scale(focusedScale = 1.02f)
                             ) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(20.dp),
@@ -1183,7 +1177,7 @@ internal fun SmbBrowser(
                                     }
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(stringResource(R.string.smb_saved_card_title), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(stringResource(R.string.smb_saved_card_subtitle), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(stringResource(R.string.smb_saved_card_subtitle), style = MaterialTheme.typography.bodySmall, color = vireoMutedContent(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -1221,11 +1215,8 @@ internal fun SmbBrowser(
                                 colors = CardDefaults.colors(
                                     containerColor = colors.surface,
                                     contentColor = colors.onSurface,
-                                    focusedContainerColor = colors.primaryContainer,
-                                    focusedContentColor = colors.onPrimaryContainer
                                 ),
                                 border = CardDefaults.border(border = restingBorder, focusedBorder = focusBorder),
-                                scale = CardDefaults.scale(focusedScale = 1.01f)
                             ) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(20.dp),
@@ -1237,7 +1228,7 @@ internal fun SmbBrowser(
                                     }
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(stringResource(R.string.smb_system_picker_title), style = MaterialTheme.typography.titleMedium)
-                                        Text(stringResource(R.string.smb_system_picker_subtitle), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                        Text(stringResource(R.string.smb_system_picker_subtitle), style = MaterialTheme.typography.bodySmall, color = vireoMutedContent())
                                     }
                                 }
                             }
@@ -1257,11 +1248,8 @@ internal fun SmbBrowser(
                             colors = CardDefaults.colors(
                                 containerColor = colors.surface,
                                 contentColor = colors.onSurface,
-                                focusedContainerColor = colors.primaryContainer,
-                                focusedContentColor = colors.onPrimaryContainer
                             ),
                             border = CardDefaults.border(border = restingBorder, focusedBorder = focusBorder),
-                            scale = CardDefaults.scale(focusedScale = 1.01f)
                         ) {
                             Row(
                                 Modifier.fillMaxWidth().padding(20.dp),
@@ -1276,7 +1264,7 @@ internal fun SmbBrowser(
                                         if (discovering) stringResource(R.string.smb_discover_stop) else stringResource(R.string.smb_discover_card_title),
                                         style = MaterialTheme.typography.titleMedium
                                     )
-                                    Text(stringResource(R.string.smb_discover_card_subtitle), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                    Text(stringResource(R.string.smb_discover_card_subtitle), style = MaterialTheme.typography.bodySmall, color = vireoMutedContent())
                                 }
                             }
                         }
@@ -1305,7 +1293,7 @@ internal fun SmbBrowser(
                                         }
                                     },
                                     headlineContent = { Text("${item.host} / ${item.share}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    supportingContent = if (item.user.isNotBlank()) {{ Text(item.user, color = colors.onSurfaceVariant) }} else null,
+                                    supportingContent = if (item.user.isNotBlank()) {{ Text(item.user, color = vireoMutedContent()) }} else null,
                                     shape = ListItemDefaults.shape(VireoCardShape),
                                     border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
                                 )
@@ -1358,7 +1346,7 @@ internal fun SmbBrowser(
                                     }
                                 },
                                 headlineContent = { Text(service.name, style = MaterialTheme.typography.titleMedium) },
-                                supportingContent = { Text("SMB2 / SMB3 (_smb._tcp)", color = colors.onSurfaceVariant) },
+                                supportingContent = { Text("SMB2 / SMB3 (_smb._tcp)", color = vireoMutedContent()) },
                                 shape = ListItemDefaults.shape(VireoCardShape),
                                 border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
                             )
@@ -1560,7 +1548,7 @@ private fun SmbConnectDialog(
                     Text(
                         stringResource(R.string.smb_scoped_address_changed,
                             formatSmbUriAuthority(pickedService.host, pickedService.port)),
-                        color = colors.onSurfaceVariant
+                        color = vireoMutedContent()
                     )
                 }
                 TvTextField(
@@ -1592,7 +1580,7 @@ private fun SmbConnectDialog(
                     onDone = ::submit,
                     downFocusRequester = connectFocus
                 )
-                error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
+                error?.let { Text(it, color = vireoErrorContent(), style = MaterialTheme.typography.bodyMedium) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)

@@ -366,11 +366,8 @@ internal fun AppManager(
                                 colors = CardDefaults.colors(
                                     containerColor = colors.surface,
                                     contentColor = colors.onSurface,
-                                    focusedContainerColor = colors.primaryContainer,
-                                    focusedContentColor = colors.onPrimaryContainer
                                 ),
                                 border = CardDefaults.border(border = restingBorder, focusedBorder = focusBorder),
-                                scale = CardDefaults.scale(focusedScale = 1.02f)
                             ) {
                                 Row(
                                     Modifier.fillMaxWidth().padding(18.dp),
@@ -382,7 +379,7 @@ internal fun AppManager(
                                     }
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(stringResource(R.string.cleaner_scan_internal), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(stringResource(R.string.cleaner_scan_internal_subtitle), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        Text(stringResource(R.string.cleaner_scan_internal_subtitle), style = MaterialTheme.typography.bodySmall, color = vireoMutedContent(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }
@@ -399,14 +396,12 @@ internal fun AppManager(
                                 },
                                 headlineContent = { Text(stringResource(R.string.media_duplicates_title)) },
                                 supportingContent = {
-                                    Text(stringResource(R.string.media_duplicates_subtitle), color = colors.onSurfaceVariant)
+                                    Text(stringResource(R.string.media_duplicates_subtitle), color = vireoMutedContent())
                                 },
                                 shape = ListItemDefaults.shape(VireoCardShape),
                                 colors = ListItemDefaults.colors(
                                     containerColor = colors.surface,
                                     contentColor = colors.onSurface,
-                                    focusedContainerColor = colors.surfaceVariant,
-                                    focusedContentColor = colors.onSurface
                                 ),
                                 border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
                             )
@@ -441,19 +436,17 @@ internal fun AppManager(
                                             canClear -> stringResource(R.string.cleaner_system_cache_subtitle)
                                             else -> stringResource(R.string.cleaner_system_cache_settings)
                                         },
-                                        color = colors.onSurfaceVariant
+                                        color = vireoMutedContent()
                                     )
                                 },
                                 trailingContent = {
                                     Text(stringResource(if (canClear) R.string.cleaner_own_cache_clean else R.string.cleaner_system_manage),
-                                        color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                                        color = vireoAccentContent(), style = MaterialTheme.typography.labelLarge)
                                 },
                                 shape = ListItemDefaults.shape(VireoCardShape),
                                 colors = ListItemDefaults.colors(
                                     containerColor = colors.surface,
                                     contentColor = colors.onSurface,
-                                    focusedContainerColor = colors.surfaceVariant,
-                                    focusedContentColor = colors.onSurface
                                 ),
                                 border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
                             )
@@ -473,18 +466,16 @@ internal fun AppManager(
                                 supportingContent = {
                                     Text(
                                         stringResource(R.string.cleaner_own_cache_subtitle, Formatter.formatFileSize(context, ownCacheBytes)),
-                                        color = colors.onSurfaceVariant
+                                        color = vireoMutedContent()
                                     )
                                 },
                                 trailingContent = if (ownCacheBytes > 0L) {{
-                                    Text(stringResource(R.string.cleaner_own_cache_clean), color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                                    Text(stringResource(R.string.cleaner_own_cache_clean), color = vireoAccentContent(), style = MaterialTheme.typography.labelLarge)
                                 }} else null,
                                 shape = ListItemDefaults.shape(VireoCardShape),
                                 colors = ListItemDefaults.colors(
                                     containerColor = colors.surface,
                                     contentColor = colors.onSurface,
-                                    focusedContainerColor = colors.surfaceVariant,
-                                    focusedContentColor = colors.onSurface
                                 ),
                                 border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
                             )
@@ -504,7 +495,7 @@ internal fun AppManager(
                                         Text(DocumentsContract.getTreeDocumentId(root), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     },
                                     supportingContent = {
-                                        Text(stringResource(R.string.explorer_analyze_folder), color = colors.onSurfaceVariant)
+                                        Text(stringResource(R.string.explorer_analyze_folder), color = vireoMutedContent())
                                     },
                                     shape = ListItemDefaults.shape(VireoCardShape),
                                     border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
@@ -622,7 +613,7 @@ internal fun AppManager(
                                 },
                                 supportingContent = {
                                     val sub = if (usedDate != null) "${app.pkg} · $usedDate" else app.pkg
-                                    Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant)
+                                    Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, color = vireoMutedContent())
                                 },
                                 trailingContent = if (appSize != null) {
                                     {
@@ -630,13 +621,13 @@ internal fun AppManager(
                                             Text(
                                                 Formatter.formatFileSize(context, appSize.total),
                                                 style = MaterialTheme.typography.labelLarge,
-                                                color = colors.primary
+                                                color = vireoAccentContent()
                                             )
                                             if (appSize.cache > 0L) {
                                                 Text(
                                                     stringResource(R.string.cleaner_cache_label, Formatter.formatFileSize(context, appSize.cache)),
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = colors.onSurfaceVariant
+                                                    color = vireoMutedContent()
                                                 )
                                             }
                                         }
@@ -646,11 +637,8 @@ internal fun AppManager(
                                 colors = ListItemDefaults.colors(
                                     containerColor = colors.surface,
                                     contentColor = colors.onSurface,
-                                    focusedContainerColor = colors.surfaceVariant,
-                                    focusedContentColor = colors.onSurface
                                 ),
                                 border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder),
-                                scale = ListItemDefaults.scale(focusedScale = 1.01f)
                             )
                         }
                     }

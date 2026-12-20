@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -398,7 +397,7 @@ internal fun StorageAnalysis(
                                     leadingContent = {
                                         val tone = vireoEntryTone(entry.directory, entry.name, entry.mime)
                                         Box(
-                                            Modifier.size(44.dp).background(tone.container, RoundedCornerShape(14.dp)),
+                                            Modifier.size(44.dp).background(tone.container, VireoThumbnailShape),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             FileTypeIcon(entry, iconSize = 24.dp)
@@ -411,8 +410,8 @@ internal fun StorageAnalysis(
                                         Column {
                                             Text(batchErrors[entry.uri] ?: if (!canDeleteReviewed(entry)) stringResource(R.string.analysis_review_unavailable)
                                                 else if (entry.directory) stringResource(R.string.analysis_empty_folder)
-                                                else cleanupReason(entry.name).orEmpty(), color = colors.onSurfaceVariant)
-                                            Text(location(entry), color = colors.onSurfaceVariant,
+                                                else cleanupReason(entry.name).orEmpty(), color = vireoMutedContent())
+                                            Text(location(entry), color = vireoMutedContent(),
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     },
@@ -425,7 +424,7 @@ internal fun StorageAnalysis(
                                                 Text(
                                                     Formatter.formatFileSize(context, entry.size),
                                                     style = MaterialTheme.typography.labelLarge,
-                                                    color = colors.primary
+                                                    color = vireoAccentContent()
                                                 )
                                             }
                                             if (isSelected) {
@@ -511,7 +510,7 @@ internal fun StorageAnalysis(
                                             leadingContent = {
                                                 val tone = vireoEntryTone(entry.directory, entry.name, entry.mime)
                                                 Box(
-                                                    Modifier.size(44.dp).background(tone.container, RoundedCornerShape(14.dp)),
+                                                    Modifier.size(44.dp).background(tone.container, VireoThumbnailShape),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     FileTypeIcon(entry, iconSize = 24.dp)
@@ -524,7 +523,7 @@ internal fun StorageAnalysis(
                                                 Text(location(entry), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             },
                                             trailingContent = {
-                                                Text(eachSize, color = colors.primary, style = MaterialTheme.typography.labelLarge)
+                                                Text(eachSize, color = vireoAccentContent(), style = MaterialTheme.typography.labelLarge)
                                             },
                                             shape = ListItemDefaults.shape(VireoCardShape),
                                             border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
@@ -557,7 +556,7 @@ internal fun StorageAnalysis(
                                     leadingContent = {
                                         val tone = vireoEntryTone(entry.directory, entry.name, entry.mime)
                                         Box(
-                                            Modifier.size(44.dp).background(tone.container, RoundedCornerShape(14.dp)),
+                                            Modifier.size(44.dp).background(tone.container, VireoThumbnailShape),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             FileTypeIcon(entry, iconSize = 24.dp)
@@ -571,14 +570,14 @@ internal fun StorageAnalysis(
                                             location(entry),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
-                                            color = colors.onSurfaceVariant
+                                            color = vireoMutedContent()
                                         )
                                     },
                                     trailingContent = {
                                         Text(
                                             Formatter.formatFileSize(context, entry.size.coerceAtLeast(0L)),
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = colors.primary
+                                            color = vireoAccentContent()
                                         )
                                     },
                                     shape = ListItemDefaults.shape(VireoCardShape),
