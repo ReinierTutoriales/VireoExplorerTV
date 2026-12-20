@@ -75,6 +75,8 @@ internal class ExplorerPreferences(context: Context) {
 
     private fun decode(value: String?): List<String> = try {
         val array = JSONArray(value ?: "[]")
-        (0 until minOf(array.length(), 50)).map { array.getString(it) }.distinct()
+        (0 until minOf(array.length(), 50))
+            .mapNotNull { runCatching { array.getString(it) }.getOrNull()?.takeIf(String::isNotBlank) }
+            .distinct()
     } catch (_: org.json.JSONException) { emptyList() }
 }

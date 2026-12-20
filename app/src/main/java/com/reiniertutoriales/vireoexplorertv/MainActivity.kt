@@ -88,7 +88,7 @@ class MainActivity : ComponentActivity() {
             settingsScope.launch {
                 try { change() }
                 catch (e: CancellationException) { throw e }
-                catch (_: Exception) { model.error = "Cannot save explorer preferences" }
+                catch (_: Exception) { model.error = getString(R.string.explorer_prefs_save_failed) }
             }
         }
 
@@ -102,7 +102,7 @@ class MainActivity : ComponentActivity() {
         var category by rememberSaveable { mutableStateOf<FileCategory?>(null) }
         var homeSearch by rememberSaveable { mutableStateOf("") }
         var usbOnly by rememberSaveable { mutableStateOf(false) }
-        var folderPickerNotice by remember { mutableStateOf<String?>(null) }
+        var folderPickerNotice by rememberSaveable { mutableStateOf<String?>(null) }
         var resumeRevision by remember { mutableIntStateOf(0) }
 
         fun readDirectStorageState(previous: StorageAccessState = StorageAccessState.NEEDS_CONSENT) =
@@ -219,29 +219,46 @@ class MainActivity : ComponentActivity() {
             directAccess = readDirectStorageState(directAccess)
             refreshFolderGrants()
             resumeRevision++
-            if (model.path.isNotEmpty()) {
-                val rootUri = model.path.first().first
-                val valid = if (rootUri.scheme == "file") {
-                    directAccess.canRead && File(rootUri.path.orEmpty()).exists()
-                } else {
-                    model.roots.any { storage.root(it) == rootUri }
-                }
-                if (!valid) {
+            val rootUri = model.path.firstOrNull()?.first ?: return@LifecycleEventEffect
+            if (rootUri.scheme == "file") {
+                if (!directAccess.canRead) {
                     model.path = emptyList()
                     model.selected = null
                     model.viewing = null
                     model.textViewing = null
                     model.scanOpen = false
                     model.error = getString(R.string.explorer_storage_access_lost)
-                } else if (rootUri.scheme == "file") {
-                    // FileObserver is stopped in the background; pick up missed changes once.
-                    model.revision++
+                } else {
+                    settingsScope.launch {
+                        val exists = withContext(Dispatchers.IO) {
+                            File(rootUri.path.orEmpty()).isDirectory
+                        }
+                        if (model.path.firstOrNull()?.first != rootUri) return@launch
+                        if (!exists) {
+                            model.path = emptyList()
+                            model.selected = null
+                            model.viewing = null
+                            model.textViewing = null
+                            model.scanOpen = false
+                            model.error = getString(R.string.explorer_storage_access_lost)
+                        } else {
+                            // FileObserver is stopped in the background; reload listing only without churning thumbnails/capacity.
+                            model.folderChanges++
+                        }
+                    }
                 }
+            } else if (model.roots.none { storage.root(it) == rootUri }) {
+                model.path = emptyList()
+                model.selected = null
+                model.viewing = null
+                model.textViewing = null
+                model.scanOpen = false
+                model.error = getString(R.string.explorer_storage_access_lost)
             }
         }
 
         var volumeRefresh by remember { mutableIntStateOf(0) }
-        val volumeFlow = remember(resumeRevision, volumeRefresh, directStorageGranted) {
+        val volumeFlow = remember(volumeRefresh) {
             observeVolumes(applicationContext)
         }
         val snapshot by volumeFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -366,7 +383,7 @@ class MainActivity : ComponentActivity() {
                         return
                     }
                     val targetFile = File(uri.path ?: return)
-                    if (!targetFile.exists()) { model.error = "Saved folder unavailable"; return }
+                    if (!targetFile.exists()) { model.error = getString(R.string.explorer_saved_folder_unavailable); return }
                     val rootDir = primaryDirectStorageDir()
                     model.path = if (rootDir != null && targetFile.canonicalPath.startsWith(rootDir.canonicalPath.trimEnd(File.separatorChar) + File.separator) && targetFile.canonicalPath != rootDir.canonicalPath) {
                         listOf(
@@ -381,10 +398,10 @@ class MainActivity : ComponentActivity() {
                 val root = model.roots.map { storage.root(it) }.firstOrNull {
                     it.authority == uri.authority && DocumentsContract.getTreeDocumentId(it) == DocumentsContract.getTreeDocumentId(uri)
                 }
-                if (root == null) { model.error = "Folder access revoked"; return }
+                if (root == null) { model.error = getString(R.string.explorer_folder_access_revoked); return }
                 model.path = if (root == uri) listOf(root to DocumentsContract.getDocumentId(root))
                 else listOf(root to DocumentsContract.getDocumentId(root), uri to DocumentsContract.getDocumentId(uri))
-            } catch (_: Exception) { model.error = "Saved folder unavailable" }
+            } catch (_: Exception) { model.error = getString(R.string.explorer_saved_folder_unavailable) }
         }
 
         val rootUriInPath = model.path.firstOrNull()?.first
@@ -679,13 +696,22 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        var inspectDeleteJob by remember { mutableStateOf<Job?>(null) }
         fun requestDeleteEntry(target: Entry) {
             if (!target.directory) {
                 deleteItemDialog = target to null
             } else {
-                settingsScope.launch {
-                    val tree = runCatching { storage.inspectTree(target) }.getOrNull()
-                    deleteItemDialog = target to tree
+                if (inspectDeleteJob?.isActive == true) return
+                val requestParent = parent
+                inspectDeleteJob = settingsScope.launch {
+                    try {
+                        val tree = runCatching { storage.inspectTree(target) }.getOrNull()
+                        if (model.path.lastOrNull()?.first == requestParent) {
+                            deleteItemDialog = target to tree
+                        }
+                    } finally {
+                        inspectDeleteJob = null
+                    }
                 }
             }
         }
@@ -1698,7 +1724,9 @@ class MainActivity : ComponentActivity() {
             detailsToggleFocus.requestFocus()
         }
         val detailsReady = !model.mutating && !model.busy && !listingPending && !model.multi && !openingExternalFile
-        val focusedEntry = visible.firstOrNull { it.uri == focusedUri } ?: visible.firstOrNull()
+        val focusedEntry = remember(visible, focusedUri) {
+            visible.firstOrNull { it.uri == focusedUri } ?: visible.firstOrNull()
+        }
 
         FolderWorkspace(
             enabled = !model.mutating,
@@ -1996,7 +2024,9 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (model.multi) {
-                    val batch = folderEntries.filter { it.uri in model.marked }
+                    val batch = remember(folderEntries, model.marked) {
+                        folderEntries.filter { it.uri in model.marked }
+                    }
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),

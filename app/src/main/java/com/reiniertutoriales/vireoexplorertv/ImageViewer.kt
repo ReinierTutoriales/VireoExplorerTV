@@ -253,7 +253,7 @@ internal fun ImageViewer(
                     if (event.type == KeyEventType.KeyUp) currentIndex = (currentIndex + step).mod(images.size)
                     return@onPreviewKeyEvent true
                 }
-                if (!hudVisible && event.type == KeyEventType.KeyUp) {
+                if (!hudVisible && event.type == KeyEventType.KeyUp && event.key != Key.Back && event.key != Key.Escape) {
                     slideshow = false
                     hudVisible = true
                     true

@@ -407,4 +407,19 @@
     <string name="usb_reconnect">Recently used drive. Reconnect it and select to refresh.</string>
     <string name="usb_verifying">Verifying the copy…</string>
     <string name="usb_unknown">Unknown format</string>
+    <string name="explorer_prefs_save_failed">Cannot save explorer preferences</string>
+    <string name="explorer_saved_folder_unavailable">Saved folder unavailable</string>
+    <string name="explorer_folder_access_revoked">Folder access revoked</string>
+    <string name="explorer_read_folder_failed">Cannot read folder</string>
+    <string name="explorer_operation_failed">Operation failed</string>
+    <string name="explorer_archive_cancelled">Archive operation cancelled; partial output may remain</string>
+    <string name="explorer_archive_failed">Archive operation failed</string>
+    <string name="explorer_transfer_failed">Transfer failed</string>
+    <string name="explorer_transfer_partial">%1$d of %2$d items completed: %3$s</string>
+    <string name="explorer_transfer_skipped">%1$d conflicting items skipped; originals preserved</string>
+    <string name="explorer_move_folder_conflict">Native folder move cannot rename on conflict</string>
+    <string name="player_subtitle_unsupported">Unsupported subtitle format</string>
+    <string name="player_subtitle_unreadable">Cannot read subtitle</string>
+    <string name="player_subtitle_picker_unavailable">Subtitle picker unavailable</string>
+    <string name="player_init_failed">Cannot initialize player</string>
 </resources>

@@ -411,4 +411,19 @@
     <string name="usb_reconnect">Unidad reciente. Vuelve a conectarla y pulsa para actualizar.</string>
     <string name="usb_verifying">Verificando la copia…</string>
     <string name="usb_unknown">Formato desconocido</string>
+    <string name="explorer_prefs_save_failed">No se pueden guardar las preferencias del explorador</string>
+    <string name="explorer_saved_folder_unavailable">La carpeta guardada no está disponible</string>
+    <string name="explorer_folder_access_revoked">Acceso a la carpeta revocado</string>
+    <string name="explorer_read_folder_failed">No se puede leer la carpeta</string>
+    <string name="explorer_operation_failed">La operación falló</string>
+    <string name="explorer_archive_cancelled">Operación de archivo comprimido cancelada; puede quedar salida parcial</string>
+    <string name="explorer_archive_failed">Error en la operación de archivo comprimido</string>
+    <string name="explorer_transfer_failed">La transferencia falló</string>
+    <string name="explorer_transfer_partial">%1$d de %2$d elementos completados: %3$s</string>
+    <string name="explorer_transfer_skipped">%1$d elementos en conflicto omitidos; se conservaron los originales</string>
+    <string name="explorer_move_folder_conflict">Mover carpetas de forma nativa no permite renombrar en caso de conflicto</string>
+    <string name="player_subtitle_unsupported">Formato de subtítulo no compatible</string>
+    <string name="player_subtitle_unreadable">No se puede leer el subtítulo</string>
+    <string name="player_subtitle_picker_unavailable">Selector de subtítulos no disponible</string>
+    <string name="player_init_failed">No se puede iniciar el reproductor</string>
 </resources>

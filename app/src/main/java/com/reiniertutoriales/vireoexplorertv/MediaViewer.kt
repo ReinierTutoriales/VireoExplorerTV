@@ -119,11 +119,11 @@ internal fun MediaViewer(
                         .setMimeType(mime).setLabel(name ?: uri.lastPathSegment ?: "External subtitle")
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
                     subtitleError = null
-                } else subtitleError = "Unsupported subtitle format"
+                } else subtitleError = context.getString(R.string.player_subtitle_unsupported)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                subtitleError = "Cannot read subtitle"
+                subtitleError = context.getString(R.string.player_subtitle_unreadable)
             }
         }
     }
@@ -189,20 +189,21 @@ internal fun MediaViewer(
         return MediaItem.Builder().setUri(activeEntry.uri).setSubtitleConfigurations(subs).build()
     }
     LaunchedEffect(manualSubtitle, automaticSubtitles, player) {
-        val p = player
-        if (p != null) {
-            val item = buildConfiguredMediaItem()
-            if (p.currentMediaItem?.localConfiguration?.subtitleConfigurations != item.localConfiguration?.subtitleConfigurations) {
-                val position = p.currentPosition
-                p.setMediaItem(item, position)
-                if (manualSubtitle != null) {
-                    p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                        .build()
-                }
-                p.prepare()
+        val p = player ?: return@LaunchedEffect
+        val currentConfig = p.currentMediaItem?.localConfiguration ?: return@LaunchedEffect
+        if (currentConfig.uri != activeEntry.uri) return@LaunchedEffect
+        val item = buildConfiguredMediaItem()
+        val nextSubs = item.localConfiguration?.subtitleConfigurations.orEmpty()
+        if (currentConfig.subtitleConfigurations != nextSubs) {
+            val position = p.currentPosition
+            p.setMediaItem(item, position)
+            if (manualSubtitle != null) {
+                p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .build()
             }
+            p.prepare()
         }
     }
     var retry by remember(activeEntry.uri) { mutableIntStateOf(0) }
@@ -308,7 +309,7 @@ internal fun MediaViewer(
         playbackFailure = null
         try { start() } catch (e: Exception) {
             stop()
-            error = e.localizedMessage ?: "Cannot initialize player"
+            error = e.localizedMessage ?: context.getString(R.string.player_init_failed)
         }
         onStopOrDispose { stop() }
     }
@@ -392,7 +393,7 @@ internal fun MediaViewer(
     fun launchSubtitlePicker() {
         closePanel()
         try { picker.launch(arrayOf("*/*")) }
-        catch (_: Exception) { subtitleError = "Subtitle picker unavailable" }
+        catch (_: Exception) { subtitleError = context.getString(R.string.player_subtitle_picker_unavailable) }
     }
     BackHandler {
         when {
