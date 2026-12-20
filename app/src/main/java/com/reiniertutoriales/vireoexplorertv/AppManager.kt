@@ -91,7 +91,7 @@ internal fun AppManager(
 
     fun open(intent: Intent) {
         try { context.startActivity(intent) }
-        catch (_: Exception) { error = "System action unavailable on this TV" }
+        catch (_: Exception) { error = resources.getString(R.string.app_manager_system_action_unavailable) }
     }
 
     if (mediaDuplicatesOpen) {
@@ -126,7 +126,7 @@ internal fun AppManager(
                 }.sortedBy { it.name.lowercase(Locale.ROOT) }
             }
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { error = "Unable to list visible applications" }
+        catch (_: Exception) { error = resources.getString(R.string.app_manager_list_unavailable) }
         finally { loading = false }
     }
 
@@ -142,7 +142,7 @@ internal fun AppManager(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            error = "Storage analysis unavailable"
+            error = resources.getString(R.string.app_manager_storage_unavailable)
         }
     }
 
@@ -574,12 +574,12 @@ internal fun AppManager(
                                                         }
                                                     }
                                                     if (sizes.isEmpty()) {
-                                                        error = "Enable usage access to calculate app & cache sizes"
+                                                        error = resources.getString(R.string.app_manager_usage_access_hint)
                                                     }
                                                 } catch (e: CancellationException) {
                                                     throw e
                                                 } catch (_: Exception) {
-                                                    error = "Enable usage access to calculate app & cache sizes"
+                                                    error = resources.getString(R.string.app_manager_usage_access_hint)
                                                 } finally {
                                                     measuring = false
                                                 }

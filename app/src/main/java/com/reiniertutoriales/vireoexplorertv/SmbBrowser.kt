@@ -410,11 +410,11 @@ internal fun SmbBrowser(
             smbModel.status = null
             try {
                 withTimeoutOrNull(15000) { discoverSmb(context).collect { services = it } }
-                if (services.isEmpty()) smbModel.status = "No SMB servers found automatically. Use Manual SMB connection."
+                if (services.isEmpty()) smbModel.status = resources.getString(R.string.smb_discovery_empty)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                smbModel.status = "Unable to discover SMB servers"
+                smbModel.status = resources.getString(R.string.smb_discovery_failed)
             } finally {
                 discovering = false
             }
@@ -466,12 +466,12 @@ internal fun SmbBrowser(
             smbModel.transferJob = scope.launch {
                 try {
                     downloadSmb(activeSession, request.first, request.second.bytes, context.contentResolver, uri, smbModel::reportProgress)
-                    smbModel.status = "Download completed and verified (SHA-256)"
+                    smbModel.status = resources.getString(R.string.smb_download_verified)
                 } catch (e: CancellationException) {
-                    smbModel.status = "Download cancelled; destination may contain partial data"
+                    smbModel.status = resources.getString(R.string.smb_download_cancelled_partial)
                     throw e
                 } catch (_: Exception) {
-                    smbModel.status = "Download failed; destination may contain partial data"
+                    smbModel.status = resources.getString(R.string.smb_download_failed_partial)
                 } finally {
                     smbModel.transferJob = null
                 }
@@ -486,7 +486,7 @@ internal fun SmbBrowser(
             smbModel.transferJob = scope.launch {
                 try {
                     uploadSmb(activeSession, folder, context.contentResolver, uri, smbModel::reportProgress)
-                    smbModel.status = "Upload completed and verified (SHA-256)"
+                    smbModel.status = resources.getString(R.string.smb_upload_verified)
                 } catch (e: CancellationException) {
                     smbModel.status = resources.getString(R.string.smb_upload_cancelled)
                     throw e
@@ -674,9 +674,9 @@ internal fun SmbBrowser(
             validate = { if (!validSmbName(it)) invalidSmbMsg else null },
             onConfirm = { name ->
                 smbModel.transferJob = scope.launch {
-                    try { createSmbFolder(activeSession, folder, name); smbModel.status = "Folder created" }
+                    try { createSmbFolder(activeSession, folder, name); smbModel.status = resources.getString(R.string.smb_folder_created) }
                     catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { smbModel.status = "Operation failed: name conflict, access or connection" }
+                    catch (_: Exception) { smbModel.status = resources.getString(R.string.smb_operation_failed) }
                     finally { smbModel.transferJob = null; smbModel.refresh++ }
                 }
             },
@@ -694,10 +694,10 @@ internal fun SmbBrowser(
                 smbModel.status = String.format(savedToDownloadsTemplate, savedName)
                 explorerModel.revision++
             } catch (e: CancellationException) {
-                smbModel.status = "Download cancelled"
+                smbModel.status = resources.getString(R.string.smb_download_cancelled)
                 throw e
             } catch (_: Exception) {
-                smbModel.status = "Could not save to Downloads"
+                smbModel.status = resources.getString(R.string.smb_downloads_failed)
             } finally {
                 smbModel.transferJob = null
             }
@@ -774,7 +774,7 @@ internal fun SmbBrowser(
                                     catch (_: Exception) {
                                         pending = null
                                         if (downloadsAvailable) saveDirectToDownloads(remotePath, selectedSmbItem)
-                                        else smbModel.status = "System destination picker unavailable"
+                                        else smbModel.status = resources.getString(R.string.smb_picker_unavailable)
                                     }
                                 }
                             )
@@ -808,9 +808,9 @@ internal fun SmbBrowser(
             validate = { if (!validSmbName(it)) invalidSmbMsg else null },
             onConfirm = { name ->
                 smbModel.transferJob = scope.launch {
-                    try { renameSmbEntry(activeSession, folder, renaming, name); smbModel.status = "Renamed" }
+                    try { renameSmbEntry(activeSession, folder, renaming, name); smbModel.status = resources.getString(R.string.smb_renamed) }
                     catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { smbModel.status = "Operation failed: name conflict, access or connection" }
+                    catch (_: Exception) { smbModel.status = resources.getString(R.string.smb_operation_failed) }
                     finally { smbModel.transferJob = null; smbModel.refresh++ }
                 }
             },
@@ -829,12 +829,12 @@ internal fun SmbBrowser(
                 smbModel.transferJob = scope.launch {
                     try {
                         deleteSmbEntry(activeSession, folder, deleting)
-                        smbModel.status = "Remote item deleted"
+                        smbModel.status = resources.getString(R.string.smb_deleted)
                         primaryFocus.requestFocus()
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        smbModel.status = "Delete failed: item changed, folder not empty, access or connection"
+                        smbModel.status = resources.getString(R.string.smb_delete_failed)
                     } finally {
                         smbModel.transferJob = null
                         smbModel.refresh++
@@ -946,9 +946,9 @@ internal fun SmbBrowser(
                                 try {
                                     smbModel.credentials.forget()
                                     smbModel.refreshSavedShares()
-                                    smbModel.status = "Saved connections removed"
+                                    smbModel.status = resources.getString(R.string.smb_saved_removed)
                                 } catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { smbModel.status = "Could not remove saved connections" }
+                                catch (_: Exception) { smbModel.status = resources.getString(R.string.smb_saved_remove_failed) }
                                 finally { credentialBusy = false }
                             }
                         }
@@ -1023,7 +1023,7 @@ internal fun SmbBrowser(
                             enabled = !loading && transfer == null && pending == null,
                             onClick = {
                                 try { upload.launch(arrayOf("*/*")) }
-                                catch (_: Exception) { smbModel.status = "Copy local files in Files, then choose Paste from clipboard here." }
+                                catch (_: Exception) { smbModel.status = resources.getString(R.string.smb_paste_local_hint) }
                             },
                             leadingIcon = { ExplorerIcon(R.drawable.symbol_upload) }
                         ) {
@@ -1048,9 +1048,9 @@ internal fun SmbBrowser(
                                     try {
                                         smbModel.credentials.save(snapshot)
                                         smbModel.refreshSavedShares()
-                                        smbModel.status = "Connection saved encrypted"
+                                        smbModel.status = resources.getString(R.string.smb_saved_encrypted)
                                     } catch (e: CancellationException) { throw e }
-                                    catch (_: Exception) { smbModel.status = "Could not save credentials" }
+                                    catch (_: Exception) { smbModel.status = resources.getString(R.string.smb_save_credentials_failed) }
                                     finally { snapshot.password.fill('\u0000'); credentialBusy = false }
                                 }
                             },
@@ -1342,11 +1342,11 @@ internal fun SmbBrowser(
                                             discoveredHost = withTimeout(10000) { resolveSmb(context, service) }
                                             showConnectDialog = true
                                         } catch (_: TimeoutCancellationException) {
-                                            smbModel.status = "Server resolution timed out"
+                                            smbModel.status = resources.getString(R.string.smb_resolve_timeout)
                                         } catch (e: CancellationException) {
                                             throw e
                                         } catch (_: Exception) {
-                                            smbModel.status = "Server resolution failed"
+                                            smbModel.status = resources.getString(R.string.smb_resolve_failed)
                                         } finally {
                                             resolving = false
                                         }
@@ -1403,7 +1403,7 @@ internal fun SmbBrowser(
                         } else {
                             pending = remotePath to entry
                             try { destination.launch(entry.name) }
-                            catch (_: Exception) { pending = null; smbModel.status = "System destination picker unavailable" }
+                            catch (_: Exception) { pending = null; smbModel.status = resources.getString(R.string.smb_picker_unavailable) }
                         }
                     }
 
