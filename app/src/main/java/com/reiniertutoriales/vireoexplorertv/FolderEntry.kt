@@ -33,7 +33,6 @@ internal fun entryTypeSubtitle(entry: Entry, folderLabel: String): String {
 @Composable
 internal fun FolderEntry(
     entry: Entry,
-    revision: Int,
     grid: Boolean,
     selected: Boolean,
     enabled: Boolean,
@@ -50,7 +49,7 @@ internal fun FolderEntry(
         typeLabel = type, grid = grid, selected = selected, enabled = enabled,
         tone = tone, onClick = onClick, onLongClick = onLongClick, modifier = modifier
     ) { artworkModifier ->
-        FileThumbnail(entry, revision, artworkModifier, iconSize = if (grid) 46.dp else 24.dp)
+        FileThumbnail(entry, artworkModifier, iconSize = if (grid) 46.dp else 24.dp)
     }
 }
 
@@ -99,6 +98,38 @@ internal fun Modifier.explorerPaging(
     if (target != current) move(target)
     true
 }
+
+/** "3 of 12 · 1.2 GB of 4.5 GB · 27 %", leaving out what the running operation cannot know. */
+@Composable
+internal fun transferProgressLabel(progress: TransferProgress): String {
+    val context = LocalContext.current
+    val parts = ArrayList<String>(3)
+    if (progress.itemCount > 1 || (progress.itemCount > 0 && progress.bytes <= 0 && progress.totalBytes <= 0)) {
+        parts += stringResource(R.string.explorer_progress_items, progress.item.coerceAtLeast(1), progress.itemCount)
+    }
+    if (progress.totalBytes > 0) {
+        parts += stringResource(
+            R.string.explorer_progress_bytes,
+            Formatter.formatFileSize(context, progress.bytes.coerceAtMost(progress.totalBytes)),
+            Formatter.formatFileSize(context, progress.totalBytes)
+        )
+    } else if (progress.bytes > 0) {
+        parts += stringResource(R.string.explorer_transfer_progress, Formatter.formatFileSize(context, progress.bytes))
+    }
+    progress.percent?.let { parts += stringResource(R.string.explorer_progress_percent, it) }
+    return parts.joinToString(" · ")
+}
+
+/** Labels for the persisted sort index, in [EXPLORER_SORT_COUNT] order. */
+@Composable
+internal fun explorerSortLabels(): List<String> = listOf(
+    stringResource(R.string.explorer_sort_name_ascending),
+    stringResource(R.string.explorer_sort_name_descending),
+    stringResource(R.string.explorer_sort_largest),
+    stringResource(R.string.explorer_sort_smallest),
+    stringResource(R.string.explorer_sort_newest),
+    stringResource(R.string.explorer_sort_oldest)
+)
 
 internal fun compactFolderPath(parts: List<String>): String =
     if (parts.size <= 3) parts.joinToString("  /  ")

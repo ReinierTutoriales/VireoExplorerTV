@@ -136,7 +136,6 @@ internal fun ExplorerSearchHeader(search: ExplorerSearchState, enabled: Boolean)
 internal fun LazyListScope.explorerSearchResults(
     search: ExplorerSearchState,
     searchingByName: Boolean,
-    revision: Int,
     enabled: Boolean,
     onOpen: (SearchHit<Entry>) -> Unit,
     onShowFolder: (SearchHit<Entry>) -> Unit
@@ -153,7 +152,6 @@ internal fun LazyListScope.explorerSearchResults(
     items(page?.hits.orEmpty(), key = { "cat:" + it.item.uri }) { hit ->
         FolderEntry(
             entry = hit.item,
-            revision = revision,
             grid = false,
             selected = false,
             enabled = enabled && !search.loading,

@@ -28,6 +28,7 @@ internal fun <T> filterAndSortItems(
     nameOf: (T) -> String,
     mimeOf: (T) -> String,
     sizeOf: (T) -> Long,
+    modifiedOf: (T) -> Long = { 0L },
     category: FileCategory?,
     homeSearch: String,
     folderSearch: String,
@@ -67,6 +68,8 @@ internal fun <T> filterAndSortItems(
         1 -> names.reversed()
         2 -> compareByDescending(sizeOf).then(names)
         3 -> compareBy<T> { val sz = sizeOf(it); if (sz < 0) Long.MAX_VALUE else sz }.then(names)
+        4 -> compareByDescending(modifiedOf).then(names)
+        5 -> compareBy<T> { val time = modifiedOf(it); if (time <= 0) Long.MAX_VALUE else time }.then(names)
         else -> names
     }
     val comparator = compareBy<T> { !directoryOf(it) }.then(order)
@@ -92,6 +95,7 @@ internal fun filterAndSortEntries(
     nameOf = Entry::name,
     mimeOf = Entry::mime,
     sizeOf = Entry::size,
+    modifiedOf = Entry::modified,
     category = category,
     homeSearch = homeSearch,
     folderSearch = folderSearch,
@@ -100,6 +104,29 @@ internal fun filterAndSortEntries(
     alreadyDefaultSorted = alreadyDefaultSorted,
     checkActive = checkActive
 )
+
+/** Sort orders offered by the explorer, persisted by index. */
+internal const val EXPLORER_SORT_COUNT = 6
+
+/** Progress of the running long operation. Unknown totals are negative. */
+internal data class TransferProgress(
+    val bytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val item: Int = 0,
+    val itemCount: Int = 0
+) {
+    val percent: Int?
+        get() = if (totalBytes > 0) ((bytes.coerceIn(0L, totalBytes) * 100L) / totalBytes).toInt() else null
+}
+
+/** The key that should take focus once [removed] disappear: the next survivor, else the previous one. */
+internal fun <T, K> focusAfterRemoval(items: List<T>, removed: Set<K>, keyOf: (T) -> K): K? {
+    val first = items.indexOfFirst { keyOf(it) in removed }
+    if (first < 0) return null
+    for (i in first + 1 until items.size) keyOf(items[i]).let { if (it !in removed) return it }
+    for (i in first - 1 downTo 0) keyOf(items[i]).let { if (it !in removed) return it }
+    return null
+}
 
 private class ListingSpec(
     val parent: Uri,
@@ -184,8 +211,10 @@ internal class ExplorerModel(application: Application, private val savedState: S
     var multi by mutableStateOf(false)
     var marked by mutableStateOf<Set<Uri>>(emptySet())
     var transferJob by mutableStateOf<Job?>(null)
-    private val mutableProgress = MutableStateFlow(0L)
+    private val mutableProgress = MutableStateFlow(TransferProgress())
     val progress = mutableProgress.asStateFlow()
+    /** An entry the folder view should focus once it is listed, such as a renamed item or a deletion's neighbour. */
+    var focusRequest by mutableStateOf<Uri?>(null)
     var search by mutableStateOf("")
     var scanOpen by mutableStateOf(false)
     var networkOpen by mutableStateOf(false)
@@ -330,6 +359,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                 val result = storage.children(parent)
                 if (generation != loadGeneration) return@launch
                 entries = result
+                focusRequest?.let { wanted -> if (result.none { it.uri == wanted }) focusRequest = null }
                 if (marked.isNotEmpty()) {
                     marked = result.mapNotNullTo(mutableSetOf()) { if (it.uri in marked) it.uri else null }
                 }
@@ -383,61 +413,149 @@ internal class ExplorerModel(application: Application, private val savedState: S
     fun archive(action: suspend ((Long) -> Unit) -> Unit) {
         if (mutating) return
         mutating = true
-        mutableProgress.value = 0
+        mutableProgress.value = TransferProgress(item = 1, itemCount = 1)
         error = null
         transferJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-            try { action { mutableProgress.value = it }; selected = null }
+            val keepAlive = TransferKeepAlive.start(getApplication(), viewModelScope)
+            try { action { mutableProgress.value = mutableProgress.value.copy(bytes = it) }; selected = null }
             catch (e: CancellationException) {
                 error = getApplication<Application>().getString(R.string.explorer_archive_cancelled)
                 throw e
             }
             catch (e: Exception) { error = e.localizedMessage ?: getApplication<Application>().getString(R.string.explorer_archive_failed) }
-            finally { mutating = false; transferJob = null; revision++ }
+            finally { keepAlive.stop(); mutating = false; transferJob = null; revision++ }
         }
         transferJob?.start()
+    }
+
+    /**
+     * Deletes [items] one by one so a failure does not stop the rest. The job is cancellable between items and
+     * reports how many were processed.
+     */
+    fun delete(items: List<Entry>, recursive: (Entry) -> Boolean, focusAfter: Uri?) {
+        if (mutating || items.isEmpty()) return
+        val app = getApplication<Application>()
+        mutating = true
+        error = null
+        mutableProgress.value = TransferProgress(item = 0, itemCount = items.size)
+        transferJob = viewModelScope.launch {
+            val keepAlive = TransferKeepAlive.start(app, viewModelScope)
+            val failed = ArrayList<String>()
+            try {
+                items.forEachIndexed { index, item ->
+                    mutableProgress.value = TransferProgress(item = index + 1, itemCount = items.size)
+                    try {
+                        storage.delete(item, recursive = recursive(item))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failed += item.name
+                    }
+                }
+                if (failed.isNotEmpty()) {
+                    error = app.getString(R.string.explorer_delete_partial, failed.size, items.size, failedNames(failed))
+                }
+            } catch (e: CancellationException) {
+                error = app.getString(R.string.explorer_delete_cancelled)
+                throw e
+            } finally {
+                keepAlive.stop()
+                if (failed.isEmpty()) focusRequest = focusAfter
+                selected = null
+                mutating = false
+                transferJob = null
+                revision++
+            }
+        }
     }
 
     fun paste(destination: Uri) {
         if (mutating) return
         val pending = clipboard ?: return
         val policy = conflictPolicy
+        val sourceParent = clipboardParent
+        val move = pending.second
+        val items = pending.first
         val app = getApplication<Application>()
         mutating = true
-        mutableProgress.value = 0
+        error = null
+        mutableProgress.value = TransferProgress(item = 0, itemCount = items.size)
         transferJob = viewModelScope.launch {
+            val keepAlive = TransferKeepAlive.start(app, viewModelScope)
+            val failed = ArrayList<Pair<Entry, String>>()
+            var nextIndex = 0
             try {
-                val report: (Long) -> Unit = { bytes -> mutableProgress.value = bytes }
-                var completed = 0
+                // Folder copies stream every file, so their size is measured up front for the progress total.
+                // Folder moves are renames or provider moves and contribute no streamed bytes.
+                val sizes = items.map { entry ->
+                    when {
+                        !entry.directory -> entry.size
+                        move -> 0L
+                        else -> try {
+                            storage.inspectTree(entry).totalBytes
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            -1L
+                        }
+                    }
+                }
+                val totalBytes = if (sizes.any { it < 0 }) -1L else sizes.sum()
+                var doneBytes = 0L
                 var skipped = 0
                 val occupied = storage.childNames(destination).mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
-                for (entry in pending.first) {
-                    mutableProgress.value = 0
+                for ((index, entry) in items.withIndex()) {
+                    nextIndex = index
+                    val base = doneBytes
+                    mutableProgress.value = TransferProgress(base, totalBytes, index + 1, items.size)
+                    val report: (Long) -> Unit = { bytes ->
+                        mutableProgress.value = TransferProgress(base + bytes, totalBytes, index + 1, items.size)
+                    }
                     try {
                         val name = resolveConflictInSet(entry.name, entry.directory, occupied, policy)
                         if (name == null) skipped++
                         else {
-                            if (entry.directory && pending.second) {
+                            if (entry.directory && move) {
                                 check(name == entry.name) { app.getString(R.string.explorer_move_folder_conflict) }
-                                storage.moveDirectory(entry, checkNotNull(clipboardParent), destination)
+                                storage.moveDirectory(entry, checkNotNull(sourceParent), destination)
                             } else if (entry.directory) storage.copyDirectory(entry, destination, name, report)
-                            else storage.transfer(entry, destination, pending.second, name, report)
+                            else storage.transfer(entry, destination, move, name, sourceParent = sourceParent.takeIf { move }, progress = report)
                             occupied.add(name.lowercase(Locale.ROOT))
                         }
-                        completed++
-                        clipboard = pending.first.drop(completed).takeIf { it.isNotEmpty() }?.let { it to pending.second }
-                    } catch (e: CancellationException) { throw e }
-                    catch (e: Exception) {
-                        throw IllegalStateException(
-                            app.getString(R.string.explorer_transfer_partial, completed, pending.first.size, e.localizedMessage.orEmpty()),
-                            e
-                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failed += entry to (e.localizedMessage ?: app.getString(R.string.explorer_transfer_failed))
                     }
+                    doneBytes += sizes[index].coerceAtLeast(0L)
+                    nextIndex = index + 1
+                    clipboard = (failed.map { it.first } + items.drop(index + 1)).takeIf { it.isNotEmpty() }?.let { it to move }
                 }
-                clipboard = null
-                if (skipped > 0) error = app.getString(R.string.explorer_transfer_skipped, skipped)
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.localizedMessage ?: app.getString(R.string.explorer_transfer_failed) }
-            finally { mutating = false; transferJob = null; revision++ }
+                clipboard = failed.map { it.first }.takeIf { it.isNotEmpty() }?.let { it to move }
+                error = when {
+                    failed.isNotEmpty() -> app.getString(
+                        R.string.explorer_transfer_failed_items,
+                        failed.size,
+                        items.size,
+                        failedNames(failed.map { it.first.name }) + if (failed.size == 1) " · " + failed.first().second else ""
+                    )
+                    skipped > 0 -> app.getString(R.string.explorer_transfer_skipped, skipped)
+                    else -> null
+                }
+            } catch (e: CancellationException) {
+                clipboard = (failed.map { it.first } + items.drop(nextIndex)).takeIf { it.isNotEmpty() }?.let { it to move }
+                throw e
+            } catch (e: Exception) {
+                error = e.localizedMessage ?: app.getString(R.string.explorer_transfer_failed)
+            } finally {
+                keepAlive.stop()
+                mutating = false
+                transferJob = null
+                revision++
+            }
         }
     }
+
+    private fun failedNames(names: List<String>): String =
+        names.take(3).joinToString(", ") + if (names.size > 3) ", …" else ""
 }
