@@ -90,7 +90,7 @@ private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
     return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
 }
 
-private fun decodeSampledStream(openInput: () -> InputStream, width: Int, height: Int): Bitmap {
+internal fun decodeSampledStream(openInput: () -> InputStream, width: Int, height: Int): Bitmap {
     val orientation = try {
         openInput().use { ExifInterface(it).getAttributeInt(
             ExifInterface.TAG_ORIENTATION,
