@@ -339,7 +339,16 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
                             modifier = Modifier.size(184.dp)
                         )
                     }
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(12.dp))
+                    // Readable address for viewers who cannot scan the code and type it elsewhere.
+                    Text(
+                        active.url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         stringResource(if (unavailable) R.string.support_no_browser else R.string.support_scan),
                         style = MaterialTheme.typography.bodyMedium,
