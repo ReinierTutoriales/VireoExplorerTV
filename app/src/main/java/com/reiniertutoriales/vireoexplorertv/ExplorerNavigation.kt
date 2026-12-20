@@ -33,10 +33,6 @@ internal fun ExplorerNavigation(
         contentColor = colors.onSurfaceVariant,
         selectedContainerColor = colors.primaryContainer,
         selectedContentColor = colors.onPrimaryContainer,
-        focusedContainerColor = colors.inverseSurface,
-        focusedContentColor = colors.inverseOnSurface,
-        focusedSelectedContainerColor = colors.inverseSurface,
-        focusedSelectedContentColor = colors.inverseOnSurface
     )
     ModalNavigationDrawer(
         drawerState = rememberDrawerState(DrawerValue.Closed),
@@ -61,7 +57,6 @@ internal fun ExplorerNavigation(
                         leadingContent = { ExplorerIcon(destination.icon) },
                         shape = NavigationDrawerItemDefaults.shape(shape = VireoPillShape),
                         colors = itemColors,
-                        scale = NavigationDrawerItemDefaults.scale(focusedScale = 1f, focusedSelectedScale = 1f)
                     ) {
                         Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }

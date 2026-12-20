@@ -129,7 +129,7 @@ internal fun TvConfirmDialog(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 Text(title, style = MaterialTheme.typography.titleLarge)
-                Text(message, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                Text(message, style = MaterialTheme.typography.bodyLarge, color = vireoMutedContent())
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)
@@ -191,7 +191,7 @@ internal fun TvInputDialog(
                     imeAction = ImeAction.Done,
                     onDone = ::submit
                 )
-                error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
+                error?.let { Text(it, color = vireoErrorContent(), style = MaterialTheme.typography.bodyMedium) }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)

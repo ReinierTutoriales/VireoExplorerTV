@@ -422,3 +422,12 @@ El propietario eligió mantener el banner sin texto. La etiqueta del sistema no 
 
 ## Publicación automática de versiones (2026-12-20)
 `signed-apk.yml` añade el job `release`, que depende de la firma. Solo se ejecuta cuando la firma produce un APK desde `main` cuyo `versionName` aún no tiene etiqueta. Antes de publicar comprueba `BUILD.txt` contra el commit y verifica `SHA256SUMS`. Después crea la release con el APK, `SHA256SUMS`, `BUILD.txt` y notas generadas por GitHub. El permiso `contents: write` queda limitado a ese job y la clave de firma no llega a él. Un merge sin cambio de versión no publica nada.
+
+## Valores oficiales de TV Material en toda la interfaz (2026-12-20)
+- Fuente verificada el 2026-12-20: `androidx/tv/tv-material` (`tokens/TypeScaleTokens.kt`, `tokens/ShapeTokens.kt`, `ListItemDefaults.kt`, `ButtonDefaults.kt`, `NavigationDrawerItemDefaults.kt`).
+- Tipografía: se elimina la escala propia de `VireoTheme` (titleLarge 19, headlineMedium 26, labelLarge 13 sp…) y se usa la oficial (22, 28, 14 sp…).
+- Foco: se eliminan las sobrescrituras de color de foco (`surfaceVariant` / `primaryContainer`, apenas distinguibles sobre #121212) y de escala (1.01–1.04) en explorador, inicio, SMB, limpieza, soporte y navegación; se heredan los valores oficiales (`inverseSurface` con contenido oscuro, escala 1.05 en elementos de lista y 1.1 en botones).
+- Texto secundario, de acento y de error dentro de elementos enfocables sigue el color de contenido enfocado (`vireoMutedContent`, `vireoAccentContent`, `vireoErrorContent`) para seguir siendo legible sobre el foco claro; en reposo conserva los tonos AMOLED.
+- Formas: radios alineados con los tokens oficiales (medium 12 dp para tarjetas y paneles, small 8 dp para elementos de lista, miniaturas y campos); se eliminan los radios sueltos de 14, 16 y 20 dp.
+- Sin declaraciones ni recursos sin uso detectados en producción tras el cambio.
+- Pendiente: capturas 720p/1080p y validación en TV física del foco y la legibilidad.

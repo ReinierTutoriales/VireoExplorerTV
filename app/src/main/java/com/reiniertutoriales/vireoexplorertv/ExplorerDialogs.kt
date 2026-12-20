@@ -76,7 +76,7 @@ internal fun PropertiesDialog(
                         R.string.properties_type,
                         if (entry.directory) stringResource(R.string.explorer_type_folder) else entry.mime
                     ),
-                    color = colors.onSurfaceVariant
+                    color = vireoMutedContent()
                 )
                 if (!entry.directory && entry.size >= 0L) {
                     Text(
@@ -85,7 +85,7 @@ internal fun PropertiesDialog(
                             Formatter.formatFileSize(context, entry.size),
                             entry.size
                         ),
-                        color = colors.primary
+                        color = vireoAccentContent()
                     )
                 }
                 treeSummary?.let { summary ->
@@ -96,18 +96,18 @@ internal fun PropertiesDialog(
                             summary.folders,
                             Formatter.formatFileSize(context, summary.totalBytes)
                         ),
-                        color = colors.primary
+                        color = vireoAccentContent()
                     )
                 }
                 metadata?.let { meta ->
                     meta.lastModifiedMs?.let { ts ->
                         val dateText = DateFormat.getMediumDateFormat(context).format(Date(ts)) + " " +
                             DateFormat.getTimeFormat(context).format(Date(ts))
-                        Text(stringResource(R.string.properties_modified, dateText), color = colors.onSurfaceVariant)
+                        Text(stringResource(R.string.properties_modified, dateText), color = vireoMutedContent())
                     }
                     Text(
                         stringResource(R.string.properties_location, meta.location),
-                        color = colors.onSurfaceVariant,
+                        color = vireoMutedContent(),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -116,7 +116,7 @@ internal fun PropertiesDialog(
                             R.string.properties_access,
                             stringResource(if (meta.writable) R.string.properties_access_rw else R.string.properties_access_ro)
                         ),
-                        color = colors.onSurfaceVariant
+                        color = vireoMutedContent()
                     )
                 }
                 sha256?.let { digest ->
@@ -124,7 +124,7 @@ internal fun PropertiesDialog(
                         stringResource(R.string.properties_sha256_value, digest),
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
-                        color = colors.primary
+                        color = vireoAccentContent()
                     )
                 }
                 Row(
@@ -208,12 +208,12 @@ internal fun ZipBrowserDialog(
                             Formatter.formatFileSize(context, loaded.totalBytes)
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.primary
+                        color = vireoAccentContent()
                     )
                 }
-                error?.let { Text(it, color = colors.error) }
+                error?.let { Text(it, color = vireoErrorContent()) }
                 if (summary == null && error == null) {
-                    Text(stringResource(R.string.explorer_reading_storage), color = colors.onSurfaceVariant)
+                    Text(stringResource(R.string.explorer_reading_storage), color = vireoMutedContent())
                 }
                 summary?.let { loaded ->
                     LazyColumn(
@@ -245,7 +245,7 @@ internal fun ZipBrowserDialog(
                                         Text(
                                             Formatter.formatFileSize(context, item.size),
                                             style = MaterialTheme.typography.labelMedium,
-                                            color = colors.primary
+                                            color = vireoAccentContent()
                                         )
                                     }
                                 } else null,

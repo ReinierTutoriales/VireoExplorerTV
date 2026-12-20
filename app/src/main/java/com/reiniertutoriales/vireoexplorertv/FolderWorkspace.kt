@@ -54,7 +54,7 @@ internal fun FolderWorkspace(
                             Text(
                                 stringResource(R.string.properties_title),
                                 style = MaterialTheme.typography.titleMedium,
-                                color = colors.primary
+                                color = vireoAccentContent()
                             )
                             IconButton(
                                 onClick = onCloseDetails,
