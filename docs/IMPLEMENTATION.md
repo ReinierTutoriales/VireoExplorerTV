@@ -423,6 +423,22 @@ El propietario eligió mantener el banner sin texto. La etiqueta del sistema no 
 ## Publicación automática de versiones (2026-12-20)
 `signed-apk.yml` añade el job `release`, que depende de la firma. Solo se ejecuta cuando la firma produce un APK desde `main` cuyo `versionName` aún no tiene etiqueta. Antes de publicar comprueba `BUILD.txt` contra el commit y verifica `SHA256SUMS`. Después crea la release con el APK, `SHA256SUMS`, `BUILD.txt` y notas generadas por GitHub. El permiso `contents: write` queda limitado a ese job y la clave de firma no llega a él. Un merge sin cambio de versión no publica nada.
 
+## Funcionamiento del explorador (2026-12-20)
+Auditoría funcional sobre `main` 701e7eb; el propietario aprobó las 11 mejoras y una verificación de origen menos estricta.
+- Mover y copiar archivos dentro de una misma concesión SAF usa `DocumentsContract.moveDocument`/`copyDocument` si el proveedor anuncia `FLAG_SUPPORTS_MOVE`/`FLAG_SUPPORTS_COPY`. Si falla sin dejar destino, vuelve a la copia verificada.
+- La copia verificada relee el destino completo; al mover ya no relee el origen, sino que compara nombre, tamaño y fecha de modificación antes de borrarlo.
+- `copyDirectory` lista cada carpeta sin ordenar ni calcular permisos de escritura y lleva en memoria los nombres de cada destino recién creado, en lugar de consultar el destino por cada archivo.
+- `TransferService` (`dataSync`) mantiene vivo el proceso durante copias, movimientos, borrados y ZIP de más de 1,5 s (ver PERMISSIONS.md).
+- El progreso muestra elemento, bytes sobre el total y porcentaje cuando el total se conoce. El total de las carpetas copiadas se mide antes con `inspectTree`.
+- Pegar y borrar en lote siguen tras un fallo e informan de cuántos y cuáles fallaron; los que fallan quedan en el portapapeles. El borrado es cancelable entre elementos.
+- Tras crear, renombrar o borrar, el foco va al elemento nuevo, renombrado o vecino en vez de saltar al primero.
+- La clave de miniaturas es URI, tamaño y fecha de modificación; ya no depende del contador global de operaciones.
+- Las carpetas SAF se recargan solas al observar la URI de notificación de su cursor de hijos, con el cursor abierto mientras la carpeta está visible y la app en STARTED.
+- Orden por fecha (más recientes y más antiguos) en carpetas locales, SAF y SMB.
+- Miniaturas en API 24–28: `DocumentsContract.getDocumentThumbnail` para SAF, `BitmapFactory` muestreado para imágenes locales y `MediaMetadataRetriever` para vídeo local.
+
+Pruebas: `ExplorerOperationsTest` (orden por fecha, foco tras borrar y porcentaje). Pendiente: capturas, prueba en TV física de mover y copiar en pendrive SAF, salir de la app durante una copia larga y el refresco SAF con otra app escribiendo.
+
 ## Valores oficiales de TV Material en toda la interfaz (2026-12-20)
 - Fuente verificada el 2026-12-20: `androidx/tv/tv-material` (`tokens/TypeScaleTokens.kt`, `tokens/ShapeTokens.kt`, `ListItemDefaults.kt`, `ButtonDefaults.kt`, `NavigationDrawerItemDefaults.kt`).
 - Tipografía: se elimina la escala propia de `VireoTheme` (titleLarge 19, headlineMedium 26, labelLarge 13 sp…) y se usa la oficial (22, 28, 14 sp…).

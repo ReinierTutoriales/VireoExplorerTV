@@ -92,12 +92,7 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        val sortLabels = listOf(
-            stringResource(R.string.explorer_sort_name_ascending),
-            stringResource(R.string.explorer_sort_name_descending),
-            stringResource(R.string.explorer_sort_largest),
-            stringResource(R.string.explorer_sort_smallest)
-        )
+        val sortLabels = explorerSortLabels()
         var page by rememberSaveable { mutableStateOf(ExplorerPage.HOME) }
         var category by rememberSaveable { mutableStateOf<FileCategory?>(null) }
         var homeSearch by rememberSaveable { mutableStateOf("") }
@@ -428,10 +423,14 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(parent, model.revision, model.folderChanges) { model.load(parent) }
         LaunchedEffect(parent, folderAccess.canRead) {
-            if (!folderAccess.canRead || parent?.scheme != "file") return@LaunchedEffect
-            val directory = File(parent.path ?: return@LaunchedEffect)
+            if (!folderAccess.canRead || parent == null) return@LaunchedEffect
+            val changes = when (parent.scheme) {
+                "file" -> observeLocalFolderChanges(File(parent.path ?: return@LaunchedEffect))
+                "content" -> observeDocumentFolderChanges(contentResolver, parent)
+                else -> return@LaunchedEffect
+            }
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                observeLocalFolderChanges(directory).collectLatest {
+                changes.collectLatest {
                     // Settle bursts from one writer into a single listing reload.
                     delay(FOLDER_CHANGE_SETTLE_MS)
                     // Mutations by the explorer already refresh through the model.
@@ -902,7 +901,6 @@ class MainActivity : ComponentActivity() {
                         items(resumeEntries, key = { "resume:" + it.uri }) { mediaEntry ->
                             FolderEntry(
                                 entry = mediaEntry,
-                                revision = model.revision,
                                 grid = false,
                                 selected = false,
                                 enabled = !openingExternalFile,
@@ -1114,7 +1112,6 @@ class MainActivity : ComponentActivity() {
                                 explorerSearchResults(
                                     search = search,
                                     searchingByName = homeSearch.isNotEmpty(),
-                                    revision = model.revision,
                                     enabled = !openingExternalFile,
                                     onOpen = { openEntry(it.item, it.parents) },
                                     onShowFolder = { hit ->
@@ -1271,7 +1268,7 @@ class MainActivity : ComponentActivity() {
                         }
                         if (model.transferJob != null) {
                             item {
-                                val bytes by model.progress.collectAsStateWithLifecycle()
+                                val progress by model.progress.collectAsStateWithLifecycle()
                                 Surface(
                                     shape = VireoCardShape,
                                     colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
@@ -1284,7 +1281,7 @@ class MainActivity : ComponentActivity() {
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            stringResource(R.string.explorer_transfer_progress, Formatter.formatFileSize(this@MainActivity, bytes)),
+                                            transferProgressLabel(progress),
                                             style = MaterialTheme.typography.titleMedium,
                                             color = vireoAccentContent()
                                         )
@@ -1292,7 +1289,7 @@ class MainActivity : ComponentActivity() {
                                             selected = false,
                                             onClick = { model.transferJob?.cancel() }
                                         ) {
-                                            Text(stringResource(R.string.explorer_cancel_transfer))
+                                            Text(stringResource(R.string.explorer_cancel))
                                         }
                                     }
                                 }
@@ -1492,7 +1489,7 @@ class MainActivity : ComponentActivity() {
                 initial = "",
                 confirmLabel = stringResource(R.string.explorer_ok),
                 validate = { if (!validName(it)) invalidNameMsg else null },
-                onConfirm = { name -> model.mutate { storage.create(parent, name) } },
+                onConfirm = { name -> model.mutate { model.focusRequest = storage.create(parent, name) } },
                 onDismiss = { showNewFolderDialog = false }
             )
         }
@@ -1505,7 +1502,7 @@ class MainActivity : ComponentActivity() {
                 initial = renaming.name,
                 confirmLabel = stringResource(R.string.explorer_ok),
                 validate = { if (!validName(it)) invalidNameMsg else null },
-                onConfirm = { name -> model.mutate { storage.rename(renaming, name) } },
+                onConfirm = { name -> model.mutate { model.focusRequest = storage.rename(renaming, name) } },
                 onDismiss = { renameItemDialog = null }
             )
         }
@@ -1536,7 +1533,11 @@ class MainActivity : ComponentActivity() {
                 confirmLabel = stringResource(R.string.explorer_action_delete),
                 onConfirm = {
                     returnEntries.remove(parent)
-                    model.mutate { storage.delete(deleting, recursive = nonEmptyDir) }
+                    model.delete(
+                        listOf(deleting),
+                        recursive = { nonEmptyDir },
+                        focusAfter = focusAfterRemoval(visible, setOf(deleting.uri), Entry::uri)
+                    )
                 },
                 onDismiss = { deleteItemDialog = null }
             )
@@ -1552,11 +1553,11 @@ class MainActivity : ComponentActivity() {
                     returnEntries.remove(parent)
                     model.multi = false
                     model.marked = emptySet()
-                    model.mutate {
-                        for (item in batchDeleting) {
-                            storage.delete(item, recursive = item.directory)
-                        }
-                    }
+                    model.delete(
+                        batchDeleting,
+                        recursive = { it.directory },
+                        focusAfter = focusAfterRemoval(visible, batchDeleting.mapTo(HashSet()) { it.uri }, Entry::uri)
+                    )
                 },
                 onDismiss = { confirmBatchDeleteDialog = null }
             )
@@ -1777,7 +1778,6 @@ class MainActivity : ComponentActivity() {
                 } == true
                 FolderDetails(
                     entry = focusedEntry,
-                    revision = model.revision,
                     enabled = detailsReady,
                     canMove = moveSupported,
                     onOpen = { focusedEntry?.let { openEntry(it) } },
@@ -2045,10 +2045,10 @@ class MainActivity : ComponentActivity() {
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val bytes by model.progress.collectAsStateWithLifecycle()
-                        Text(Formatter.formatFileSize(this@MainActivity, bytes), color = colors.primary)
+                        val progress by model.progress.collectAsStateWithLifecycle()
+                        Text(transferProgressLabel(progress), color = colors.primary)
                         ExplorerOption(selected = false, onClick = { model.transferJob?.cancel() }) {
-                            Text(stringResource(R.string.explorer_cancel_transfer))
+                            Text(stringResource(R.string.explorer_cancel))
                         }
                     }
                 }
@@ -2129,11 +2129,20 @@ class MainActivity : ComponentActivity() {
                 val entryFocus = remember { FocusRequester() }
                 var restoreFocus by remember(parent, gridView, actionsOpen) { mutableStateOf(true) }
                 var restoreEntry by remember(parent, gridView, actionsOpen) { mutableStateOf(returnEntries[parent]) }
-                val restoreIndex = remember(visible, restoreEntry) {
-                    visible.indexOfFirst { it.uri == restoreEntry }.coerceAtLeast(0)
+                // A requested entry (renamed, created, or a deletion's neighbour) waits until the reloaded listing
+                // holds it; it falls back to the first item only when the loaded folder hides it.
+                val requestedFocus = model.focusRequest
+                val wantedEntry = requestedFocus ?: restoreEntry
+                val restoreIndex = remember(visible, wantedEntry, requestedFocus, folderEntries, listingPending) {
+                    val found = visible.indexOfFirst { it.uri == wantedEntry }
+                    when {
+                        found >= 0 -> found
+                        requestedFocus != null && (listingPending || folderEntries.none { it.uri == requestedFocus }) -> -1
+                        else -> 0
+                    }
                 }
                 val focusTarget = visible.getOrNull(restoreIndex)?.uri
-                val canRestore = restoreFocus && itemReady && !actionsOpen && focusTarget != null
+                val canRestore = (restoreFocus || requestedFocus != null) && itemReady && !actionsOpen && focusTarget != null
                 LaunchedEffect(parent, canRestore, restoreIndex, gridView) {
                     if (!canRestore) return@LaunchedEffect
                     if (gridView) {
@@ -2158,6 +2167,7 @@ class MainActivity : ComponentActivity() {
                             if (entryFocus.requestFocus()) {
                                 restoreFocus = false
                                 returnEntries.remove(parent)
+                                model.focusRequest = null
                             }
                         }
                     }
@@ -2169,7 +2179,6 @@ class MainActivity : ComponentActivity() {
                     })
                     FolderEntry(
                         entry = entry,
-                        revision = model.revision,
                         grid = gridView,
                         selected = model.multi && entry.uri in model.marked,
                         enabled = !model.mutating,

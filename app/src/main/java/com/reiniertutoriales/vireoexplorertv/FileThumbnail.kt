@@ -1,6 +1,9 @@
 package com.reiniertutoriales.vireoexplorertv
 
+import android.content.ContentResolver
 import android.graphics.Bitmap
+import android.graphics.Point
+import android.media.MediaMetadataRetriever
 import android.media.ThumbnailUtils
 import android.os.Build
 import android.os.CancellationSignal
@@ -38,7 +41,9 @@ private val thumbnailCache: LruCache<String, Bitmap> by lazy {
     }
 }
 
-internal fun thumbnailCacheKey(entry: Entry, revision: Int): String = "${entry.uri}:${entry.size}:$revision"
+// Keyed by content identity, not by the explorer's operation counter, so an unrelated rename or copy keeps
+// every other thumbnail cached while a replaced file (new size or modification time) is decoded again.
+internal fun thumbnailCacheKey(entry: Entry): String = "${entry.uri}:${entry.size}:${entry.modified}"
 
 internal fun trimThumbnailCache(level: Int) {
     if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
@@ -51,19 +56,17 @@ internal fun trimThumbnailCache(level: Int) {
 @Composable
 internal fun FileThumbnail(
     entry: Entry,
-    revision: Int,
     modifier: Modifier = Modifier,
     preview: Boolean = false,
     iconSize: androidx.compose.ui.unit.Dp = 46.dp
 ) {
-    if (Build.VERSION.SDK_INT < 29 || entry.directory ||
-        entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_THUMBNAIL == 0) {
+    if (entry.directory || entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_THUMBNAIL == 0) {
         FileTypeIcon(entry, modifier, iconSize = iconSize)
         return
     }
     val resolver = LocalContext.current.contentResolver
-    val key = remember(entry.uri, entry.size, revision, preview) {
-        thumbnailCacheKey(entry, revision) + if (preview) ":preview" else ":tile"
+    val key = remember(entry.uri, entry.size, entry.modified, preview) {
+        thumbnailCacheKey(entry) + if (preview) ":preview" else ":tile"
     }
     var bitmap by remember(key) { mutableStateOf(thumbnailCache.get(key)) }
     val scope = rememberCoroutineScope()
@@ -76,18 +79,7 @@ internal fun FileThumbnail(
                     val image = withContext(thumbnailDispatcher) {
                         thumbnailCache.get(key) ?: run {
                             val size = if (preview) Size(640, 360) else Size(320, 180)
-                            val loaded = if (entry.uri.scheme == "file") {
-                                val file = File(requireNotNull(entry.uri.path))
-                                val mime = mediaMime(entry.name, entry.mime)
-                                if (mime.startsWith("video/")) {
-                                    ThumbnailUtils.createVideoThumbnail(file, size, signal)
-                                } else {
-                                    ThumbnailUtils.createImageThumbnail(file, size, signal)
-                                }
-                            } else {
-                                resolver.loadThumbnail(entry.uri, size, signal)
-                            }
-                            loaded.also { thumbnailCache.put(key, it) }
+                            loadThumbnail(resolver, entry, size, signal)?.also { thumbnailCache.put(key, it) }
                         }
                     }
                     bitmap = image
@@ -108,6 +100,43 @@ internal fun FileThumbnail(
         modifier = modifier,
         contentScale = ContentScale.Crop
     )
+}
+
+private fun loadThumbnail(resolver: ContentResolver, entry: Entry, size: Size, signal: CancellationSignal): Bitmap? {
+    val video = mediaMime(entry.name, entry.mime).startsWith("video/")
+    if (entry.uri.scheme != "file") {
+        return if (Build.VERSION.SDK_INT >= 29) resolver.loadThumbnail(entry.uri, size, signal)
+        else legacyDocumentThumbnail(resolver, entry, size, signal)
+    }
+    val file = File(requireNotNull(entry.uri.path))
+    if (Build.VERSION.SDK_INT >= 29) {
+        return if (video) ThumbnailUtils.createVideoThumbnail(file, size, signal)
+        else ThumbnailUtils.createImageThumbnail(file, size, signal)
+    }
+    return if (video) legacyVideoFrame(file, size)
+    else decodeSampledStream({ file.inputStream() }, size.width, size.height)
+}
+
+// API 24-28: the provider's own thumbnail, as DocumentsUI requests it before ContentResolver.loadThumbnail.
+@Suppress("DEPRECATION")
+private fun legacyDocumentThumbnail(resolver: ContentResolver, entry: Entry, size: Size, signal: CancellationSignal): Bitmap? =
+    DocumentsContract.getDocumentThumbnail(resolver, entry.uri, Point(size.width, size.height), signal)
+
+// API 24-28 local video: one decoded frame, scaled by the retriever where it can (API 27+).
+private fun legacyVideoFrame(file: File, size: Size): Bitmap? {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(file.absolutePath)
+        if (Build.VERSION.SDK_INT >= 27) {
+            retriever.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size.width, size.height)
+        } else {
+            retriever.getFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let {
+                ThumbnailUtils.extractThumbnail(it, size.width, size.height, ThumbnailUtils.OPTIONS_RECYCLE_INPUT)
+            }
+        }
+    } finally {
+        retriever.release()
+    }
 }
 
 @Composable

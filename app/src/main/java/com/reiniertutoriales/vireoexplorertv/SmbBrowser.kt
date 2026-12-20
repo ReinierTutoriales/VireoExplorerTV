@@ -58,7 +58,7 @@ internal class SmbEndpoint(
     val port: Int = DEFAULT_SMB_PORT, val network: android.net.Network? = null,
     val service: SmbServiceIdentity? = null,
 )
-internal data class SmbEntry(val name: String, val directory: Boolean, val bytes: Long)
+internal data class SmbEntry(val name: String, val directory: Boolean, val bytes: Long, val modified: Long = 0L)
 
 private suspend fun <T> withSmbShare(session: SmbShareSession, operation: suspend (DiskShare) -> T): T =
     session.executeSuspend(block = operation)
@@ -72,7 +72,10 @@ private suspend fun listSmb(session: SmbShareSession, path: String): SmbListing<
             SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_OPEN, null).use { dir ->
             val listing = readSmbListing(dir.iterator(), SMB_LIST_LIMIT, { operation.ensureActive() }) {
                 if (it.fileName == "." || it.fileName == "..") null
-                else SmbEntry(it.fileName, it.fileAttributes and 16L != 0L, it.endOfFile)
+                else SmbEntry(
+                    it.fileName, it.fileAttributes and 16L != 0L, it.endOfFile,
+                    it.lastWriteTime.toEpochMillis().coerceAtLeast(0L)
+                )
             }
             listing.copy(items = listing.items.sortedWith(compareByDescending<SmbEntry> { it.directory }
                 .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.name }))
@@ -449,6 +452,7 @@ internal fun SmbBrowser(
             nameOf = SmbEntry::name,
             mimeOf = { mediaMime(it.name) },
             sizeOf = SmbEntry::bytes,
+            modifiedOf = SmbEntry::modified,
             category = null,
             homeSearch = "",
             folderSearch = smbModel.search,
@@ -847,12 +851,7 @@ internal fun SmbBrowser(
 
     val restingBorder = Border(BorderStroke(1.dp, colors.borderVariant), shape = VireoCardShape)
     val focusBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
-    val sortLabels = listOf(
-        stringResource(R.string.explorer_sort_name_ascending),
-        stringResource(R.string.explorer_sort_name_descending),
-        stringResource(R.string.explorer_sort_largest),
-        stringResource(R.string.explorer_sort_smallest)
-    )
+    val sortLabels = explorerSortLabels()
 
     LaunchedEffect(server, path, visibleEntries, listingReady, loading, transfer, settings.grid) {
         if (server == null) {
