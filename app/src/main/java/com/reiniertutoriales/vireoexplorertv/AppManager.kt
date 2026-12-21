@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -105,6 +106,9 @@ internal fun AppManager(
     BackHandler(onBack = onClose)
     // The selected tab stays composed even when the first app is off screen.
     val primaryFocus = remember { FocusRequester() }
+    // D-pad down from the Cleanup tab lands on the primary action, not on whatever button sits below the tab.
+    val quickCleanFocus = remember { FocusRequester() }
+    var quickCleanAttached by remember { mutableStateOf(false) }
     LaunchedEffect(applicationsPage) { primaryFocus.requestFocus() }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -343,7 +347,11 @@ internal fun AppManager(
                     Text(stringResource(R.string.manager_applications))
                 }
                 ExplorerOption(
-                    modifier = if (!applicationsPage) Modifier.focusRequester(primaryFocus) else Modifier,
+                    modifier = if (!applicationsPage) {
+                        Modifier.focusRequester(primaryFocus).focusProperties {
+                            if (quickCleanAttached) down = quickCleanFocus
+                        }
+                    } else Modifier,
                     selected = !applicationsPage,
                     onClick = { applicationsPage = false },
                     leadingIcon = { ExplorerIcon(R.drawable.symbol_cleaning_services) }
@@ -466,8 +474,13 @@ internal fun AppManager(
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         // Stays focusable while the scan runs so D-pad order does not shift.
+                                        DisposableEffect(Unit) {
+                                            quickCleanAttached = true
+                                            onDispose { quickCleanAttached = false }
+                                        }
                                         VireoButton(
                                             text = stringResource(R.string.quick_clean_action),
+                                            modifier = Modifier.focusRequester(quickCleanFocus),
                                             icon = R.drawable.symbol_cleaning_services,
                                             onClick = { if (quickPlan != null && !quickCleaning) confirmQuickClean = true }
                                         )
