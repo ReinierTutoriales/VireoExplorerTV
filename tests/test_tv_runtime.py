@@ -119,8 +119,10 @@ class SetupTests(unittest.TestCase):
         tv.tree.return_value = ET.fromstring(
             '<hierarchy><node focused="true"><node text="000-vireo-review.tmp"/></node></hierarchy>'
         )
-        tv.adb.side_effect = ["", "disposable", "", "keep-new!!", "keep-new!!",
+        tv.adb.side_effect = ["", "", "1577836800", "000-vireo-keep.txt", "disposable", "keep",
+                              "disposable", "", "keep-new!!", "keep-new!!",
                               "000-vireo-keep.txt", "keep"]
+        tv.labels.return_value = ["Clean all", "Freed 3 B"]
 
         def find(predicate, label, **kwargs):
             if label != "cleanup result":
@@ -138,10 +140,14 @@ class SetupTests(unittest.TestCase):
         tv.select.assert_any_call("Cleanup", strict=True)
         tv.text.assert_any_call("Duplicate photos, videos and music", focused=True)
         self.assertEqual(tv.text.call_args_list.count(call("Cleanup", focused=True)), 2)
-        self.assertEqual(tv.text.call_args_list.count(call("Scan storage & clean files", focused=True)), 2)
-        self.assertEqual(tv.text.call_args_list.count(call("Cancel", focused=True)), 3)
+        self.assertEqual(tv.text.call_args_list.count(call("Scan storage & clean files", focused=True)), 1)
+        self.assertEqual(tv.text.call_args_list.count(call("Clean all", focused=True)), 2)
+        self.assertEqual(tv.text.call_args_list.count(call("Clean", focused=True)), 1)
+        tv.select.assert_any_call("Scan storage & clean files")
+        self.assertIn(call("shell", "touch", "-t", "202001010000", "/sdcard/000-vireo-aged.tmp"), tv.adb.call_args_list)
+        self.assertEqual(tv.text.call_args_list.count(call("Cancel", focused=True)), 4)
         self.assertEqual(tv.text.call_args_list.count(call("Delete", focused=True)), 2)
-        self.assertEqual(tv.key.call_args_list.count(call("DPAD_RIGHT")), 2)
+        self.assertEqual(tv.key.call_args_list.count(call("DPAD_RIGHT")), 3)
         self.assertEqual(tv.select.call_args_list.count(call("Cleanup (1)", strict=True)), 2)
         self.assertEqual(tv.adb.call_args_list[-2:], [
             call("shell", "ls", "-1a", "/sdcard"),
