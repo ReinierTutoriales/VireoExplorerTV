@@ -168,7 +168,7 @@
     <string name="smb_saved_card_subtitle">Restaurar conexión cifrada en Android Keystore</string>
     <string name="smb_saved_servers_section">Recursos SMB guardados (%1$d)</string>
     <string name="smb_discover_card_title">Buscar servidores en la red</string>
-    <string name="smb_discover_card_subtitle">Detectar servidores SMB (_smb._tcp) automáticamente en tu Wi-Fi/LAN</string>
+    <string name="smb_discover_card_subtitle">Encontrar carpetas compartidas de Windows, NAS, Linux, Mac y routers en esta red</string>
     <string name="smb_discover_stop">Detener búsqueda</string>
     <string name="smb_system_picker_title">Seleccionar servidor de red (Android 17)</string>
     <string name="smb_system_picker_subtitle">Elegir servidor SMB con el selector del sistema sin permiso global de red local</string>
