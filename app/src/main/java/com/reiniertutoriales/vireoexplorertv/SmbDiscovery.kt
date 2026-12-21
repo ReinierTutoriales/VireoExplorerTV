@@ -18,7 +18,17 @@ import java.net.Inet4Address
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal data class SmbService(val name: String, val info: NsdServiceInfo)
+/** A discovered SMB host: an mDNS service to resolve ([info]) or a scanned LAN host with a known [address]. */
+internal data class SmbService(val name: String, val info: NsdServiceInfo?, val address: String? = null)
+private fun hostLabel(name: String) = name.substringBefore('.').trim().lowercase()
+
+/** mDNS services first, then scanned hosts whose name or address no mDNS service already covers. */
+internal fun mergeSmbDiscoveries(mdns: List<SmbService>, lan: List<LanSmbHost>): List<SmbService> {
+    val advertised = mdns.mapTo(HashSet()) { hostLabel(it.name) }
+    return mdns + lan.filter { host -> host.name == null || hostLabel(host.name) !in advertised }
+        .map { host -> SmbService(host.name ?: host.address, null, host.address) }
+}
+
 internal data class PickedSmbService(
     val host: String, val port: Int, val network: android.net.Network, val service: SmbServiceIdentity,
 )
@@ -157,7 +167,7 @@ internal suspend fun awaitSmbRoute(
 internal suspend fun resolveSmb(context: Context, service: SmbService): String =
     suspendCancellableCoroutine { continuation ->
         val manager = context.getSystemService(NsdManager::class.java)
-        val info = service.info
+        val info = checkNotNull(service.info) { "Service has no mDNS record" }
         if (Build.VERSION.SDK_INT >= 34) {
             resolveModern(manager, info, continuation)
             return@suspendCancellableCoroutine
