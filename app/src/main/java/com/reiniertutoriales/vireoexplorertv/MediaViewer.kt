@@ -255,9 +255,8 @@ internal fun MediaViewer(
                 .setSeekForwardIncrementMs(10000)
                 .setLoadControl(load)
                 .setMediaSourceFactory(
-                    // Samples of unselected audio and subtitle tracks are dropped instead of buffered (default in 1.12).
+                    // Media3 1.11.2 must retain embedded cues that start before the user selects a track.
                     androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context).setDataSourceFactory(measured)
-                        .setLoadOnlySelectedTracks(true)
                 )
             throughput = meter
             allocator = bufferAllocator

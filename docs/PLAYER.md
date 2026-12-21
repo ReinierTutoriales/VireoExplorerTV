@@ -33,5 +33,5 @@ Benchmark (behaviour only): Kodi, VLC, Plex and Just Player keep one playback se
 - One `ExoPlayer` and one `MediaSession` per opened folder (local, SAF and SMB). This replaces one player and session per file. Decoders stay alive between files and playback continues to the next file. `PreloadConfiguration` (5 s) buffers the start of the next file. The session exposes next/previous to the system.
 - Each item carries its own matched sidecar subtitles. Resume positions are saved per file on every change, and positions past 95 % are saved as watched (start from the beginning).
 - Choosing an audio or subtitle track also sets the preferred language. The override covers that file and the language carries over to the next ones. "Subtitles off", speed and aspect mode also carry over.
-- Holding seek keys turns on `ExoPlayer.setScrubbingModeEnabled` until the key is released. `DefaultMediaSourceFactory.setLoadOnlySelectedTracks(true)` (the default from 1.12) avoids buffering unselected tracks.
+- Holding seek keys turns on `ExoPlayer.setScrubbingModeEnabled` until the key is released. Keep the Media3 1.11.2 default for progressive sources so switching tracks can display an already active embedded subtitle.
 - `media3-ui-compose` is still unstable and its subtitles arrive in 1.12, so `PlayerView`/`SubtitleView` remain.
