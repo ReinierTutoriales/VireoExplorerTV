@@ -4,3 +4,5 @@ rootProject.name = "VireoExplorerTV"
 include(":app")
 
 include(":tv-test")
+
+include(":baselineprofile")
