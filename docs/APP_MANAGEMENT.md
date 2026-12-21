@@ -5,6 +5,11 @@ Use PackageManager with scoped package visibility for TV/mobile launchable appli
 On API 30+ with all-files access, Android asks for consent via ACTION_CLEAR_APP_CACHE for external app caches. The status comes from the activity result. Other devices use storage management (API 25+) or settings. Allocation requests and free-space differences cannot establish how much cache was removed. Inactive Vireo cache has its own confirmed action.
 https://developer.android.com/reference/android/os/storage/StorageManager
 
+## One-tap cleanup (owner decision 2026-12-21)
+The owner asked for one action that cleans all system junk. This supersedes "never automatically junk" for a fixed, low-risk set only: `.tmp`/`.temp`, `Thumbs.db`/`.DS_Store`, `.log`/`.dmp`/`.crash`, MediaStore `.trashed-*` files and empty non-standard folders, each untouched for at least 24 h and carrying the storage-analysis deletion review (identity and, where required, content digest revalidated by `cleanCandidate`). Backups, installers and partial downloads stay review-only. One confirmation lists counts and bytes; the action then cleans inactive Vireo cache and, on API 30+ with all-files access, launches ACTION_CLEAR_APP_CACHE so Android clears other apps' caches with its own consent. Without that, the card offers ACTION_MANAGE_STORAGE. Freed bytes count only confirmed deletions.
+Uninstall uses ACTION_DELETE (system package installer confirmation, REQUEST_DELETE_PACKAGES) for user apps; preinstalled apps stay in application settings.
+https://developer.android.com/training/data-storage/app-specific#query-free-space
+
 ## Media duplicates
 Scan granted media categories, group by size and SHA-256, then rehash selected files and a retained copy before requesting deletion. API 30+ uses MediaStore consent. Older releases require legacy write access. Review at most 2000 targets per request. Report logical sizes of entries confirmed absent from MediaStore. Changes during the Android confirmation dialog remain possible.
 https://developer.android.com/reference/android/provider/MediaStore#createDeleteRequest(android.content.ContentResolver,%20java.util.Collection)
