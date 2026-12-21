@@ -918,9 +918,19 @@ def smb_lan_discovery(tv, output):
     tv.launch()
     tv.select("Local network")
     tv.select("Scan local network")
-    tv.find(lambda node: node.get("text") == "10.0.2.2", "scanned SMB host 10.0.2.2", timeout=45)
+    tv.find(lambda node: (node.get("text") or "").startswith("Discovered SMB servers ("),
+            "discovered SMB server list", timeout=45)
+    # The result list sits below the scan card; reach the host with the D-pad as a viewer would.
+    for _ in range(12):
+        if any(node.get("text") == "10.0.2.2"
+               for focused in tv.tree().iter("node") if focused.get("focused") == "true"
+               for node in focused.iter("node")):
+            break
+        tv.key("DPAD_DOWN")
+    else:
+        raise AssertionError(f"Scanned SMB host 10.0.2.2 not reachable: {tv.labels()}")
     tv.screenshot(output / "smb-lan-discovery.png")
-    tv.select("10.0.2.2")
+    tv.key("DPAD_CENTER")
     tv.find(lambda node: node.get("class") == "android.widget.EditText" and node.get("text") == "10.0.2.2",
             "connection dialog prefilled with the scanned host", timeout=15)
     tv.key("BACK")
