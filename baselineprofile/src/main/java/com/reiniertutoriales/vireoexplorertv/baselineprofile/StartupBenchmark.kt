@@ -37,7 +37,8 @@ class StartupBenchmark {
         packageName = TARGET_PACKAGE,
         metrics = listOf(FrameTimingMetric()),
         compilationMode = mode,
-        startupMode = StartupMode.COLD,
+        // A cold startup kills the activity after setup, before the first navigation event.
+        startupMode = null,
         iterations = 5,
         setupBlock = { allowStorage(); pressHome(); startActivityAndWait() },
     ) {

@@ -23,6 +23,28 @@ internal fun MacrobenchmarkScope.waitForHome() {
     device.waitForIdle()
 }
 
+private fun MacrobenchmarkScope.openCleaner() {
+    device.pressDPadLeft()
+    expect("Cleaner")
+    // The drawer can restore focus to a previously visited destination.
+    repeat(8) {
+        device.waitForIdle()
+        val focused = checkNotNull(device.findObject(By.focused(true))) { "Drawer lost focus" }
+        if (focused.text == "Cleaner" || focused.hasObject(By.text("Cleaner"))) {
+            device.pressDPadCenter()
+            expect("Applications")
+            return
+        }
+        val target = checkNotNull(device.findObject(By.text("Cleaner"))) { "Drawer closed" }
+        if (focused.visibleBounds.centerY() < target.visibleBounds.centerY()) {
+            device.pressDPadDown()
+        } else {
+            device.pressDPadUp()
+        }
+    }
+    error("Cleaner did not receive D-pad focus")
+}
+
 internal fun MacrobenchmarkScope.browseJourney() {
     waitForHome()
     device.pressDPadCenter()
@@ -36,11 +58,7 @@ internal fun MacrobenchmarkScope.browseJourney() {
     expect("Manual SMB connection")
     device.pressBack()
     waitForHome()
-    device.pressDPadLeft()
-    expect("Cleaner")
-    repeat(3) { device.pressDPadDown() }
-    device.pressDPadCenter()
-    expect("Applications")
+    openCleaner()
     device.pressBack()
     waitForHome()
 }
