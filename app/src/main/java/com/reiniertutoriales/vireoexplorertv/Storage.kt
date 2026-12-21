@@ -807,7 +807,7 @@ class Storage(private val resolver: ContentResolver) {
     }
 
     suspend fun cleanCandidate(entry: Entry) = withContext(Dispatchers.IO) {
-        check(entry.directory || cleanupReason(entry.name) != null)
+        check(entry.directory || cleanupReason(entry.name) != null || isRegenerableJunkPath(entry.uri.path))
         check(entry.hasDeletionReview(Build.VERSION.SDK_INT)) { "Cannot verify reviewed file; use Files instead" }
         deleteReviewed(entry)
     }
@@ -1229,7 +1229,8 @@ internal data class DuplicateScan(val groups: List<List<Entry>>, val skipped: In
 
 internal fun cleanupReason(name: String): String? {
     val lower = name.lowercase(Locale.ROOT)
-    if (lower.startsWith(".trashed-") || lower.startsWith("~$") || lower == "thumbs.db" || lower == ".ds_store") {
+    if (lower.startsWith(".trashed-") || lower.startsWith("~$") || lower.startsWith("._") ||
+        lower == "thumbs.db" || lower == ".ds_store" || lower == "desktop.ini") {
         return "Temporary or trash file"
     }
     return when (lower.substringAfterLast('.', "")) {

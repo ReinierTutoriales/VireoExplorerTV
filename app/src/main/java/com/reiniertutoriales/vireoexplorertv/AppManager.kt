@@ -67,6 +67,8 @@ internal fun AppManager(
     var quickPlan by remember { mutableStateOf<QuickCleanPlan?>(null) }
     var quickCleaning by remember { mutableStateOf(false) }
     var confirmQuickClean by remember { mutableStateOf(false) }
+    var quickRevision by remember { mutableIntStateOf(0) }
+    var quickPlanKey by remember { mutableStateOf<List<Any?>?>(null) }
     var mediaDuplicatesOpen by rememberSaveable { mutableStateOf(false) }
     var applicationsPage by rememberSaveable { mutableStateOf(true) }
     var chosenApp by remember { mutableStateOf<InstalledApp?>(null) }
@@ -149,23 +151,45 @@ internal fun AppManager(
     }
 
     // One-tap cleanup reuses the storage analysis and its deletion review for shared storage.
-    LaunchedEffect(revision, applicationsPage, directInternalUri, directWritable) {
-        if (applicationsPage) return@LaunchedEffect
+    // The result is kept until a cleanup or an access change, not recomputed on every resume.
+    val quickKey = listOf(quickRevision, directInternalUri, directWritable)
+    LaunchedEffect(applicationsPage, quickKey) {
+        if (applicationsPage || (quickPlan != null && quickPlanKey == quickKey)) return@LaunchedEffect
         quickPlan = null
         val root = directInternalUri
-        quickPlan = if (root == null || !directWritable) QuickCleanPlan.EMPTY else try {
+        val plan = if (root == null || !directWritable) QuickCleanPlan.EMPTY else try {
             val scanned = storage.scan(root)
-            quickCleanPlan(scanned.candidates, System.currentTimeMillis()) { entry ->
-                entry.cleanupStamp != null &&
-                    (if (entry.directory) entry.uri.scheme == "file" else entry.size >= 0) &&
-                    entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0 &&
-                    entry.hasDeletionReview(Build.VERSION.SDK_INT)
+            withContext(Dispatchers.IO) {
+                quickCleanPlan(
+                    scanned,
+                    System.currentTimeMillis(),
+                    deletable = { entry ->
+                        entry.cleanupStamp != null &&
+                            (if (entry.directory) entry.uri.scheme == "file" else entry.size >= 0) &&
+                            entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0 &&
+                            entry.hasDeletionReview(Build.VERSION.SDK_INT)
+                    },
+                    obsoleteApk = { entry ->
+                        val path = entry.uri.path
+                        entry.uri.scheme == "file" && path != null && try {
+                            installedVersionOf(context, path)?.let { (archive, installed) ->
+                                isObsoleteInstaller(archive, installed)
+                            } == true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             QuickCleanPlan.EMPTY
         }
+        quickPlan = plan
+        quickPlanKey = quickKey
     }
 
     val sortLabels = listOf(
@@ -238,6 +262,7 @@ internal fun AppManager(
                 else resources.getQuantityString(R.plurals.quick_clean_partial, failed, freedSize, failed)
             } finally {
                 quickCleaning = false
+                quickRevision++
                 revision++
             }
             // Other apps' caches can only be cleared by Android itself, after the user's consent (API 30+).
@@ -421,6 +446,8 @@ internal fun AppManager(
                                                 plan.counts[QuickJunkKind.TEMPORARY] ?: 0,
                                                 plan.counts[QuickJunkKind.LOG] ?: 0,
                                                 plan.counts[QuickJunkKind.TRASH] ?: 0,
+                                                plan.counts[QuickJunkKind.THUMBNAILS] ?: 0,
+                                                plan.counts[QuickJunkKind.OBSOLETE_APK] ?: 0,
                                                 plan.counts[QuickJunkKind.EMPTY_FOLDER] ?: 0,
                                                 Formatter.formatFileSize(context, ownCacheBytes)
                                             ),

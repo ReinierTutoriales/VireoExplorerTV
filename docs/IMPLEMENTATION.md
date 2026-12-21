@@ -454,3 +454,4 @@ Pruebas: `ExplorerOperationsTest` (orden por fecha, foco tras borrar y porcentaj
 - Aplicaciones: "Desinstalar" para apps de usuario mediante `ACTION_DELETE` y `REQUEST_DELETE_PACKAGES`.
 - Fuente: https://developer.android.com/training/data-storage/app-specific#query-free-space (consultada 2026-12-21).
 - Pruebas: `QuickCleanTest`; `tests/tv_runtime.py` comprueba que la limpieza rápida borra un temporal antiguo y conserva uno reciente y un archivo normal. Pendiente: TV física.
+- Auditoría de referencia (2026-12-21): SD Maid SE (filtros sin root y modo de un toque, GPL-3: solo comportamiento, sin código) y Files by Google (tarjeta de archivos basura). Se añaden miniaturas `.thumbnails`, `LOST.DIR`, restos de Windows y Mac (`desktop.ini`, `._*`) y APK de apps ya instaladas a la misma versión o superior. El resultado del análisis se conserva hasta limpiar o cambiar el acceso; ya no se repite en cada regreso a la app.

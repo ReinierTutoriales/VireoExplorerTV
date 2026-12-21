@@ -452,7 +452,7 @@
     <string name="quick_clean_scanning">Looking for junk files…</string>
     <string name="quick_clean_found">%1$s can be freed</string>
     <string name="quick_clean_nothing">No junk files found</string>
-    <string name="quick_clean_breakdown">Temporary %1$d · Logs %2$d · Trash %3$d · Empty folders %4$d · App cache %5$s</string>
+    <string name="quick_clean_breakdown">Temporary %1$d · Logs %2$d · Trash %3$d · Thumbnails %4$d · Installed APKs %5$d · Empty folders %6$d · App cache %7$s</string>
     <string name="quick_clean_system_cache">Android then asks to clear the cache of other apps.</string>
     <string name="quick_clean_system_settings">Other apps\' cache: Android storage settings.</string>
     <string name="quick_clean_needs_access">Allow storage access to find temporary files and empty folders. Only the app cache is cleaned now.</string>
@@ -460,7 +460,7 @@
     <string name="quick_clean_running">Cleaning…</string>
     <string name="quick_clean_allow">Allow access</string>
     <string name="quick_clean_confirm_title">Clean all junk?</string>
-    <string name="quick_clean_confirm">%1$d items (%2$s) untouched for at least a day will be permanently removed: temporary and log files, trashed files and empty folders, plus the inactive app cache. Backups, installers and downloads are kept.</string>
+    <string name="quick_clean_confirm">%1$d items (%2$s) will be permanently removed: temporary and log files, trashed files, thumbnail caches, Windows and Mac residue and empty folders untouched for at least a day, installers of apps already installed, plus the inactive app cache. Backups, partial downloads and installers of apps not installed are kept.</string>
     <string name="quick_clean_confirm_action">Clean</string>
     <string name="quick_clean_done">Freed %1$s</string>
     <plurals name="quick_clean_partial">
