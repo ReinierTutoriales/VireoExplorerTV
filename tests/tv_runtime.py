@@ -453,6 +453,8 @@ def cleanup_review(tv, output):
     aged_dated = aged_mtime.isdigit() and int(aged_mtime) < time.time() - 2 * 86400
     if not aged_dated:
         print(f"touch -t unsupported here (mtime {aged_mtime!r}); one-tap deletion not asserted", flush=True)
+        # A fresh copy would stay as a second review candidate and change "Cleanup (1)".
+        tv.adb("shell", "rm", "-f", aged)
     tv.launch()
     tv.text("Internal", focused=True)
     tv.key("DPAD_LEFT")
