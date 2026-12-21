@@ -448,6 +448,14 @@ Pruebas: `ExplorerOperationsTest` (orden por fecha, foco tras borrar y porcentaj
 - Sin declaraciones ni recursos sin uso detectados en producción tras el cambio.
 - Pendiente: capturas 720p/1080p y validación en TV física del foco y la legibilidad.
 
+## Limpieza rápida y desinstalación (2026-12-21)
+- Pestaña Limpieza: una tarjeta "Limpieza rápida" con el espacio usado, lo que se puede liberar y un único botón "Limpiar todo" con una confirmación. Borra temporales, registros, papelera y carpetas vacías sin cambios desde hace 24 h (con la revisión de borrado de `cleanCandidate`), la caché inactiva de Vireo y, en API 30+ con acceso total, abre `ACTION_CLEAR_APP_CACHE` para la caché de las demás apps. Sin ese acceso, ofrece `ACTION_MANAGE_STORAGE`.
+- Se eliminan las filas separadas de caché propia y caché del sistema, su diálogo y sus textos.
+- Aplicaciones: "Desinstalar" para apps de usuario mediante `ACTION_DELETE` y `REQUEST_DELETE_PACKAGES`.
+- Fuente: https://developer.android.com/training/data-storage/app-specific#query-free-space (consultada 2026-12-21).
+- Pruebas: `QuickCleanTest`; `tests/tv_runtime.py` comprueba que la limpieza rápida borra un temporal antiguo y conserva uno reciente y un archivo normal. Pendiente: TV física.
+- Auditoría de referencia (2026-12-21): SD Maid SE (filtros sin root y modo de un toque, GPL-3: solo comportamiento, sin código) y Files by Google (tarjeta de archivos basura). Se añaden miniaturas `.thumbnails`, `LOST.DIR`, restos de Windows y Mac (`desktop.ini`, `._*`) y APK de apps ya instaladas a la misma versión o superior. El resultado del análisis se conserva hasta limpiar o cambiar el acceso; ya no se repite en cada regreso a la app.
+
 ## Descubrimiento SMB por escaneo de red (2026-12-21)
 - Causa: «Buscar servidores en la red» usaba solo mDNS/DNS-SD (`NsdManager`, `_smb._tcp`). Windows, la mayoría de routers con USB y muchos NAS no anuncian ese servicio, así que la lista quedaba vacía y había que teclear la IP.
 - Referencia de comportamiento: X-plore, CX File Explorer y VLC (exploración NetBIOS/LAN) combinan anuncio y sondeo de la subred. No hay API de Android para enumerar hosts SMB; se usan `ConnectivityManager`/`LinkProperties` y `Network.bindSocket` (API 22+), sin dependencias nuevas.

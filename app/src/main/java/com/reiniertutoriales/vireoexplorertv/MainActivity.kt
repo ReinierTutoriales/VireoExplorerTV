@@ -580,6 +580,7 @@ class MainActivity : ComponentActivity() {
         }
         if (model.appsOpen) {
             AppManager(
+                storage = storage,
                 onNavigate = ::navigateFromDrawer,
                 onClose = { cleanupRoot = null; model.appsOpen = false },
                 onAnalyze = { cleanupRoot = it },

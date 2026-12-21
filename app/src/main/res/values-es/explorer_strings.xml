@@ -121,14 +121,9 @@
     <string name="text_viewer_lines">Números de línea</string>
     <string name="text_viewer_truncated">Mostrando los primeros 256 KB del archivo</string>
     <string name="cleaner_title">Limpiador y espacio</string>
-    <string name="cleaner_internal_card_title">Almacenamiento interno de la TV</string>
     <string name="cleaner_storage_summary">%1$s usados de %2$s · %3$s libres</string>
     <string name="cleaner_scan_internal">Analizador detallado y duplicados</string>
     <string name="cleaner_scan_internal_subtitle">Revisar archivos pesados, APKs instaladores y copias duplicadas</string>
-    <string name="cleaner_own_cache_title">Caché temporal de la app</string>
-    <string name="cleaner_own_cache_subtitle">%1$s de caché inactiva en VireoExplorerTV</string>
-    <string name="cleaner_own_cache_clean">Limpiar caché</string>
-    <string name="cleaner_own_cache_freed">Se eliminaron %1$s de caché inactiva</string>
     <string name="cleaner_system_storage">Ajustes de espacio</string>
     <string name="cleaner_manage_apps">Ajustes de apps</string>
     <string name="cleaner_show_system">Apps del sistema</string>
@@ -328,12 +323,7 @@
     <string name="analysis_duplicate_scan_failed">No se pudieron analizar los duplicados.</string>
     <string name="analysis_partial">Análisis parcial: límites o elementos ilegibles. Errores de lectura: %1$d.</string>
     <string name="analysis_review_unavailable">No se puede verificar este elemento para borrarlo con seguridad.</string>
-    <string name="cleaner_confirm_cache">¿Eliminar la caché inactiva? Se excluyen los archivos usados para compartir o ver.</string>
     <string name="cleaner_cache_failed">No se pudo completar la limpieza de caché.</string>
-    <plurals name="cleaner_own_cache_partial">
-        <item quantity="one">Se eliminaron %1$s de caché; no se pudo procesar %2$d elemento o carpeta.</item>
-        <item quantity="other">Se eliminaron %1$s de caché; no se pudieron procesar %2$d elementos o carpetas.</item>
-    </plurals>
     <plurals name="analysis_batch_failed">
         <item quantity="one">No se pudo eliminar %1$d elemento seleccionado</item>
         <item quantity="other">No se pudieron eliminar %1$d elementos seleccionados</item>
@@ -356,10 +346,6 @@
     <string name="player_matching_refresh">Ajustando la frecuencia de la TV…</string>
     <string name="player_stat_dropped">Fotogramas perdidos: %1$d</string>
     <string name="player_stat_frame_rate">Vídeo %1$s fps · Pantalla %2$s Hz</string>
-    <string name="cleaner_system_cache_title">Almacenamiento de Android</string>
-    <string name="cleaner_system_cache_subtitle">Pide a Android que borre la caché externa de las aplicaciones.</string>
-    <string name="cleaner_system_cache_settings">Abre el gestor de almacenamiento de Android para liberar espacio.</string>
-    <string name="cleaner_system_cache_running">Liberando datos en caché…</string>
     <string name="cleaner_system_manage">Gestionar</string>
     <string name="cleaner_system_cache_done">Android confirmó la limpieza de la caché externa.</string>
     <string name="cleaner_system_cache_cancelled">Limpieza de caché cancelada.</string>
@@ -466,4 +452,24 @@
     <string name="explorer_progress_percent">%1$d %%</string>
     <string name="transfer_notification_channel">Operaciones con archivos</string>
     <string name="transfer_notification_title">Trabajando con archivos</string>
+    <string name="quick_clean_title">Limpieza rápida</string>
+    <string name="quick_clean_scanning">Buscando archivos basura…</string>
+    <string name="quick_clean_found">Se pueden liberar %1$s</string>
+    <string name="quick_clean_nothing">No se encontraron archivos basura</string>
+    <string name="quick_clean_breakdown">Temporales %1$d · Registros %2$d · Papelera %3$d · Miniaturas %4$d · APK instalados %5$d · Carpetas vacías %6$d · Caché de la app %7$s</string>
+    <string name="quick_clean_system_cache">Después Android pide confirmar el borrado de la caché de las demás apps.</string>
+    <string name="quick_clean_system_settings">Caché de otras apps: ajustes de almacenamiento de Android.</string>
+    <string name="quick_clean_needs_access">Permite el acceso al almacenamiento para encontrar temporales y carpetas vacías. Ahora solo se limpia la caché de la app.</string>
+    <string name="quick_clean_action">Limpiar todo</string>
+    <string name="quick_clean_running">Limpiando…</string>
+    <string name="quick_clean_allow">Permitir acceso</string>
+    <string name="quick_clean_confirm_title">¿Limpiar toda la basura?</string>
+    <string name="quick_clean_confirm">Se eliminarán definitivamente %1$d elementos (%2$s): temporales, registros, papelera, cachés de miniaturas, restos de Windows y Mac y carpetas vacías sin cambios desde hace al menos un día, instaladores de apps ya instaladas y la caché inactiva de la app. Se conservan copias de seguridad, descargas a medias e instaladores de apps no instaladas.</string>
+    <string name="quick_clean_confirm_action">Limpiar</string>
+    <string name="quick_clean_done">Liberados %1$s</string>
+    <plurals name="quick_clean_partial">
+        <item quantity="one">Liberados %1$s; no se pudo eliminar %2$d elemento.</item>
+        <item quantity="other">Liberados %1$s; no se pudieron eliminar %2$d elementos.</item>
+    </plurals>
+    <string name="manager_uninstall">Desinstalar</string>
 </resources>
