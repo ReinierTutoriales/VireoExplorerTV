@@ -447,3 +447,11 @@ Pruebas: `ExplorerOperationsTest` (orden por fecha, foco tras borrar y porcentaj
 - Formas: radios alineados con los tokens oficiales (medium 12 dp para tarjetas y paneles, small 8 dp para elementos de lista, miniaturas y campos); se eliminan los radios sueltos de 14, 16 y 20 dp.
 - Sin declaraciones ni recursos sin uso detectados en producción tras el cambio.
 - Pendiente: capturas 720p/1080p y validación en TV física del foco y la legibilidad.
+
+## Descubrimiento SMB por escaneo de red (2026-12-21)
+- Causa: «Buscar servidores en la red» usaba solo mDNS/DNS-SD (`NsdManager`, `_smb._tcp`). Windows, la mayoría de routers con USB y muchos NAS no anuncian ese servicio, así que la lista quedaba vacía y había que teclear la IP.
+- Referencia de comportamiento: X-plore, CX File Explorer y VLC (exploración NetBIOS/LAN) combinan anuncio y sondeo de la subred. No hay API de Android para enumerar hosts SMB; se usan `ConnectivityManager`/`LinkProperties` y `Network.bindSocket` (API 22+), sin dependencias nuevas.
+- `SmbLanScan.kt`: sondea TCP 445 en la subred IPv4 propia (prefijo /22–/30; si no, la /24 propia), 64 conexiones en paralelo con 450 ms de espera. Nombra cada host abierto con una consulta NetBIOS de estado de nodo (UDP 137, RFC 1002) o, si no responde, DNS inverso.
+- mDNS y escaneo corren en paralelo. Los hosts del escaneo cuyo nombre ya anuncia mDNS se omiten. Un host escaneado abre el diálogo de conexión con su IP sin resolver. «Sin servidores» solo si ambas vías terminan vacías; «Error» solo si ambas fallan.
+- Permiso nuevo: `ACCESS_NETWORK_STATE` (normal). En API 37 el escaneo sigue detrás de `ACCESS_LOCAL_NETWORK` (ver PERMISSIONS.md).
+- Pruebas: `SmbLanScanTest` (subredes, paquete NBSTAT, análisis de respuesta, fusión). Ensayo en emulador «SMB LAN discovery»: Samba del host sin Avahi en 10.0.2.2; se omite cuando 10.0.2.2 queda fuera de la subred del emulador (API 30+ con ruta por router). Pendiente: TV física con servidor Windows y NAS, y subredes /16 corporativas (solo se explora la /24 propia).
