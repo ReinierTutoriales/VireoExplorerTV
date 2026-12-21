@@ -121,14 +121,9 @@
     <string name="text_viewer_lines">Line numbers</string>
     <string name="text_viewer_truncated">Showing first 256 KB of file</string>
     <string name="cleaner_title">Cleaner &amp; storage</string>
-    <string name="cleaner_internal_card_title">Internal TV storage</string>
     <string name="cleaner_storage_summary">%1$s used of %2$s · %3$s free</string>
     <string name="cleaner_scan_internal">Scan storage &amp; clean files</string>
     <string name="cleaner_scan_internal_subtitle">Review temp files, residual APKs, duplicates &amp; empty folders</string>
-    <string name="cleaner_own_cache_title">App temporary cache</string>
-    <string name="cleaner_own_cache_subtitle">%1$s inactive cache in VireoExplorerTV</string>
-    <string name="cleaner_own_cache_clean">Clean cache</string>
-    <string name="cleaner_own_cache_freed">Deleted %1$s of inactive app cache</string>
     <string name="cleaner_system_storage">System storage</string>
     <string name="cleaner_manage_apps">System app settings</string>
     <string name="cleaner_show_system">System apps</string>
@@ -324,12 +319,7 @@
     <string name="analysis_duplicate_scan_failed">Duplicate analysis failed.</string>
     <string name="analysis_partial">Partial scan: limits or unreadable entries. Read failures: %1$d.</string>
     <string name="analysis_review_unavailable">Cannot verify this item for safe removal.</string>
-    <string name="cleaner_confirm_cache">Remove inactive app cache? Files used for sharing or viewing are excluded.</string>
     <string name="cleaner_cache_failed">App cache cleanup could not be completed.</string>
-    <plurals name="cleaner_own_cache_partial">
-        <item quantity="one">Deleted %1$s of app cache; %2$d item or folder could not be processed.</item>
-        <item quantity="other">Deleted %1$s of app cache; %2$d items or folders could not be processed.</item>
-    </plurals>
     <plurals name="analysis_batch_failed">
         <item quantity="one">%1$d selected item could not be deleted</item>
         <item quantity="other">%1$d selected items could not be deleted</item>
@@ -352,10 +342,6 @@
     <string name="player_matching_refresh">Adjusting the TV refresh rate…</string>
     <string name="player_stat_dropped">Dropped frames: %1$d</string>
     <string name="player_stat_frame_rate">Video %1$s fps · Display %2$s Hz</string>
-    <string name="cleaner_system_cache_title">Android storage</string>
-    <string name="cleaner_system_cache_subtitle">Ask Android to clear external app caches.</string>
-    <string name="cleaner_system_cache_settings">Opens Android\'s storage manager to free space.</string>
-    <string name="cleaner_system_cache_running">Freeing cached data…</string>
     <string name="cleaner_system_manage">Manage</string>
     <string name="cleaner_system_cache_done">Android confirmed external cache cleanup.</string>
     <string name="cleaner_system_cache_cancelled">Cache cleanup cancelled.</string>
@@ -462,4 +448,24 @@
     <string name="explorer_progress_percent">%1$d%%</string>
     <string name="transfer_notification_channel">File operations</string>
     <string name="transfer_notification_title">Working with files</string>
+    <string name="quick_clean_title">One-tap cleanup</string>
+    <string name="quick_clean_scanning">Looking for junk files…</string>
+    <string name="quick_clean_found">%1$s can be freed</string>
+    <string name="quick_clean_nothing">No junk files found</string>
+    <string name="quick_clean_breakdown">Temporary %1$d · Logs %2$d · Trash %3$d · Empty folders %4$d · App cache %5$s</string>
+    <string name="quick_clean_system_cache">Android then asks to clear the cache of other apps.</string>
+    <string name="quick_clean_system_settings">Other apps\' cache: Android storage settings.</string>
+    <string name="quick_clean_needs_access">Allow storage access to find temporary files and empty folders. Only the app cache is cleaned now.</string>
+    <string name="quick_clean_action">Clean all</string>
+    <string name="quick_clean_running">Cleaning…</string>
+    <string name="quick_clean_allow">Allow access</string>
+    <string name="quick_clean_confirm_title">Clean all junk?</string>
+    <string name="quick_clean_confirm">%1$d items (%2$s) untouched for at least a day will be permanently removed: temporary and log files, trashed files and empty folders, plus the inactive app cache. Backups, installers and downloads are kept.</string>
+    <string name="quick_clean_confirm_action">Clean</string>
+    <string name="quick_clean_done">Freed %1$s</string>
+    <plurals name="quick_clean_partial">
+        <item quantity="one">Freed %1$s; %2$d item could not be removed.</item>
+        <item quantity="other">Freed %1$s; %2$d items could not be removed.</item>
+    </plurals>
+    <string name="manager_uninstall">Uninstall</string>
 </resources>
