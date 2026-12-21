@@ -411,13 +411,39 @@ internal fun SmbBrowser(
         if (discovering) {
             services = emptyList()
             smbModel.status = null
+            var advertised = emptyList<SmbService>()
+            var scanned = emptyList<LanSmbHost>()
             try {
-                withTimeoutOrNull(15000) { discoverSmb(context).collect { services = it } }
-                if (services.isEmpty()) smbModel.status = resources.getString(R.string.smb_discovery_empty)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                smbModel.status = resources.getString(R.string.smb_discovery_failed)
+                // mDNS finds Bonjour/Avahi servers; the subnet scan finds Windows, routers and NAS that stay silent.
+                val failures = coroutineScope {
+                    val mdns = async {
+                        try {
+                            withTimeoutOrNull(15000) {
+                                discoverSmb(context).collect { advertised = it; services = mergeSmbDiscoveries(it, scanned) }
+                            }
+                            false
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            true
+                        }
+                    }
+                    val lan = async {
+                        try {
+                            scanned = scanLanSmbHosts(context)
+                            services = mergeSmbDiscoveries(advertised, scanned)
+                            false
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            true
+                        }
+                    }
+                    listOf(mdns.await(), lan.await())
+                }
+                if (services.isEmpty()) smbModel.status = resources.getString(
+                    if (failures.all { it }) R.string.smb_discovery_failed else R.string.smb_discovery_empty
+                )
             } finally {
                 discovering = false
             }
@@ -1318,15 +1344,15 @@ internal fun SmbBrowser(
                         item {
                             Text(stringResource(R.string.smb_discovered_servers, services.size), style = MaterialTheme.typography.titleMedium)
                         }
-                        items(services, key = { it.name }) { service ->
+                        items(services, key = { it.address ?: "mdns:${it.name}" }) { service ->
                             ListItem(
-                                selected = discoveredHost.isNotEmpty() && service.name.contains(discoveredHost, ignoreCase = true),
+                                selected = discoveredHost.isNotEmpty() && discoveredHost == service.address,
                                 enabled = !resolving && transfer == null,
                                 onClick = {
                                     resolving = true
                                     scope.launch {
                                         try {
-                                            discoveredHost = withTimeout(10000) { resolveSmb(context, service) }
+                                            discoveredHost = service.address ?: withTimeout(10000) { resolveSmb(context, service) }
                                             showConnectDialog = true
                                         } catch (_: TimeoutCancellationException) {
                                             smbModel.status = resources.getString(R.string.smb_resolve_timeout)
@@ -1345,7 +1371,13 @@ internal fun SmbBrowser(
                                     }
                                 },
                                 headlineContent = { Text(service.name, style = MaterialTheme.typography.titleMedium) },
-                                supportingContent = { Text("SMB2 / SMB3 (_smb._tcp)", color = vireoMutedContent()) },
+                                supportingContent = {
+                                    Text(
+                                        service.address?.takeIf { it != service.name }
+                                            ?: if (service.address == null) "SMB · mDNS" else "SMB",
+                                        color = vireoMutedContent()
+                                    )
+                                },
                                 shape = ListItemDefaults.shape(VireoCardShape),
                                 border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
                             )
