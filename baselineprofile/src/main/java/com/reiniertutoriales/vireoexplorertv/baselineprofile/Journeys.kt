@@ -2,7 +2,6 @@ package com.reiniertutoriales.vireoexplorertv.baselineprofile
 
 import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.test.uiautomator.By
-import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.Until
 
 internal const val TARGET_PACKAGE = "com.reiniertutoriales.vireoexplorertv"
@@ -13,29 +12,35 @@ internal fun MacrobenchmarkScope.allowStorage() {
     device.executeShellCommand("appops set --uid $TARGET_PACKAGE MANAGE_EXTERNAL_STORAGE allow")
 }
 
+private fun MacrobenchmarkScope.expect(label: String) {
+    check(device.wait(Until.hasObject(By.text(label)), WAIT_MS)) { "Missing $label" }
+}
+
 internal fun MacrobenchmarkScope.waitForHome() {
-    check(device.wait(Until.hasObject(By.text("Internal")), WAIT_MS)) { "Explorer home did not appear" }
+    // Internal is also the folder title. Wait for the home tiles and their initial focus.
+    expect("Local network")
+    expect("Internal")
+    device.waitForIdle()
 }
 
-private fun MacrobenchmarkScope.open(label: String, expected: String) {
-    checkNotNull(device.wait(Until.findObject(By.text(label)), WAIT_MS)) { "Missing $label" }.click()
-    check(device.wait(Until.hasObject(By.text(expected)), WAIT_MS)) { "$label did not show $expected" }
-}
-
-/** Startup, then the D-pad paths every viewer uses: a folder grid, the network screen and the cleaner. */
 internal fun MacrobenchmarkScope.browseJourney() {
     waitForHome()
-    open("Internal", "Download")
+    device.pressDPadCenter()
+    expect("000-Profile-1")
     repeat(6) { device.pressDPadDown() }
-    device.findObject(By.scrollable(true))?.scroll(Direction.DOWN, 1f)
     device.waitForIdle()
     device.pressBack()
     waitForHome()
-    open("Local network", "Manual SMB connection")
+    device.pressDPadDown()
+    device.pressDPadCenter()
+    expect("Manual SMB connection")
     device.pressBack()
     waitForHome()
     device.pressDPadLeft()
-    open("Cleaner", "Applications")
+    expect("Cleaner")
+    repeat(3) { device.pressDPadDown() }
+    device.pressDPadCenter()
+    expect("Applications")
     device.pressBack()
     waitForHome()
 }
