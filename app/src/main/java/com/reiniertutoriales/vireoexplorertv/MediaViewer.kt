@@ -92,13 +92,17 @@ internal fun MediaViewer(
     }
     val activeEntry = playlist.getOrElse(currentIndex) { entry }
 
-    var error by remember(activeEntry.uri) { mutableStateOf<String?>(null) }
+    var error by remember(playlist) { mutableStateOf<String?>(null) }
     var subtitleError by remember(activeEntry.uri) { mutableStateOf<String?>(null) }
     val prefs = remember { context.getSharedPreferences("playback_positions", android.content.Context.MODE_PRIVATE) }
-    val automaticSubtitles = remember(activeEntry.uri, sidecars) {
-        sidecars.filter { !it.directory && matchesSubtitle(activeEntry.name, it.name) }.take(16).mapNotNull { candidate ->
-            subtitleMimeForName(candidate.name)?.let { mime ->
-                MediaItem.SubtitleConfiguration.Builder(candidate.uri).setMimeType(mime).setLabel(candidate.name).build()
+    // Sidecar subtitles matched to every playlist item, so each one starts with its own captions.
+    val automaticSubtitles = remember(playlist, sidecars) {
+        val candidates = sidecars.filter { !it.directory && subtitleMimeForName(it.name) != null }
+        playlist.map { item ->
+            candidates.filter { matchesSubtitle(item.name, it.name) }.take(16).mapNotNull { candidate ->
+                subtitleMimeForName(candidate.name)?.let { mime ->
+                    MediaItem.SubtitleConfiguration.Builder(candidate.uri).setMimeType(mime).setLabel(candidate.name).build()
+                }
             }
         }
     }
@@ -128,24 +132,24 @@ internal fun MediaViewer(
         }
     }
 
-    var player by remember(activeEntry.uri) { mutableStateOf<ExoPlayer?>(null) }
-    var playing by remember(activeEntry.uri) { mutableStateOf(false) }
-    var wantsPlayback by remember(activeEntry.uri) { mutableStateOf(true) }
-    var ended by remember(activeEntry.uri) { mutableStateOf(false) }
-    var savedTrackParameters by remember(activeEntry.uri) { mutableStateOf<androidx.media3.common.TrackSelectionParameters?>(null) }
-    var durationMs by remember(activeEntry.uri) { mutableLongStateOf(C.TIME_UNSET) }
-    var buffering by remember(activeEntry.uri) { mutableStateOf(false) }
-    var seekable by remember(activeEntry.uri) { mutableStateOf(false) }
-    var firstFrame by remember(activeEntry.uri) { mutableStateOf(false) }
-    var captionPresent by remember(activeEntry.uri) { mutableStateOf(false) }
+    var player by remember(playlist) { mutableStateOf<ExoPlayer?>(null) }
+    var playing by remember(playlist) { mutableStateOf(false) }
+    var wantsPlayback by remember(playlist) { mutableStateOf(true) }
+    var ended by remember(playlist) { mutableStateOf(false) }
+    var savedTrackParameters by remember(playlist) { mutableStateOf<androidx.media3.common.TrackSelectionParameters?>(null) }
+    var durationMs by remember(playlist) { mutableLongStateOf(C.TIME_UNSET) }
+    var buffering by remember(playlist) { mutableStateOf(false) }
+    var seekable by remember(playlist) { mutableStateOf(false) }
+    var firstFrame by remember(playlist) { mutableStateOf(false) }
+    var captionPresent by remember(playlist) { mutableStateOf(false) }
     // Diagnostics for the Info panel and the TV runtime tests; they do not change playback.
-    var firstFrameMs by remember(activeEntry.uri) { mutableLongStateOf(-1L) }
-    var throughput by remember(activeEntry.uri) { mutableStateOf<ActiveThroughput?>(null) }
-    var allocator by remember(activeEntry.uri) { mutableStateOf<DefaultAllocator?>(null) }
-    var droppedFrames by remember(activeEntry.uri) { mutableIntStateOf(0) }
+    var firstFrameMs by remember(playlist) { mutableLongStateOf(-1L) }
+    var throughput by remember(playlist) { mutableStateOf<ActiveThroughput?>(null) }
+    var allocator by remember(playlist) { mutableStateOf<DefaultAllocator?>(null) }
+    var droppedFrames by remember(playlist) { mutableIntStateOf(0) }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
-    var modeSwitching by remember(activeEntry.uri) { mutableStateOf(false) }
-    var metadata by remember(activeEntry.uri) { mutableStateOf(MediaMetadata.EMPTY) }
+    var modeSwitching by remember(playlist) { mutableStateOf(false) }
+    var metadata by remember(playlist) { mutableStateOf(MediaMetadata.EMPTY) }
     var captionSize by remember(defaultCaptionSize) { mutableIntStateOf(defaultCaptionSize.coerceIn(0, 2)) }
     val captionFractions = listOf(0.04f, 0.0533f, 0.07f)
     val cinemaCaptionStyle = remember {
@@ -155,9 +159,9 @@ internal fun MediaViewer(
             android.graphics.Color.BLACK, android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
         )
     }
-    var panel by remember(activeEntry.uri) { mutableStateOf(PlayerPanel.NONE) }
-    var aspect by remember(activeEntry.uri) { mutableIntStateOf(0) }
-    var speedIndex by remember(activeEntry.uri) { mutableIntStateOf(1) }
+    var panel by remember(playlist) { mutableStateOf(PlayerPanel.NONE) }
+    var aspect by remember(playlist) { mutableIntStateOf(0) }
+    var speedIndex by remember(playlist) { mutableIntStateOf(1) }
     val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
     val aspectModes = listOf(
         AspectRatioFrameLayout.RESIZE_MODE_FIT,
@@ -170,23 +174,24 @@ internal fun MediaViewer(
         stringResource(R.string.player_stretch)
     )
     LaunchedEffect(player, speedIndex) { player?.setPlaybackSpeed(speeds[speedIndex]) }
-    var controlsVisible by remember(activeEntry.uri) { mutableStateOf(true) }
-    var tracks by remember(activeEntry.uri) { mutableStateOf(Tracks.EMPTY) }
-    fun buildConfiguredMediaItem(): MediaItem {
-        val manual = manualSubtitle
-        val subs = if (manual != null) automaticSubtitles.filter { it.uri != manual.uri } + manual
-        else automaticSubtitles
-        return MediaItem.Builder().setUri(activeEntry.uri).setSubtitleConfigurations(subs).build()
+    var controlsVisible by remember(playlist) { mutableStateOf(true) }
+    var tracks by remember(playlist) { mutableStateOf(Tracks.EMPTY) }
+    fun mediaItemAt(index: Int): MediaItem {
+        val automatic = automaticSubtitles.getOrElse(index) { emptyList() }
+        val manual = manualSubtitle.takeIf { index == currentIndex }
+        val subs = if (manual != null) automatic.filter { it.uri != manual.uri } + manual else automatic
+        return MediaItem.Builder().setUri(playlist[index].uri).setMediaId(playlist[index].uri.toString())
+            .setSubtitleConfigurations(subs).build()
     }
     LaunchedEffect(manualSubtitle, automaticSubtitles, player) {
         val p = player ?: return@LaunchedEffect
+        val index = p.currentMediaItemIndex
         val currentConfig = p.currentMediaItem?.localConfiguration ?: return@LaunchedEffect
-        if (currentConfig.uri != activeEntry.uri) return@LaunchedEffect
-        val item = buildConfiguredMediaItem()
-        val nextSubs = item.localConfiguration?.subtitleConfigurations.orEmpty()
+        if (index != currentIndex || currentConfig.uri != activeEntry.uri) return@LaunchedEffect
+        val nextSubs = mediaItemAt(index).localConfiguration?.subtitleConfigurations.orEmpty()
         if (currentConfig.subtitleConfigurations != nextSubs) {
             val position = p.currentPosition
-            p.setMediaItem(item, position)
+            p.setMediaItems(playlist.indices.map(::mediaItemAt), index, position)
             if (manualSubtitle != null) {
                 p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -196,16 +201,20 @@ internal fun MediaViewer(
             p.prepare()
         }
     }
-    var retry by remember(activeEntry.uri) { mutableIntStateOf(0) }
-    var playbackFailure by remember(activeEntry.uri) { mutableStateOf<PlaybackException?>(null) }
-    LifecycleStartEffect(activeEntry.uri, sourceFactory, retry) {
+    var retry by remember(playlist) { mutableIntStateOf(0) }
+    var interaction by remember(playlist) { mutableIntStateOf(0) }
+    var playbackFailure by remember(playlist) { mutableStateOf<PlaybackException?>(null) }
+    // One player and one MediaSession serve the whole folder: ExoPlayer keeps decoders across items,
+    // preloads the next one and moves on by itself, and the session exposes next/previous to the system.
+    LifecycleStartEffect(playlist, sourceFactory, retry) {
         var session: MediaSession? = null
         var active: ExoPlayer? = null
-        val position = prefs.getLong(activeEntry.uri.toString(), 0L).coerceAtLeast(0L)
         fun stop() {
             active?.let {
-                val resume = if (it.playbackState == Player.STATE_ENDED) 0L else it.currentPosition.coerceAtLeast(0L)
-                saveBoundedResumePosition(prefs, activeEntry.uri.toString(), resume)
+                val resume = if (it.playbackState == Player.STATE_ENDED) 0L else resumePositionToSave(it.currentPosition, it.duration)
+                playlist.getOrNull(it.currentMediaItemIndex)?.let { item ->
+                    saveBoundedResumePosition(prefs, item.uri.toString(), resume)
+                }
                 wantsPlayback = playbackRequested(it.playWhenReady, modeSwitching, it.playbackState == Player.STATE_ENDED)
                 modeSwitching = false
                 if (playerView?.player === it) playerView?.player = null
@@ -228,7 +237,9 @@ internal fun MediaViewer(
         }
         fun start() {
             if (active != null) return
-            val startedAt = SystemClock.elapsedRealtime()
+            var startedAt = SystemClock.elapsedRealtime()
+            val startIndex = currentIndex.coerceIn(0, playlist.lastIndex)
+            val position = prefs.getLong(playlist[startIndex].uri.toString(), 0L).coerceAtLeast(0L)
             firstFrameMs = -1L
             droppedFrames = 0
             val meter = ActiveThroughput()
@@ -244,6 +255,7 @@ internal fun MediaViewer(
                 .setSeekForwardIncrementMs(10000)
                 .setLoadControl(load)
                 .setMediaSourceFactory(
+                    // Media3 1.11.2 must retain embedded cues that start before the user selects a track.
                     androidx.media3.exoplayer.source.DefaultMediaSourceFactory(context).setDataSourceFactory(measured)
                 )
             throughput = meter
@@ -252,6 +264,8 @@ internal fun MediaViewer(
             active = p
             p.setAudioAttributes(AudioAttributes.DEFAULT, true)
             p.setHandleAudioBecomingNoisy(true)
+            // The next file's first seconds are buffered near the end of the current one.
+            p.preloadConfiguration = ExoPlayer.PreloadConfiguration(NEXT_ITEM_PRELOAD_US)
             savedTrackParameters?.let { p.trackSelectionParameters = it }
             p.addListener(object : Player.Listener {
                 override fun onMediaMetadataChanged(value: MediaMetadata) { metadata = value }
@@ -270,6 +284,29 @@ internal fun MediaViewer(
                     durationMs = player.duration
                 }
                 override fun onTracksChanged(value: Tracks) { tracks = value }
+                override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                    val index = p.currentMediaItemIndex
+                    if (index == currentIndex || index !in playlist.indices) return
+                    if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                        // The previous file finished; start the next one where it was left, if anywhere.
+                        playlist.getOrNull(currentIndex)?.let { saveBoundedResumePosition(prefs, it.uri.toString(), 0L) }
+                        val resume = prefs.getLong(playlist[index].uri.toString(), 0L)
+                        if (resume > 0L) p.seekTo(resume)
+                    }
+                    currentIndex = index
+                    startedAt = SystemClock.elapsedRealtime()
+                    firstFrame = false
+                    firstFrameMs = -1L
+                    droppedFrames = 0
+                    captionPresent = false
+                    ended = false
+                    metadata = p.mediaMetadata
+                    tracks = p.currentTracks
+                    error = null
+                    playbackFailure = null
+                    controlsVisible = true
+                    interaction++
+                }
                 override fun onRenderedFirstFrame() {
                     if (!firstFrame) firstFrameMs = SystemClock.elapsedRealtime() - startedAt
                     firstFrame = true
@@ -289,7 +326,7 @@ internal fun MediaViewer(
             })
             session = MediaSession.Builder(context, p).build()
             val resumePlayback = wantsPlayback
-            p.setMediaItem(buildConfiguredMediaItem(), position)
+            p.setMediaItems(playlist.indices.map(::mediaItemAt), startIndex, position)
             p.playWhenReady = resumePlayback
             p.prepare()
             player = p
@@ -302,7 +339,6 @@ internal fun MediaViewer(
         }
         onStopOrDispose { stop() }
     }
-    var interaction by remember(activeEntry.uri) { mutableIntStateOf(0) }
     fun pausePlayback(p: Player?) {
         // Media3 sends no state change if the HDMI switch already paused the player.
         modeSwitching = false
@@ -318,8 +354,22 @@ internal fun MediaViewer(
             p.play()
         }
     }
+    fun goTo(index: Int) {
+        val p = player ?: return
+        if (index !in playlist.indices || index == p.currentMediaItemIndex) return
+        playlist.getOrNull(p.currentMediaItemIndex)?.let {
+            saveBoundedResumePosition(prefs, it.uri.toString(), resumePositionToSave(p.currentPosition, p.duration))
+        }
+        p.seekTo(index, prefs.getLong(playlist[index].uri.toString(), 0L).coerceAtLeast(0L))
+        // A playback error leaves the player idle; seeking alone would not load the next file.
+        if (p.playbackState == Player.STATE_IDLE) p.prepare()
+        controlsVisible = true
+        interaction++
+    }
     fun stepSeek(p: Player?, forward: Boolean, repeatCount: Int) {
         if (p == null || !p.isCurrentMediaItemSeekable) return
+        // A held key seeks continuously: scrubbing mode skips decoder flushes and shows frames sooner.
+        if (repeatCount > 0 && p is ExoPlayer && !p.isScrubbingModeEnabled) p.isScrubbingModeEnabled = true
         val delta = if (repeatCount >= 4) 30_000L else 10_000L
         val target = if (forward) {
             val maxPos = if (p.duration > 0) p.duration else Long.MAX_VALUE
@@ -373,9 +423,15 @@ internal fun MediaViewer(
         if (panel == target) closePanel() else panel = target
     }
     fun selectTrack(p: Player, group: Tracks.Group, index: Int) {
+        val language = group.getTrackFormat(index).language
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(group.type, false)
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).build()
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+            .apply {
+                // The override covers this file only; the language preference carries over to the next ones.
+                if (language != null && group.type == C.TRACK_TYPE_AUDIO) setPreferredAudioLanguage(language)
+                if (language != null && group.type == C.TRACK_TYPE_TEXT) setPreferredTextLanguage(language)
+            }.build()
         closePanel()
     }
     fun launchSubtitlePicker() {
@@ -464,6 +520,7 @@ internal fun MediaViewer(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { event ->
             val p = player
             val isFirstDown = event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0
+            if (event.type == KeyEventType.KeyUp && p is ExoPlayer && p.isScrubbingModeEnabled) p.isScrubbingModeEnabled = false
             when (event.key) {
                 Key.MediaPlayPause -> {
                     if (isFirstDown) {
@@ -487,6 +544,7 @@ internal fun MediaViewer(
                 }
                 Key.MediaFastForward -> {
                     if (event.type == KeyEventType.KeyDown) {
+                        if (event.nativeKeyEvent.repeatCount > 0 && p is ExoPlayer) p.isScrubbingModeEnabled = true
                         if (p?.isCurrentMediaItemSeekable == true) p.seekForward()
                         controlsVisible = true
                         interaction++
@@ -495,6 +553,7 @@ internal fun MediaViewer(
                 }
                 Key.MediaRewind -> {
                     if (event.type == KeyEventType.KeyDown) {
+                        if (event.nativeKeyEvent.repeatCount > 0 && p is ExoPlayer) p.isScrubbingModeEnabled = true
                         if (p?.isCurrentMediaItemSeekable == true) p.seekBack()
                         controlsVisible = true
                         interaction++
@@ -502,17 +561,11 @@ internal fun MediaViewer(
                     true
                 }
                 Key.MediaNext -> {
-                    if (isFirstDown && currentIndex < playlist.lastIndex) {
-                        currentIndex++
-                        controlsVisible = true
-                    }
+                    if (isFirstDown) goTo(currentIndex + 1)
                     true
                 }
                 Key.MediaPrevious -> {
-                    if (isFirstDown && currentIndex > 0) {
-                        currentIndex--
-                        controlsVisible = true
-                    }
+                    if (isFirstDown) goTo(currentIndex - 1)
                     true
                 }
                 Key.Captions -> {
@@ -724,7 +777,7 @@ internal fun MediaViewer(
                         TransportButton(
                             R.drawable.symbol_skip_previous, stringResource(R.string.player_previous),
                             enabled = currentIndex > 0
-                        ) { currentIndex = (currentIndex - 1).coerceAtLeast(0) }
+                        ) { goTo(currentIndex - 1) }
                     }
                     TransportButton(R.drawable.symbol_replay_10, stringResource(R.string.player_seek_back), enabled = seekable) {
                         p?.seekBack()
@@ -746,7 +799,7 @@ internal fun MediaViewer(
                         TransportButton(
                             R.drawable.symbol_skip_next, stringResource(R.string.player_next),
                             enabled = currentIndex < playlist.lastIndex
-                        ) { currentIndex = (currentIndex + 1).coerceAtMost(playlist.lastIndex) }
+                        ) { goTo(currentIndex + 1) }
                     }
                     // Secondary actions stay on one line; they scroll instead of wrapping on narrow layouts.
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
@@ -937,6 +990,14 @@ internal fun MediaViewer(
 }
 
 private enum class PlayerPanel { NONE, SUBTITLES, AUDIO, VIDEO, INFO }
+
+private const val NEXT_ITEM_PRELOAD_US = 5_000_000L
+
+/** Near the end a file counts as watched and reopens from the start, as in Kodi and Plex. */
+internal fun resumePositionToSave(positionMs: Long, durationMs: Long): Long {
+    val position = positionMs.coerceAtLeast(0L)
+    return if (durationMs > 0L && position >= durationMs * 95 / 100) 0L else position
+}
 
 private data class PlaybackNumbers(
     val firstFrameMs: Long,
