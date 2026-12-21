@@ -163,7 +163,7 @@
     <string name="smb_saved_card_subtitle">Restore encrypted SMB connection from Android Keystore</string>
     <string name="smb_saved_servers_section">Saved SMB shares (%1$d)</string>
     <string name="smb_discover_card_title">Scan local network</string>
-    <string name="smb_discover_card_subtitle">Find advertised SMB servers (_smb._tcp) via mDNS</string>
+    <string name="smb_discover_card_subtitle">Find Windows, NAS, Linux, Mac and router shares on this network</string>
     <string name="smb_discover_stop">Stop network scan</string>
     <string name="smb_system_picker_title">Select network server (Android 17)</string>
     <string name="smb_system_picker_subtitle">Choose an SMB server via the system device picker without broad LAN permission</string>

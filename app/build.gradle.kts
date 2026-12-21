@@ -1,4 +1,4 @@
-plugins { alias(libs.plugins.android); alias(libs.plugins.compose) }
+plugins { alias(libs.plugins.android); alias(libs.plugins.compose); alias(libs.plugins.baselineprofile) }
 android {
  namespace = "com.reiniertutoriales.vireoexplorertv"
  compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -7,7 +7,14 @@ android {
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  buildTypes { release { isMinifyEnabled = true; isShrinkResources = true; signingConfig = signingConfigs.getByName("debug"); proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro") } }
 }
+// Profiles come from :baselineprofile on a TV emulator (tests/run_baseline_profile.sh) and are committed
+// under src/release/generated; DEX layout groups startup classes into the primary dex.
+baselineProfile {
+    automaticGenerationDuringBuild = false
+    dexLayoutOptimization = true
+}
 dependencies {
+    baselineProfile(project(":baselineprofile"))
     implementation(libs.core)
     implementation(libs.datastore.preferences)
     implementation(libs.exifinterface)

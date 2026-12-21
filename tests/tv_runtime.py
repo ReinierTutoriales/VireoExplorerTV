@@ -969,6 +969,38 @@ def smb(tv, fixture, variant, user, password, output):
         print("PASS release saved manual SMB reconnect after process restart", flush=True)
 
 
+def smb_lan_discovery(tv, output):
+    """The subnet scan must list a server that does not announce _smb._tcp (the host Samba has no Avahi)."""
+    route = tv.adb("shell", "ip", "route", "get", "10.0.2.2")
+    if " via " in route:
+        # API 30+ emulators reach the host through a router; 10.0.2.2 is outside the TV's own subnet.
+        print(f"SKIP SMB LAN discovery: 10.0.2.2 is routed ({route.strip()})", flush=True)
+        return
+    tv.adb("shell", "pm", "clear", PACKAGE)
+    if int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip()) >= 37:
+        tv.adb("shell", "pm", "grant", PACKAGE, "android.permission.ACCESS_LOCAL_NETWORK")
+    tv.launch()
+    tv.select("Local network")
+    tv.select("Scan local network")
+    tv.find(lambda node: (node.get("text") or "").startswith("Discovered SMB servers ("),
+            "discovered SMB server list", timeout=45)
+    # The result list sits below the scan card; reach the host with the D-pad as a viewer would.
+    for _ in range(12):
+        if any(node.get("text") == "10.0.2.2"
+               for focused in tv.tree().iter("node") if focused.get("focused") == "true"
+               for node in focused.iter("node")):
+            break
+        tv.key("DPAD_DOWN")
+    else:
+        raise AssertionError(f"Scanned SMB host 10.0.2.2 not reachable: {tv.labels()}")
+    tv.screenshot(output / "smb-lan-discovery.png")
+    tv.key("DPAD_CENTER")
+    tv.find(lambda node: node.get("class") == "android.widget.EditText" and node.get("text") == "10.0.2.2",
+            "connection dialog prefilled with the scanned host", timeout=15)
+    tv.key("BACK")
+    print("PASS SMB LAN discovery without mDNS", flush=True)
+
+
 def run_large_smb_case(tv, user, password, output, check):
     # Runs before debug is installed. Do not depend on the preceding case's UI.
     open_smb_fixtures(tv, user, password, without_all_files=True)
@@ -1118,6 +1150,7 @@ if __name__ == "__main__":
         ("storage mutations", lambda: storage_mutations(tv, args.output)),
         ("local media", lambda: local_media(tv, args.media_fixture, args.output)),
         ("release SMB", lambda: smb(tv, args.release, "release", args.smb_user, password, args.output)),
+        ("SMB LAN discovery", lambda: smb_lan_discovery(tv, args.output)),
     ]
     if int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip()) == 36:
         checks.append(("release local large image", lambda: large_local_image(tv, args.media_fixture, args.output)))
