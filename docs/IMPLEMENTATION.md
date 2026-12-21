@@ -448,6 +448,14 @@ Pruebas: `ExplorerOperationsTest` (orden por fecha, foco tras borrar y porcentaj
 - Sin declaraciones ni recursos sin uso detectados en producción tras el cambio.
 - Pendiente: capturas 720p/1080p y validación en TV física del foco y la legibilidad.
 
+## Limpieza rápida y desinstalación (2026-12-21)
+- Pestaña Limpieza: una tarjeta "Limpieza rápida" con el espacio usado, lo que se puede liberar y un único botón "Limpiar todo" con una confirmación. Borra temporales, registros, papelera y carpetas vacías sin cambios desde hace 24 h (con la revisión de borrado de `cleanCandidate`), la caché inactiva de Vireo y, en API 30+ con acceso total, abre `ACTION_CLEAR_APP_CACHE` para la caché de las demás apps. Sin ese acceso, ofrece `ACTION_MANAGE_STORAGE`.
+- Se eliminan las filas separadas de caché propia y caché del sistema, su diálogo y sus textos.
+- Aplicaciones: "Desinstalar" para apps de usuario mediante `ACTION_DELETE` y `REQUEST_DELETE_PACKAGES`.
+- Fuente: https://developer.android.com/training/data-storage/app-specific#query-free-space (consultada 2026-12-21).
+- Pruebas: `QuickCleanTest`; `tests/tv_runtime.py` comprueba que la limpieza rápida borra un temporal antiguo y conserva uno reciente y un archivo normal. Pendiente: TV física.
+- Auditoría de referencia (2026-12-21): SD Maid SE (filtros sin root y modo de un toque, GPL-3: solo comportamiento, sin código) y Files by Google (tarjeta de archivos basura). Se añaden miniaturas `.thumbnails`, `LOST.DIR`, restos de Windows y Mac (`desktop.ini`, `._*`) y APK de apps ya instaladas a la misma versión o superior. El resultado del análisis se conserva hasta limpiar o cambiar el acceso; ya no se repite en cada regreso a la app.
+
 ## Rendimiento de arranque y navegación: Baseline Profiles generados (2026-12-21)
 - Auditoría de la interfaz: la rejilla y la lista de archivos ya usan `key` y `contentType` estables, miniaturas cancelables con `loadThumbnail` en IO y recolección ligada al ciclo de vida. La carencia medible era el perfil AOT: `app/src/main/baseline-prof.txt` tenía 12 reglas escritas a mano con comodines, sin cubrir los recorridos reales ni generar un perfil de arranque.
 - Se adopta el flujo oficial: módulo `:baselineprofile` (`com.android.test`, plugin `androidx.baselineprofile` 1.5.0, Macrobenchmark y UiAutomator). `BaselineProfileGenerator` recorre arranque, carpeta interna con desplazamiento, red local y limpiador. Genera el Baseline Profile y el Startup Profile (`includeInStartupProfile`). `dexLayoutOptimization` coloca las clases de arranque en el DEX primario.
