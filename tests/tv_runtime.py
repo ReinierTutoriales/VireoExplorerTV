@@ -626,8 +626,16 @@ def media_playback(tv, label, output):
     tv.key("MEDIA_PLAY_PAUSE")
     tv.desc("Pause")
     # One player serves the folder: the remote's Next key moves to the following file in place.
-    position_label = lambda: tv.find(lambda n: re.fullmatch(r"\d+ of \d+", n.get("text") or "") is not None,
-                                     "playlist position").get("text")
+    def position_label():
+        # The next file can be a video whose controls auto-hide after four seconds, which a slow
+        # emulator's hierarchy dump can outlast. D-pad Up only reveals hidden controls.
+        try:
+            return tv.find(lambda n: re.fullmatch(r"\d+ of \d+", n.get("text") or "") is not None,
+                           "playlist position").get("text")
+        except AssertionError:
+            tv.key("DPAD_UP")
+            return tv.find(lambda n: re.fullmatch(r"\d+ of \d+", n.get("text") or "") is not None,
+                           "playlist position").get("text")
     first = position_label()
     tv.key("MEDIA_NEXT")
     deadline = time.monotonic() + 15
@@ -830,6 +838,11 @@ def large_local_image(tv, fixture, output):
 def large_smb_image(tv, output):
     verify_large_image(tv, output, "release SMB", remote=True)
 
+# Software-emulated decoding of the >32 MiB PNG took 55 s on API 36 (run 50887882602) and 99 s on
+# run 50895725451: the bound catches hangs, not emulator speed.
+PNG_PROBE_TIMEOUT_S = 300
+
+
 def probe_native_png_decoders(tv, fixture):
     """Measure APIs separately without using the app's image viewer or SMB."""
     test_package = "com.reiniertutoriales.vireotest"
@@ -846,9 +859,9 @@ def probe_native_png_decoders(tv, fixture):
     for decoder in ("factory", "region"):
         try:
             result = tv.setup_command("shell", "am", "instrument", "-w", "-e", "decoder", decoder,
-                                      f"{test_package}/.PngDecodeProbe", timeout=100)
+                                      f"{test_package}/.PngDecodeProbe", timeout=PNG_PROBE_TIMEOUT_S)
         except subprocess.TimeoutExpired:
-            failures.append(f"{decoder} exceeded 100s")
+            failures.append(f"{decoder} exceeded {PNG_PROBE_TIMEOUT_S}s")
             tv.adb("shell", "am", "force-stop", test_package)
             continue
         if (f"png_probe={decoder} pixels=320x180 identical=true ms=" not in result
