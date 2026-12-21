@@ -456,7 +456,7 @@
     <string name="quick_clean_scanning">Buscando archivos basura…</string>
     <string name="quick_clean_found">Se pueden liberar %1$s</string>
     <string name="quick_clean_nothing">No se encontraron archivos basura</string>
-    <string name="quick_clean_breakdown">Temporales %1$d · Registros %2$d · Papelera %3$d · Carpetas vacías %4$d · Caché de la app %5$s</string>
+    <string name="quick_clean_breakdown">Temporales %1$d · Registros %2$d · Papelera %3$d · Miniaturas %4$d · APK instalados %5$d · Carpetas vacías %6$d · Caché de la app %7$s</string>
     <string name="quick_clean_system_cache">Después Android pide confirmar el borrado de la caché de las demás apps.</string>
     <string name="quick_clean_system_settings">Caché de otras apps: ajustes de almacenamiento de Android.</string>
     <string name="quick_clean_needs_access">Permite el acceso al almacenamiento para encontrar temporales y carpetas vacías. Ahora solo se limpia la caché de la app.</string>
@@ -464,7 +464,7 @@
     <string name="quick_clean_running">Limpiando…</string>
     <string name="quick_clean_allow">Permitir acceso</string>
     <string name="quick_clean_confirm_title">¿Limpiar toda la basura?</string>
-    <string name="quick_clean_confirm">Se eliminarán definitivamente %1$d elementos (%2$s) sin cambios desde hace al menos un día: temporales, registros, archivos en la papelera y carpetas vacías, además de la caché inactiva de la app. Se conservan copias de seguridad, instaladores y descargas.</string>
+    <string name="quick_clean_confirm">Se eliminarán definitivamente %1$d elementos (%2$s): temporales, registros, papelera, cachés de miniaturas, restos de Windows y Mac y carpetas vacías sin cambios desde hace al menos un día, instaladores de apps ya instaladas y la caché inactiva de la app. Se conservan copias de seguridad, descargas a medias e instaladores de apps no instaladas.</string>
     <string name="quick_clean_confirm_action">Limpiar</string>
     <string name="quick_clean_done">Liberados %1$s</string>
     <plurals name="quick_clean_partial">
