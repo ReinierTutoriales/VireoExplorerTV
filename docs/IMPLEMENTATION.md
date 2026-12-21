@@ -448,6 +448,14 @@ Pruebas: `ExplorerOperationsTest` (orden por fecha, foco tras borrar y porcentaj
 - Sin declaraciones ni recursos sin uso detectados en producción tras el cambio.
 - Pendiente: capturas 720p/1080p y validación en TV física del foco y la legibilidad.
 
+## Limpieza rápida y desinstalación (2026-12-21)
+- Pestaña Limpieza: una tarjeta "Limpieza rápida" con el espacio usado, lo que se puede liberar y un único botón "Limpiar todo" con una confirmación. Borra temporales, registros, papelera y carpetas vacías sin cambios desde hace 24 h (con la revisión de borrado de `cleanCandidate`), la caché inactiva de Vireo y, en API 30+ con acceso total, abre `ACTION_CLEAR_APP_CACHE` para la caché de las demás apps. Sin ese acceso, ofrece `ACTION_MANAGE_STORAGE`.
+- Se eliminan las filas separadas de caché propia y caché del sistema, su diálogo y sus textos.
+- Aplicaciones: "Desinstalar" para apps de usuario mediante `ACTION_DELETE` y `REQUEST_DELETE_PACKAGES`.
+- Fuente: https://developer.android.com/training/data-storage/app-specific#query-free-space (consultada 2026-12-21).
+- Pruebas: `QuickCleanTest`; `tests/tv_runtime.py` comprueba que la limpieza rápida borra un temporal antiguo y conserva uno reciente y un archivo normal. Pendiente: TV física.
+- Auditoría de referencia (2026-12-21): SD Maid SE (filtros sin root y modo de un toque, GPL-3: solo comportamiento, sin código) y Files by Google (tarjeta de archivos basura). Se añaden miniaturas `.thumbnails`, `LOST.DIR`, restos de Windows y Mac (`desktop.ini`, `._*`) y APK de apps ya instaladas a la misma versión o superior. El resultado del análisis se conserva hasta limpiar o cambiar el acceso; ya no se repite en cada regreso a la app.
+
 ## Reproductor: una sesión por carpeta (2026-12-21)
 - Antes: cada archivo de la carpeta creaba y liberaba su propio ExoPlayer y su MediaSession. Al terminar no pasaba al siguiente, y el idioma, los subtítulos desactivados, la velocidad y el formato se reiniciaban en cada archivo.
 - Ahora: un solo ExoPlayer con la lista de la carpeta (local, SAF y SMB), con avance automático y precarga de 5 s del siguiente archivo. La posición de cada archivo se guarda en cada cambio y por encima del 95 % se guarda como visto. El idioma elegido pasa a los siguientes archivos. El modo *scrubbing* se activa al mantener pulsado avance o retroceso. Media3 1.11.2 conserva las muestras de pistas todavía no seleccionadas. En la ejecución 50831710119 el filtrado descartaba el único subtítulo MKV antes de elegirlo en local y SMB. Véanse [la implementación de la versión usada](https://github.com/androidx/media/blob/1.11.2/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/source/DefaultMediaSourceFactory.java) y [el cambio posterior de comportamiento](https://developer.android.com/jetpack/androidx/releases/media3).

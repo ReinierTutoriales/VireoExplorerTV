@@ -445,7 +445,16 @@ def cleanup_review(tv, output):
     tv.storage_access(True)
     candidate = "/sdcard/000-vireo-review.tmp"
     protected = "/sdcard/000-vireo-keep.txt"
-    tv.adb("shell", f"printf disposable > {candidate}; printf keep > {protected}")
+    aged = "/sdcard/000-vireo-aged.tmp"
+    tv.adb("shell", f"printf disposable > {candidate}; printf keep > {protected}; printf old > {aged}")
+    # API 24 toolbox touch rejects -t; the mtime check below then skips the deletion assertion.
+    tv.adb("shell", f"touch -t 202001010000 {aged} 2>/dev/null; true")
+    aged_mtime = tv.adb("shell", "stat", "-c", "%Y", aged).strip()
+    aged_dated = aged_mtime.isdigit() and int(aged_mtime) < time.time() - 2 * 86400
+    if not aged_dated:
+        print(f"touch -t unsupported here (mtime {aged_mtime!r}); one-tap deletion not asserted", flush=True)
+        # A fresh copy would stay as a second review candidate and change "Cleanup (1)".
+        tv.adb("shell", "rm", "-f", aged)
     tv.launch()
     tv.text("Internal", focused=True)
     tv.key("DPAD_LEFT")
@@ -454,6 +463,12 @@ def cleanup_review(tv, output):
     tv.screenshot(output / "applications-tab.png")
     tv.select("Cleanup", strict=True)
     tv.text("Cleanup", focused=True)
+    one_tap_ready = lambda: tv.find(lambda n: (n.get("text") or "").startswith("Temporary "),
+                                    "one-tap cleanup scan", timeout=90)
+    one_tap_ready()
+    tv.key("DPAD_DOWN")
+    tv.text("Clean all", focused=True)
+    tv.screenshot(output / "cleanup-one-tap.png")
     tv.key("DPAD_DOWN")
     tv.text("Scan storage & clean files", focused=True)
     tv.screenshot(output / "cleanup-scan.png")
@@ -467,9 +482,44 @@ def cleanup_review(tv, output):
     tv.screenshot(output / "media-duplicates.png")
     tv.key("BACK")
     tv.text("Cleanup", focused=True)
+    one_tap_ready()
     tv.key("DPAD_DOWN")
-    tv.text("Scan storage & clean files", focused=True)
+    tv.text("Clean all", focused=True)
     tv.key("DPAD_CENTER")
+    tv.text("Clean all junk?")
+    tv.text("Cancel", focused=True)
+    tv.key("DPAD_RIGHT")
+    tv.text("Clean", focused=True)
+    tv.key("DPAD_CENTER")
+    deadline = time.monotonic() + 45
+    while aged_dated and time.monotonic() < deadline:
+        if Path(aged).name not in tv.adb("shell", "ls", "-1a", "/sdcard").splitlines():
+            break
+        time.sleep(0.5)
+    else:
+        if aged_dated:
+            raise AssertionError("One-tap cleanup kept a temporary file untouched for years")
+    # API 30+ shows Android's own cache confirmation, which ignores Back; decline it without clearing other apps.
+    declined = False
+    deadline = time.monotonic() + 40
+    while True:
+        labels = tv.labels()
+        if "Clean all" in labels and any(label.startswith("Freed ") for label in labels):
+            break
+        if not declined and any(label.startswith("Clear temporary app files") for label in labels):
+            negative = next(label for label in ("DENY", "Deny", "Cancel", "CANCEL") if label in labels)
+            tv.select(negative)
+            declined = True
+            print(f"System cache confirmation declined with {negative!r}", flush=True)
+        if time.monotonic() > deadline:
+            raise AssertionError(f"One-tap cleanup did not report a result: {labels}")
+        time.sleep(1)
+    if tv.adb("shell", "cat", candidate).strip() != "disposable":
+        raise AssertionError("One-tap cleanup removed a temporary file modified today")
+    if tv.adb("shell", "cat", protected).strip() != "keep":
+        raise AssertionError("One-tap cleanup modified an ordinary file")
+    print("PASS one-tap cleanup removes only aged junk", flush=True)
+    tv.select("Scan storage & clean files")
     def select_candidate():
         tv.text(Path(candidate).name)
         tv.select("Cleanup (1)", strict=True)
