@@ -27,3 +27,11 @@ The TV design component index (https://developer.android.com/design/ui/tv/guides
 ## Frame-rate matching (2026-12-18)
 Media3 1.11.1 owns seamless frame pacing and playback speed. At normal speed on API 31+, a film of at least ten minutes can also request a non-seamless switch when the user chose Always. The player checks the current mode, seamless alternatives and same-resolution modes. It temporarily disables renderer votes and waits for the playback thread before requesting a mode. It restores Media3 on exit. It registers the listener before voting, ignores unrelated changes and adds two seconds only after a matching mode. Physical HDMI timing remains unverified.
 https://developer.android.com/media/optimize/performance/frame-rate
+
+## Folder playlist in one player (2026-12-21)
+Benchmark (behaviour only): Kodi, VLC, Plex and Just Player keep one playback session per folder or queue. They move to the next file on their own, keep the chosen audio and subtitle language for the next episodes and treat a nearly finished file as watched. Media3 supports this natively with one `ExoPlayer` holding a `MediaItem` list. Sources: https://developer.android.com/media/media3/exoplayer/playlists , https://developer.android.com/jetpack/androidx/releases/media3 .
+- One `ExoPlayer` and one `MediaSession` per opened folder (local, SAF and SMB). This replaces one player and session per file. Decoders stay alive between files and playback continues to the next file. `PreloadConfiguration` (5 s) buffers the start of the next file. The session exposes next/previous to the system.
+- Each item carries its own matched sidecar subtitles. Resume positions are saved per file on every change, and positions past 95 % are saved as watched (start from the beginning).
+- Choosing an audio or subtitle track also sets the preferred language. The override covers that file and the language carries over to the next ones. "Subtitles off", speed and aspect mode also carry over.
+- Holding seek keys turns on `ExoPlayer.setScrubbingModeEnabled` until the key is released. `DefaultMediaSourceFactory.setLoadOnlySelectedTracks(true)` (the default from 1.12) avoids buffering unselected tracks.
+- `media3-ui-compose` is still unstable and its subtitles arrive in 1.12, so `PlayerView`/`SubtitleView` remain.

@@ -447,3 +447,9 @@ Pruebas: `ExplorerOperationsTest` (orden por fecha, foco tras borrar y porcentaj
 - Formas: radios alineados con los tokens oficiales (medium 12 dp para tarjetas y paneles, small 8 dp para elementos de lista, miniaturas y campos); se eliminan los radios sueltos de 14, 16 y 20 dp.
 - Sin declaraciones ni recursos sin uso detectados en producción tras el cambio.
 - Pendiente: capturas 720p/1080p y validación en TV física del foco y la legibilidad.
+
+## Reproductor: una sesión por carpeta (2026-12-21)
+- Antes: cada archivo de la carpeta creaba y liberaba su propio ExoPlayer y su MediaSession. Al terminar no pasaba al siguiente, y el idioma, los subtítulos desactivados, la velocidad y el formato se reiniciaban en cada archivo.
+- Ahora: un solo ExoPlayer con la lista de la carpeta (local, SAF y SMB), con avance automático y precarga de 5 s del siguiente archivo. La posición de cada archivo se guarda en cada cambio y por encima del 95 % se guarda como visto. El idioma elegido pasa a los siguientes archivos. El modo *scrubbing* se activa al mantener pulsado avance o retroceso. Se aplica `setLoadOnlySelectedTracks`. Media3 1.11.2.
+- SMB: la fuente SMB ya autorizaba todos los archivos reproducibles y subtítulos de la carpeta; no cambia.
+- Pruebas: `ResumePositionTest`; ensayo en emulador «playlist next» con la tecla Siguiente, en local y en SMB. Pendiente en TV física: transición de un episodio al siguiente sin cortes, cambio de frecuencia de pantalla entre archivos y la fluidez del *scrubbing* en 4K.
