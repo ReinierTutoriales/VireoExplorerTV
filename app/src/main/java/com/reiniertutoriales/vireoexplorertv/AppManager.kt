@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -50,6 +51,7 @@ private data class InstalledApp(val name: String, val pkg: String, val system: B
 
 @Composable
 internal fun AppManager(
+    storage: Storage,
     onNavigate: (ExplorerPage) -> Unit,
     onClose: () -> Unit,
     onAnalyze: (Uri) -> Unit,
@@ -63,10 +65,12 @@ internal fun AppManager(
     var notice by remember { mutableStateOf<String?>(null) }
     var capacity by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     var ownCacheBytes by remember { mutableLongStateOf(0L) }
-    var cleaningOwnCache by remember { mutableStateOf(false) }
-    var confirmCacheCleanup by remember { mutableStateOf(false) }
+    var quickPlan by remember { mutableStateOf<QuickCleanPlan?>(null) }
+    var quickCleaning by remember { mutableStateOf(false) }
+    var confirmQuickClean by remember { mutableStateOf(false) }
+    var quickRevision by remember { mutableIntStateOf(0) }
+    var quickPlanKey by remember { mutableStateOf<List<Any?>?>(null) }
     var mediaDuplicatesOpen by rememberSaveable { mutableStateOf(false) }
-    var releasingSystemCache by remember { mutableStateOf(false) }
     var applicationsPage by rememberSaveable { mutableStateOf(true) }
     var chosenApp by remember { mutableStateOf<InstalledApp?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -85,6 +89,7 @@ internal fun AppManager(
     val directInternalUri = remember(directInternalDir) {
         directInternalDir?.let { Uri.fromFile(it) }
     }
+    val directWritable = remember(revision) { hasDirectStorageWriteAccess(context) }
     val safRoots = remember(revision) {
         context.contentResolver.persistedUriPermissions.filter { it.isReadPermission }.map { it.uri }
     }
@@ -101,6 +106,9 @@ internal fun AppManager(
     BackHandler(onBack = onClose)
     // The selected tab stays composed even when the first app is off screen.
     val primaryFocus = remember { FocusRequester() }
+    // D-pad down from the Cleanup tab lands on the primary action, not on whatever button sits below the tab.
+    val quickCleanFocus = remember { FocusRequester() }
+    var quickCleanAttached by remember { mutableStateOf(false) }
     LaunchedEffect(applicationsPage) { primaryFocus.requestFocus() }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -146,6 +154,48 @@ internal fun AppManager(
         }
     }
 
+    // One-tap cleanup reuses the storage analysis and its deletion review for shared storage.
+    // The result is kept until a cleanup or an access change, not recomputed on every resume.
+    val quickKey = listOf(quickRevision, directInternalUri, directWritable)
+    LaunchedEffect(applicationsPage, quickKey) {
+        if (applicationsPage || (quickPlan != null && quickPlanKey == quickKey)) return@LaunchedEffect
+        quickPlan = null
+        val root = directInternalUri
+        val plan = if (root == null || !directWritable) QuickCleanPlan.EMPTY else try {
+            val scanned = storage.scan(root)
+            withContext(Dispatchers.IO) {
+                quickCleanPlan(
+                    scanned,
+                    System.currentTimeMillis(),
+                    deletable = { entry ->
+                        entry.cleanupStamp != null &&
+                            (if (entry.directory) entry.uri.scheme == "file" else entry.size >= 0) &&
+                            entry.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0 &&
+                            entry.hasDeletionReview(Build.VERSION.SDK_INT)
+                    },
+                    obsoleteApk = { entry ->
+                        val path = entry.uri.path
+                        entry.uri.scheme == "file" && path != null && try {
+                            installedVersionOf(context, path)?.let { (archive, installed) ->
+                                isObsoleteInstaller(archive, installed)
+                            } == true
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            QuickCleanPlan.EMPTY
+        }
+        quickPlan = plan
+        quickPlanKey = quickKey
+    }
+
     val sortLabels = listOf(
         stringResource(R.string.cleaner_sort_name),
         stringResource(R.string.cleaner_sort_size),
@@ -164,7 +214,6 @@ internal fun AppManager(
     }
     val restingBorder = Border(BorderStroke(1.dp, colors.borderVariant), shape = VireoCardShape)
     val focusBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
-    val cacheCleanupFailed = stringResource(R.string.cleaner_cache_failed)
     fun manageStorage() {
         if (Build.VERSION.SDK_INT >= 25) {
             try {
@@ -180,40 +229,71 @@ internal fun AppManager(
     }
 
     val externalCacheLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        releasingSystemCache = false
-        notice = resources.getString(cacheResultMessage(result.resultCode))
+        notice = listOfNotNull(notice, resources.getString(cacheResultMessage(result.resultCode))).joinToString(" · ")
         revision++
     }
     val canClear = remember(revision) { canClearExternalAppCaches() }
-    if (confirmCacheCleanup) {
-        TvConfirmDialog(
-            title = stringResource(R.string.cleaner_own_cache_title),
-            message = stringResource(R.string.cleaner_confirm_cache),
-            confirmLabel = stringResource(R.string.cleaner_own_cache_clean),
-            onConfirm = {
-                cleaningOwnCache = true
-                scope.launch {
+
+    fun runQuickClean(plan: QuickCleanPlan) {
+        quickCleaning = true
+        notice = null
+        error = null
+        scope.launch {
+            var freed = 0L
+            var failed = 0
+            try {
+                for (entry in plan.entries) {
                     try {
-                        val outcome = cleanOwnInactiveCache(context)
-                        revision++
-                        val deletedSize = Formatter.formatFileSize(context, outcome.logicalBytes)
-                        notice = if (outcome.failures == 0) resources.getString(R.string.cleaner_own_cache_freed, deletedSize)
-                        else resources.getQuantityString(
-                            R.plurals.cleaner_own_cache_partial, outcome.failures, deletedSize, outcome.failures
-                        )
+                        storage.cleanCandidate(entry)
+                        if (!entry.directory) freed += entry.size.coerceAtLeast(0L)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        notice = cacheCleanupFailed
-                    } finally {
-                        cleaningOwnCache = false
+                        failed++
                     }
                 }
-            },
-            onDismiss = { confirmCacheCleanup = false }
-        )
+                try {
+                    val own = cleanOwnInactiveCache(context)
+                    freed += own.logicalBytes
+                    failed += own.failures
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failed++
+                }
+                val freedSize = Formatter.formatFileSize(context, freed)
+                notice = if (failed == 0) resources.getString(R.string.quick_clean_done, freedSize)
+                else resources.getQuantityString(R.plurals.quick_clean_partial, failed, freedSize, failed)
+            } finally {
+                quickCleaning = false
+                quickRevision++
+                revision++
+            }
+            // Other apps' caches can only be cleared by Android itself, after the user's consent (API 30+).
+            if (Build.VERSION.SDK_INT >= 30 && canClearExternalAppCaches()) {
+                try {
+                    externalCacheLauncher.launch(Intent(android.os.storage.StorageManager.ACTION_CLEAR_APP_CACHE))
+                } catch (_: Exception) {
+                    // The TV build has no handler; the notice already reports what was freed.
+                }
+            }
+        }
     }
 
+    val readyPlan = quickPlan
+    if (confirmQuickClean && readyPlan != null) {
+        TvConfirmDialog(
+            title = stringResource(R.string.quick_clean_confirm_title),
+            message = stringResource(
+                R.string.quick_clean_confirm,
+                readyPlan.entries.size,
+                Formatter.formatFileSize(context, readyPlan.bytes + ownCacheBytes)
+            ),
+            confirmLabel = stringResource(R.string.quick_clean_confirm_action),
+            onConfirm = { runQuickClean(readyPlan) },
+            onDismiss = { confirmQuickClean = false }
+        )
+    }
 
     ExplorerNavigation(
         page = ExplorerPage.CLEANER,
@@ -267,7 +347,11 @@ internal fun AppManager(
                     Text(stringResource(R.string.manager_applications))
                 }
                 ExplorerOption(
-                    modifier = if (!applicationsPage) Modifier.focusRequester(primaryFocus) else Modifier,
+                    modifier = if (!applicationsPage) {
+                        Modifier.focusRequester(primaryFocus).focusProperties {
+                            if (quickCleanAttached) down = quickCleanFocus
+                        }
+                    } else Modifier,
                     selected = !applicationsPage,
                     onClick = { applicationsPage = false },
                     leadingIcon = { ExplorerIcon(R.drawable.symbol_cleaning_services) }
@@ -306,6 +390,11 @@ internal fun AppManager(
                         open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", app.pkg, null)))
                         chosenApp = null
                     },
+                    // The system package installer confirms removal; preinstalled apps keep it in settings.
+                    onUninstall = if (app.system || app.pkg == context.packageName) null else {{
+                        open(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", app.pkg, null)))
+                        chosenApp = null
+                    }},
                     onDismiss = { chosenApp = null }
                 )
             }
@@ -318,27 +407,22 @@ internal fun AppManager(
                 ) {
                     if (!applicationsPage) {
                         item {
-                            capacity?.let { (total, free) ->
-                                val used = (total - free).coerceAtLeast(0L)
-                                val fraction = if (total > 0L) (used.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
-                                Surface(
-                                    shape = VireoCardShape,
-                                    colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
-                                    border = restingBorder,
-                                    modifier = Modifier.fillMaxWidth()
+                            val plan = quickPlan
+                            val junkAccess = directInternalUri != null && directWritable
+                            Surface(
+                                shape = VireoCardShape,
+                                colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface),
+                                border = restingBorder,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    Modifier.fillMaxWidth().padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Column(
-                                        Modifier.fillMaxWidth().padding(20.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(stringResource(R.string.cleaner_internal_card_title), style = MaterialTheme.typography.titleMedium)
-                                            Text("${(fraction * 100).toInt()}%", style = MaterialTheme.typography.titleMedium, color = colors.primary)
-                                        }
+                                    Text(stringResource(R.string.quick_clean_title), style = MaterialTheme.typography.titleLarge)
+                                    capacity?.let { (total, free) ->
+                                        val used = (total - free).coerceAtLeast(0L)
+                                        val fraction = if (total > 0L) (used.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f) else 0f
                                         VireoProgressBar(progress = fraction)
                                         Text(
                                             stringResource(
@@ -350,6 +434,67 @@ internal fun AppManager(
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = colors.onSurfaceVariant
                                         )
+                                    }
+                                    val junkBytes = (plan?.bytes ?: 0L) + ownCacheBytes
+                                    Text(
+                                        when {
+                                            quickCleaning -> stringResource(R.string.quick_clean_running)
+                                            plan == null -> stringResource(R.string.quick_clean_scanning)
+                                            junkBytes > 0L || plan.entries.isNotEmpty() ->
+                                                stringResource(R.string.quick_clean_found, Formatter.formatFileSize(context, junkBytes))
+                                            else -> stringResource(R.string.quick_clean_nothing)
+                                        },
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = colors.primary
+                                    )
+                                    if (plan != null) {
+                                        Text(
+                                            stringResource(
+                                                R.string.quick_clean_breakdown,
+                                                plan.counts[QuickJunkKind.TEMPORARY] ?: 0,
+                                                plan.counts[QuickJunkKind.LOG] ?: 0,
+                                                plan.counts[QuickJunkKind.TRASH] ?: 0,
+                                                plan.counts[QuickJunkKind.THUMBNAILS] ?: 0,
+                                                plan.counts[QuickJunkKind.OBSOLETE_APK] ?: 0,
+                                                plan.counts[QuickJunkKind.EMPTY_FOLDER] ?: 0,
+                                                Formatter.formatFileSize(context, ownCacheBytes)
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = colors.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        when {
+                                            !junkAccess -> stringResource(R.string.quick_clean_needs_access)
+                                            canClear -> stringResource(R.string.quick_clean_system_cache)
+                                            else -> stringResource(R.string.quick_clean_system_settings)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        // Stays focusable while the scan runs so D-pad order does not shift.
+                                        DisposableEffect(Unit) {
+                                            quickCleanAttached = true
+                                            onDispose { quickCleanAttached = false }
+                                        }
+                                        VireoButton(
+                                            text = stringResource(R.string.quick_clean_action),
+                                            modifier = Modifier.focusRequester(quickCleanFocus),
+                                            icon = R.drawable.symbol_cleaning_services,
+                                            onClick = { if (quickPlan != null && !quickCleaning) confirmQuickClean = true }
+                                        )
+                                        if (!junkAccess) {
+                                            VireoOutlinedButton(
+                                                text = stringResource(R.string.quick_clean_allow),
+                                                onClick = onRequestStorageAccess
+                                            )
+                                        } else if (!canClear) {
+                                            VireoOutlinedButton(
+                                                text = stringResource(R.string.cleaner_system_manage),
+                                                onClick = { manageStorage() }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -398,80 +543,6 @@ internal fun AppManager(
                                 supportingContent = {
                                     Text(stringResource(R.string.media_duplicates_subtitle), color = vireoMutedContent())
                                 },
-                                shape = ListItemDefaults.shape(VireoCardShape),
-                                colors = ListItemDefaults.colors(
-                                    containerColor = colors.surface,
-                                    contentColor = colors.onSurface,
-                                ),
-                                border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
-                            )
-                        }
-
-                        item {
-                            ListItem(
-                                selected = false,
-                                enabled = !releasingSystemCache,
-                                onClick = {
-                                    notice = null
-                                    if (Build.VERSION.SDK_INT >= 30 && canClearExternalAppCaches()) {
-                                        try {
-                                            releasingSystemCache = true
-                                            externalCacheLauncher.launch(Intent(android.os.storage.StorageManager.ACTION_CLEAR_APP_CACHE))
-                                        } catch (_: Exception) {
-                                            releasingSystemCache = false
-                                            manageStorage()
-                                        }
-                                    } else manageStorage()
-                                },
-                                leadingContent = {
-                                    Box(Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
-                                        ExplorerIcon(R.drawable.symbol_cleaning_services)
-                                    }
-                                },
-                                headlineContent = { Text(stringResource(R.string.cleaner_system_cache_title)) },
-                                supportingContent = {
-                                    Text(
-                                        when {
-                                            releasingSystemCache -> stringResource(R.string.cleaner_system_cache_running)
-                                            canClear -> stringResource(R.string.cleaner_system_cache_subtitle)
-                                            else -> stringResource(R.string.cleaner_system_cache_settings)
-                                        },
-                                        color = vireoMutedContent()
-                                    )
-                                },
-                                trailingContent = {
-                                    Text(stringResource(if (canClear) R.string.cleaner_own_cache_clean else R.string.cleaner_system_manage),
-                                        color = vireoAccentContent(), style = MaterialTheme.typography.labelLarge)
-                                },
-                                shape = ListItemDefaults.shape(VireoCardShape),
-                                colors = ListItemDefaults.colors(
-                                    containerColor = colors.surface,
-                                    contentColor = colors.onSurface,
-                                ),
-                                border = ListItemDefaults.border(border = restingBorder, focusedBorder = focusBorder)
-                            )
-                        }
-
-                        item {
-                            ListItem(
-                                selected = false,
-                                enabled = !cleaningOwnCache && ownCacheBytes > 0L,
-                                onClick = { confirmCacheCleanup = true },
-                                leadingContent = {
-                                    Box(Modifier.size(44.dp).background(colors.surfaceVariant, VireoPillShape), contentAlignment = Alignment.Center) {
-                                        ExplorerIcon(R.drawable.symbol_cleaning_services)
-                                    }
-                                },
-                                headlineContent = { Text(stringResource(R.string.cleaner_own_cache_title)) },
-                                supportingContent = {
-                                    Text(
-                                        stringResource(R.string.cleaner_own_cache_subtitle, Formatter.formatFileSize(context, ownCacheBytes)),
-                                        color = vireoMutedContent()
-                                    )
-                                },
-                                trailingContent = if (ownCacheBytes > 0L) {{
-                                    Text(stringResource(R.string.cleaner_own_cache_clean), color = vireoAccentContent(), style = MaterialTheme.typography.labelLarge)
-                                }} else null,
                                 shape = ListItemDefaults.shape(VireoCardShape),
                                 colors = ListItemDefaults.colors(
                                     containerColor = colors.surface,

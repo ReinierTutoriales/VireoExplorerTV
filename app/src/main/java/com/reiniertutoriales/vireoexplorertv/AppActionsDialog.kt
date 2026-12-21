@@ -46,6 +46,7 @@ internal fun AppActionsDialog(
     packageName: String,
     onOpen: () -> Unit,
     onSettings: () -> Unit,
+    onUninstall: (() -> Unit)?,
     onDismiss: () -> Unit
 ) {
     val focus = remember { FocusRequester() }
@@ -71,6 +72,9 @@ internal fun AppActionsDialog(
                     Text(stringResource(R.string.manager_open))
                 }
                 OutlinedButton(onClick = onSettings) { Text(stringResource(R.string.manager_settings)) }
+                if (onUninstall != null) {
+                    OutlinedButton(onClick = onUninstall) { Text(stringResource(R.string.manager_uninstall)) }
+                }
                 OutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.explorer_back)) }
             }
         }
