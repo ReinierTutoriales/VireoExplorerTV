@@ -447,3 +447,11 @@ Pruebas: `ExplorerOperationsTest` (orden por fecha, foco tras borrar y porcentaj
 - Formas: radios alineados con los tokens oficiales (medium 12 dp para tarjetas y paneles, small 8 dp para elementos de lista, miniaturas y campos); se eliminan los radios sueltos de 14, 16 y 20 dp.
 - Sin declaraciones ni recursos sin uso detectados en producción tras el cambio.
 - Pendiente: capturas 720p/1080p y validación en TV física del foco y la legibilidad.
+
+## Rendimiento de arranque y navegación: Baseline Profiles generados (2026-12-21)
+- Auditoría de la interfaz: la rejilla y la lista de archivos ya usan `key` y `contentType` estables, miniaturas cancelables con `loadThumbnail` en IO y recolección ligada al ciclo de vida. La carencia medible era el perfil AOT: `app/src/main/baseline-prof.txt` tenía 12 reglas escritas a mano con comodines, sin cubrir los recorridos reales ni generar un perfil de arranque.
+- Se adopta el flujo oficial: módulo `:baselineprofile` (`com.android.test`, plugin `androidx.baselineprofile` 1.5.0, Macrobenchmark y UiAutomator). `BaselineProfileGenerator` recorre arranque, carpeta interna con desplazamiento, red local y limpiador. Genera el Baseline Profile y el Startup Profile (`includeInStartupProfile`). `dexLayoutOptimization` coloca las clases de arranque en el DEX primario.
+- `StartupBenchmark` mide el arranque en frío (`StartupTimingMetric`, 10 iteraciones) y los fotogramas del recorrido (`FrameTimingMetric`, 5 iteraciones), sin compilación AOT frente a con el perfil.
+- CI: nuevo trabajo `baseline-profile` en el emulador Google TV API 36 (`tests/run_baseline_profile.sh`). Imprime el perfil generado y las métricas en el registro. Los tiempos de emulador son orientativos; la referencia es un dispositivo físico.
+- Pendiente: incorporar el perfil generado en `app/src/release/generated/baselineProfiles/` y retirar el archivo manual. Hasta entonces no hay mejora medida que reclamar.
+- Dependencias: Kotlin 2.5.0 y Media3 1.11.2 (ver UPSTREAM_VERIFICATION.md). Verificado localmente: `assembleDebug`, `testDebugUnitTest`, `lintDebug`, `assembleRelease`, `:tv-test:assembleDebug` y `:baselineprofile:assembleBenchmarkRelease`.
