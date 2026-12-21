@@ -575,7 +575,21 @@ def media_playback(tv, label, output):
         raise AssertionError("Audio seek did not advance by approximately ten seconds")
     tv.key("MEDIA_PLAY_PAUSE")
     tv.desc("Pause")
-    tv.key("BACK")
+    # One player serves the folder: the remote's Next key moves to the following file in place.
+    position_label = lambda: tv.find(lambda n: re.fullmatch(r"\d+ of \d+", n.get("text") or "") is not None,
+                                     "playlist position").get("text")
+    first = position_label()
+    tv.key("MEDIA_NEXT")
+    deadline = time.monotonic() + 15
+    while position_label() == first:
+        if time.monotonic() > deadline:
+            raise AssertionError(f"Next did not leave playlist position {first}")
+        time.sleep(0.5)
+    print(f"PASS {label} playlist next from {first}", flush=True)
+    for _ in range(3):
+        tv.key("BACK")
+        if "vireo-playback.wav" in tv.labels():
+            break
     tv.text("vireo-playback.wav")
     print(f"PASS {label} audio playback, pause, seek, resume and exit", flush=True)
 
