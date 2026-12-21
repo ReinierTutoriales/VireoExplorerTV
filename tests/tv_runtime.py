@@ -447,7 +447,8 @@ def cleanup_review(tv, output):
     protected = "/sdcard/000-vireo-keep.txt"
     aged = "/sdcard/000-vireo-aged.tmp"
     tv.adb("shell", f"printf disposable > {candidate}; printf keep > {protected}; printf old > {aged}")
-    tv.adb("shell", "touch", "-t", "202001010000", aged)
+    # API 24 toolbox touch rejects -t; the mtime check below then skips the deletion assertion.
+    tv.adb("shell", f"touch -t 202001010000 {aged} 2>/dev/null; true")
     aged_mtime = tv.adb("shell", "stat", "-c", "%Y", aged).strip()
     aged_dated = aged_mtime.isdigit() and int(aged_mtime) < time.time() - 2 * 86400
     if not aged_dated:
@@ -496,16 +497,18 @@ def cleanup_review(tv, output):
     else:
         if aged_dated:
             raise AssertionError("One-tap cleanup kept a temporary file untouched for years")
-    # API 30+ may show Android's own cache confirmation; leave it without clearing other apps.
-    backs = 0
+    # API 30+ shows Android's own cache confirmation, which ignores Back; decline it without clearing other apps.
+    declined = False
     deadline = time.monotonic() + 40
     while True:
         labels = tv.labels()
         if "Clean all" in labels and any(label.startswith("Freed ") for label in labels):
             break
-        if "Clean all" not in labels and backs < 3:
-            backs += 1
-            tv.key("BACK")
+        if not declined and any(label.startswith("Clear temporary app files") for label in labels):
+            negative = next(label for label in ("DENY", "Deny", "Cancel", "CANCEL") if label in labels)
+            tv.select(negative)
+            declined = True
+            print(f"System cache confirmation declined with {negative!r}", flush=True)
         if time.monotonic() > deadline:
             raise AssertionError(f"One-tap cleanup did not report a result: {labels}")
         time.sleep(1)
