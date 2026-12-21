@@ -361,6 +361,8 @@ internal fun MediaViewer(
             saveBoundedResumePosition(prefs, it.uri.toString(), resumePositionToSave(p.currentPosition, p.duration))
         }
         p.seekTo(index, prefs.getLong(playlist[index].uri.toString(), 0L).coerceAtLeast(0L))
+        // A playback error leaves the player idle; seeking alone would not load the next file.
+        if (p.playbackState == Player.STATE_IDLE) p.prepare()
         controlsVisible = true
         interaction++
     }
