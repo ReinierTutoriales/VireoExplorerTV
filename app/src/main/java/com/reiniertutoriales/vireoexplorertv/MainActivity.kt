@@ -1521,8 +1521,9 @@ class MainActivity : ComponentActivity() {
                 else -> stringResource(R.string.explorer_confirm_delete_empty_folder)
             }
             val message = if (nonEmptyDir) {
-                stringResource(
-                    R.string.explorer_confirm_delete_folder_recursive_msg,
+                pluralStringResource(
+                    R.plurals.explorer_confirm_delete_folder_recursive_msg,
+                    tree.files + tree.folders,
                     deleting.name,
                     tree.files + tree.folders,
                     Formatter.formatFileSize(this@MainActivity, tree.totalBytes)
@@ -1547,7 +1548,7 @@ class MainActivity : ComponentActivity() {
         val batchDeleting = confirmBatchDeleteDialog
         if (batchDeleting != null && batchDeleting.isNotEmpty()) {
             TvConfirmDialog(
-                title = stringResource(R.string.explorer_confirm_delete_batch, batchDeleting.size),
+                title = pluralStringResource(R.plurals.explorer_confirm_delete_batch, batchDeleting.size, batchDeleting.size),
                 message = stringResource(R.string.explorer_confirm_delete_batch_msg),
                 confirmLabel = stringResource(R.string.explorer_action_delete),
                 onConfirm = {
@@ -2064,7 +2065,7 @@ class MainActivity : ComponentActivity() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            stringResource(R.string.explorer_selected_count, batch.size),
+                            pluralStringResource(R.plurals.explorer_selected_count, batch.size, batch.size),
                             color = colors.primary,
                             style = MaterialTheme.typography.titleSmall
                         )

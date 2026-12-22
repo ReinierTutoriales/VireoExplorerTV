@@ -68,7 +68,10 @@
     <string name="explorer_invalid_name">Invalid name</string>
     <string name="explorer_select_multiple">Multi-select</string>
     <string name="explorer_cancel_selection">Done</string>
-    <string name="explorer_selected_count">%1$d selected</string>
+    <plurals name="explorer_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
     <string name="explorer_select_all_visible">Select all (%1$d)</string>
     <string name="explorer_analyze_folder">Analyze</string>
     <string name="explorer_empty_folder">This folder is empty.</string>
@@ -94,8 +97,14 @@
     <string name="explorer_confirm_delete_file">Delete file?</string>
     <string name="explorer_confirm_delete_empty_folder">Delete empty folder?</string>
     <string name="explorer_confirm_delete_folder_recursive">Delete folder and contents?</string>
-    <string name="explorer_confirm_delete_folder_recursive_msg">%1$s contains %2$d items (%3$s). Everything inside will be permanently deleted.</string>
-    <string name="explorer_confirm_delete_batch">Delete %1$d selected items?</string>
+    <plurals name="explorer_confirm_delete_folder_recursive_msg">
+        <item quantity="one">%1$s contains %2$d item (%3$s). Everything inside will be permanently deleted.</item>
+        <item quantity="other">%1$s contains %2$d items (%3$s). Everything inside will be permanently deleted.</item>
+    </plurals>
+    <plurals name="explorer_confirm_delete_batch">
+        <item quantity="one">Delete %1$d selected item?</item>
+        <item quantity="other">Delete %1$d selected items?</item>
+    </plurals>
     <string name="explorer_confirm_delete_batch_msg">Selected files and folders will be permanently removed.</string>
     <string name="explorer_confirm_create_zip">Create ZIP?</string>
     <string name="explorer_confirm_create_Action">Create</string>
@@ -117,7 +126,10 @@
     <string name="properties_sha256_calc">Calculate SHA-256</string>
     <string name="properties_sha256_value">SHA-256: %1$s</string>
     <string name="zip_browser_title">ZIP contents: %1$s</string>
-    <string name="zip_browser_summary">%1$d entries · %2$s uncompressed</string>
+    <plurals name="zip_browser_summary">
+        <item quantity="one">%1$d entry · %2$s uncompressed</item>
+        <item quantity="other">%1$d entries · %2$s uncompressed</item>
+    </plurals>
     <string name="text_viewer_lines">Line numbers</string>
     <string name="text_viewer_truncated">Showing first 256 KB of file</string>
     <string name="cleaner_title">Cleaner &amp; storage</string>
@@ -140,9 +152,15 @@
     <string name="analysis_tab_duplicates">Duplicates (%1$d)</string>
     <string name="analysis_tab_candidates">Cleanup (%1$d)</string>
     <string name="analysis_scanning">Scanning storage…</string>
-    <string name="analysis_summary">%1$d files scanned · %2$s total</string>
+    <plurals name="analysis_summary">
+        <item quantity="one">%1$d file scanned · %2$s total</item>
+        <item quantity="other">%1$d files scanned · %2$s total</item>
+    </plurals>
     <string name="analysis_delete_selected">Delete selected (%1$d)</string>
-    <string name="analysis_confirm_selected">%1$d selected items will be permanently removed (%2$s).</string>
+    <plurals name="analysis_confirm_selected">
+        <item quantity="one">%1$d selected item will be permanently removed (%2$s).</item>
+        <item quantity="other">%1$d selected items will be permanently removed (%2$s).</item>
+    </plurals>
     <string name="analysis_confirm_selected_title">Delete selected items?</string>
     <string name="analysis_confirm_duplicate_title">Delete duplicate copy?</string>
     <string name="analysis_confirm_duplicate_msg">Delete %1$s and keep %2$s?</string>
@@ -225,7 +243,10 @@
     <string name="explorer_add_folder">Add folder</string>
     <string name="explorer_search_choose_folder">Choose an authorized folder to filter its contents.</string>
     <string name="explorer_search_locations">Locations: %1$s</string>
-    <string name="explorer_search_page">Page %1$d · %2$d results</string>
+    <plurals name="explorer_search_page">
+        <item quantity="one">Page %1$d · %2$d result</item>
+        <item quantity="other">Page %1$d · %2$d results</item>
+    </plurals>
     <string name="explorer_search_next">Next results</string>
     <string name="explorer_search_limited">Some folders exceeded the search limits.</string>
     <string name="explorer_search_unavailable">Unable to search this storage location.</string>
@@ -352,9 +373,15 @@
     <string name="media_duplicates_allow">Allow access to media</string>
     <string name="media_duplicates_scanning">Comparing contents… %1$d%%</string>
     <string name="media_duplicates_none">No duplicates found in accessible media.</string>
-    <string name="media_duplicates_summary">%1$d groups · %2$s can be freed</string>
+    <plurals name="media_duplicates_summary">
+        <item quantity="one">%1$d group · %2$s can be freed</item>
+        <item quantity="other">%1$d groups · %2$s can be freed</item>
+    </plurals>
     <string name="media_duplicates_delete">Delete copies (%1$d)</string>
-    <string name="media_duplicates_confirm">Delete %1$d selected copies (%2$s)? Unmarked files will be kept.</string>
+    <plurals name="media_duplicates_confirm">
+        <item quantity="one">Delete %1$d selected copy (%2$s)? Unmarked files will be kept.</item>
+        <item quantity="other">Delete %1$d selected copies (%2$s)? Unmarked files will be kept.</item>
+    </plurals>
     <string name="media_duplicates_deleted">Verified deletions · file size %1$s</string>
     <string name="media_duplicates_failed">Could not complete the duplicate review.</string>
     <string name="media_duplicates_marked">Delete</string>
@@ -399,7 +426,10 @@
     <string name="explorer_archive_cancelled">Archive operation cancelled; partial output may remain</string>
     <string name="explorer_archive_failed">Archive operation failed</string>
     <string name="explorer_transfer_failed">Transfer failed</string>
-    <string name="explorer_transfer_skipped">%1$d conflicting items skipped; originals preserved</string>
+    <plurals name="explorer_transfer_skipped">
+        <item quantity="one">%1$d conflicting item skipped; original preserved</item>
+        <item quantity="other">%1$d conflicting items skipped; originals preserved</item>
+    </plurals>
     <string name="explorer_move_folder_conflict">Native folder move cannot rename on conflict</string>
     <string name="player_subtitle_unsupported">Unsupported subtitle format</string>
     <string name="player_subtitle_unreadable">Cannot read subtitle</string>
@@ -461,7 +491,10 @@
     <string name="quick_clean_running">Cleaning…</string>
     <string name="quick_clean_allow">Allow access</string>
     <string name="quick_clean_confirm_title">Clean all junk?</string>
-    <string name="quick_clean_confirm">%1$d items (%2$s) will be permanently removed: temporary and log files, trashed files, thumbnail caches, Windows and Mac residue and empty folders untouched for at least a day, installers of apps already installed, plus the inactive app cache. Backups, partial downloads and installers of apps not installed are kept.</string>
+    <plurals name="quick_clean_confirm">
+        <item quantity="one">%1$d item (%2$s) will be permanently removed: temporary and log files, trashed files, thumbnail caches, Windows and Mac residue and empty folders untouched for at least a day, installers of apps already installed, plus the inactive app cache. Backups, partial downloads and installers of apps not installed are kept.</item>
+        <item quantity="other">%1$d items (%2$s) will be permanently removed: temporary and log files, trashed files, thumbnail caches, Windows and Mac residue and empty folders untouched for at least a day, installers of apps already installed, plus the inactive app cache. Backups, partial downloads and installers of apps not installed are kept.</item>
+    </plurals>
     <string name="quick_clean_confirm_action">Clean</string>
     <string name="quick_clean_done">Freed %1$s</string>
     <plurals name="quick_clean_partial">

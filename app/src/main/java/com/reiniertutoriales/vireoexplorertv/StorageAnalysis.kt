@@ -124,8 +124,9 @@ internal fun StorageAnalysis(
     if (confirmBatchDelete && targets.isNotEmpty()) {
         TvConfirmDialog(
             title = stringResource(R.string.analysis_confirm_selected_title),
-            message = stringResource(
-                R.string.analysis_confirm_selected,
+            message = pluralStringResource(
+                R.plurals.analysis_confirm_selected,
+                targets.size,
                 targets.size,
                 Formatter.formatFileSize(context, targets.sumOf { it.size.coerceAtLeast(0L) })
             ),
@@ -259,8 +260,9 @@ internal fun StorageAnalysis(
                     )
                     if (report != null) {
                         Text(
-                            stringResource(
-                                R.string.analysis_summary,
+                            pluralStringResource(
+                                R.plurals.analysis_summary,
+                                report.count,
                                 report.count,
                                 Formatter.formatFileSize(context, report.bytes)
                             ),

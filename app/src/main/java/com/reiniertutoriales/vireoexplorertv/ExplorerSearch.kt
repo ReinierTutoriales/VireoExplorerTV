@@ -113,7 +113,7 @@ internal fun ExplorerSearchHeader(search: ExplorerSearchState, enabled: Boolean)
         when {
             search.failed -> Text(stringResource(R.string.explorer_search_unavailable))
             search.loading -> Text(stringResource(R.string.explorer_reading_storage))
-            page != null -> Text(stringResource(R.string.explorer_search_page, search.pageNumber, page.hits.size))
+            page != null -> Text(pluralStringResource(R.plurals.explorer_search_page, page.hits.size, search.pageNumber, page.hits.size))
             else -> Text(stringResource(R.string.explorer_search_choose_folder))
         }
         if (page?.limited == true) {

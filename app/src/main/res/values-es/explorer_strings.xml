@@ -68,7 +68,11 @@
     <string name="explorer_invalid_name">Nombre no válido</string>
     <string name="explorer_select_multiple">Seleccionar</string>
     <string name="explorer_cancel_selection">Listo</string>
-    <string name="explorer_selected_count">%1$d seleccionados</string>
+    <plurals name="explorer_selected_count">
+        <item quantity="one">%1$d seleccionado</item>
+        <item quantity="many">%1$d seleccionados</item>
+        <item quantity="other">%1$d seleccionados</item>
+    </plurals>
     <string name="explorer_select_all_visible">Seleccionar todo (%1$d)</string>
     <string name="explorer_analyze_folder">Analizar</string>
     <string name="explorer_empty_folder">Esta carpeta está vacía.</string>
@@ -94,8 +98,16 @@
     <string name="explorer_confirm_delete_file">¿Eliminar archivo?</string>
     <string name="explorer_confirm_delete_empty_folder">¿Eliminar carpeta vacía?</string>
     <string name="explorer_confirm_delete_folder_recursive">¿Eliminar carpeta y su contenido?</string>
-    <string name="explorer_confirm_delete_folder_recursive_msg">%1$s contiene %2$d elementos (%3$s). Todo su contenido se eliminará permanentemente.</string>
-    <string name="explorer_confirm_delete_batch">¿Eliminar %1$d elementos seleccionados?</string>
+    <plurals name="explorer_confirm_delete_folder_recursive_msg">
+        <item quantity="one">%1$s contiene %2$d elemento (%3$s). Todo su contenido se eliminará permanentemente.</item>
+        <item quantity="many">%1$s contiene %2$d elementos (%3$s). Todo su contenido se eliminará permanentemente.</item>
+        <item quantity="other">%1$s contiene %2$d elementos (%3$s). Todo su contenido se eliminará permanentemente.</item>
+    </plurals>
+    <plurals name="explorer_confirm_delete_batch">
+        <item quantity="one">¿Eliminar %1$d elemento seleccionado?</item>
+        <item quantity="many">¿Eliminar %1$d elementos seleccionados?</item>
+        <item quantity="other">¿Eliminar %1$d elementos seleccionados?</item>
+    </plurals>
     <string name="explorer_confirm_delete_batch_msg">Los archivos y carpetas seleccionados se eliminarán permanentemente.</string>
     <string name="explorer_confirm_create_zip">¿Crear archivo ZIP?</string>
     <string name="explorer_confirm_create_Action">Crear</string>
@@ -117,7 +129,11 @@
     <string name="properties_sha256_calc">Calcular SHA-256</string>
     <string name="properties_sha256_value">SHA-256: %1$s</string>
     <string name="zip_browser_title">Contenido ZIP: %1$s</string>
-    <string name="zip_browser_summary">%1$d entradas · %2$s sin comprimir</string>
+    <plurals name="zip_browser_summary">
+        <item quantity="one">%1$d entrada · %2$s sin comprimir</item>
+        <item quantity="many">%1$d entradas · %2$s sin comprimir</item>
+        <item quantity="other">%1$d entradas · %2$s sin comprimir</item>
+    </plurals>
     <string name="text_viewer_lines">Números de línea</string>
     <string name="text_viewer_truncated">Mostrando los primeros 256 KB del archivo</string>
     <string name="cleaner_title">Limpiador y espacio</string>
@@ -140,9 +156,17 @@
     <string name="analysis_tab_duplicates">Duplicados (%1$d)</string>
     <string name="analysis_tab_candidates">Limpieza (%1$d)</string>
     <string name="analysis_scanning">Analizando archivos del almacenamiento…</string>
-    <string name="analysis_summary">%1$d archivos analizados · %2$s en total</string>
+    <plurals name="analysis_summary">
+        <item quantity="one">%1$d archivo analizado · %2$s en total</item>
+        <item quantity="many">%1$d archivos analizados · %2$s en total</item>
+        <item quantity="other">%1$d archivos analizados · %2$s en total</item>
+    </plurals>
     <string name="analysis_delete_selected">Eliminar seleccionados (%1$d)</string>
-    <string name="analysis_confirm_selected">Se eliminarán permanentemente %1$d elementos seleccionados (%2$s).</string>
+    <plurals name="analysis_confirm_selected">
+        <item quantity="one">Se eliminará permanentemente %1$d elemento seleccionado (%2$s).</item>
+        <item quantity="many">Se eliminarán permanentemente %1$d elementos seleccionados (%2$s).</item>
+        <item quantity="other">Se eliminarán permanentemente %1$d elementos seleccionados (%2$s).</item>
+    </plurals>
     <string name="analysis_confirm_selected_title">¿Eliminar elementos seleccionados?</string>
     <string name="analysis_confirm_duplicate_title">¿Eliminar copia duplicada?</string>
     <string name="analysis_confirm_duplicate_msg">¿Eliminar %1$s y conservar %2$s?</string>
@@ -228,7 +252,11 @@
     <string name="explorer_add_folder">Añadir carpeta</string>
     <string name="explorer_search_choose_folder">Elige una carpeta autorizada para buscar en su contenido.</string>
     <string name="explorer_search_locations">Ubicaciones: %1$s</string>
-    <string name="explorer_search_page">Página %1$d · %2$d resultados</string>
+    <plurals name="explorer_search_page">
+        <item quantity="one">Página %1$d · %2$d resultado</item>
+        <item quantity="many">Página %1$d · %2$d resultados</item>
+        <item quantity="other">Página %1$d · %2$d resultados</item>
+    </plurals>
     <string name="explorer_search_next">Siguientes resultados</string>
     <string name="explorer_search_limited">Algunas carpetas superaron los límites de búsqueda.</string>
     <string name="explorer_search_unavailable">No se pudo buscar en esta ubicación.</string>
@@ -326,10 +354,12 @@
     <string name="cleaner_cache_failed">No se pudo completar la limpieza de caché.</string>
     <plurals name="analysis_batch_failed">
         <item quantity="one">No se pudo eliminar %1$d elemento seleccionado</item>
+        <item quantity="many">No se pudieron eliminar %1$d elementos seleccionados</item>
         <item quantity="other">No se pudieron eliminar %1$d elementos seleccionados</item>
     </plurals>
     <plurals name="analysis_duplicate_skipped">
         <item quantity="one">%1$d archivo omitido por el límite de verificación.</item>
+        <item quantity="many">%1$d archivos omitidos por el límite de verificación.</item>
         <item quantity="other">%1$d archivos omitidos por el límite de verificación.</item>
     </plurals>
     <string name="analysis_duplicate_extend">Verificar duplicados grandes (hasta 1 GiB)</string>
@@ -356,9 +386,17 @@
     <string name="media_duplicates_allow">Permitir acceso a multimedia</string>
     <string name="media_duplicates_scanning">Comparando contenido… %1$d%%</string>
     <string name="media_duplicates_none">Sin duplicados en los archivos multimedia accesibles.</string>
-    <string name="media_duplicates_summary">%1$d grupos · se pueden liberar %2$s</string>
+    <plurals name="media_duplicates_summary">
+        <item quantity="one">%1$d grupo · se pueden liberar %2$s</item>
+        <item quantity="many">%1$d grupos · se pueden liberar %2$s</item>
+        <item quantity="other">%1$d grupos · se pueden liberar %2$s</item>
+    </plurals>
     <string name="media_duplicates_delete">Eliminar copias (%1$d)</string>
-    <string name="media_duplicates_confirm">¿Eliminar %1$d copias seleccionadas (%2$s)? Se conservarán los archivos sin marcar.</string>
+    <plurals name="media_duplicates_confirm">
+        <item quantity="one">¿Eliminar %1$d copia seleccionada (%2$s)? Se conservarán los archivos sin marcar.</item>
+        <item quantity="many">¿Eliminar %1$d copias seleccionadas (%2$s)? Se conservarán los archivos sin marcar.</item>
+        <item quantity="other">¿Eliminar %1$d copias seleccionadas (%2$s)? Se conservarán los archivos sin marcar.</item>
+    </plurals>
     <string name="media_duplicates_deleted">Eliminación verificada · tamaño de archivos %1$s</string>
     <string name="media_duplicates_failed">No se pudo completar la revisión de duplicados.</string>
     <string name="media_duplicates_marked">Eliminar</string>
@@ -403,7 +441,11 @@
     <string name="explorer_archive_cancelled">Operación de archivo comprimido cancelada; puede quedar salida parcial</string>
     <string name="explorer_archive_failed">Error en la operación de archivo comprimido</string>
     <string name="explorer_transfer_failed">La transferencia falló</string>
-    <string name="explorer_transfer_skipped">%1$d elementos en conflicto omitidos; se conservaron los originales</string>
+    <plurals name="explorer_transfer_skipped">
+        <item quantity="one">%1$d elemento en conflicto omitido; se conservó el original</item>
+        <item quantity="many">%1$d elementos en conflicto omitidos; se conservaron los originales</item>
+        <item quantity="other">%1$d elementos en conflicto omitidos; se conservaron los originales</item>
+    </plurals>
     <string name="explorer_move_folder_conflict">Mover carpetas de forma nativa no permite renombrar en caso de conflicto</string>
     <string name="player_subtitle_unsupported">Formato de subtítulo no compatible</string>
     <string name="player_subtitle_unreadable">No se puede leer el subtítulo</string>
@@ -465,11 +507,16 @@
     <string name="quick_clean_running">Limpiando…</string>
     <string name="quick_clean_allow">Permitir acceso</string>
     <string name="quick_clean_confirm_title">¿Limpiar toda la basura?</string>
-    <string name="quick_clean_confirm">Se eliminarán definitivamente %1$d elementos (%2$s): temporales, registros, papelera, cachés de miniaturas, restos de Windows y Mac y carpetas vacías sin cambios desde hace al menos un día, instaladores de apps ya instaladas y la caché inactiva de la app. Se conservan copias de seguridad, descargas a medias e instaladores de apps no instaladas.</string>
+    <plurals name="quick_clean_confirm">
+        <item quantity="one">Se eliminará definitivamente %1$d elemento (%2$s): temporales, registros, papelera, cachés de miniaturas, restos de Windows y Mac y carpetas vacías sin cambios desde hace al menos un día, instaladores de apps ya instaladas y la caché inactiva de la app. Se conservan copias de seguridad, descargas a medias e instaladores de apps no instaladas.</item>
+        <item quantity="many">Se eliminarán definitivamente %1$d elementos (%2$s): temporales, registros, papelera, cachés de miniaturas, restos de Windows y Mac y carpetas vacías sin cambios desde hace al menos un día, instaladores de apps ya instaladas y la caché inactiva de la app. Se conservan copias de seguridad, descargas a medias e instaladores de apps no instaladas.</item>
+        <item quantity="other">Se eliminarán definitivamente %1$d elementos (%2$s): temporales, registros, papelera, cachés de miniaturas, restos de Windows y Mac y carpetas vacías sin cambios desde hace al menos un día, instaladores de apps ya instaladas y la caché inactiva de la app. Se conservan copias de seguridad, descargas a medias e instaladores de apps no instaladas.</item>
+    </plurals>
     <string name="quick_clean_confirm_action">Limpiar</string>
     <string name="quick_clean_done">Liberados %1$s</string>
     <plurals name="quick_clean_partial">
         <item quantity="one">Liberados %1$s; no se pudo eliminar %2$d elemento.</item>
+        <item quantity="many">Liberados %1$s; no se pudieron eliminar %2$d elementos.</item>
         <item quantity="other">Liberados %1$s; no se pudieron eliminar %2$d elementos.</item>
     </plurals>
     <string name="manager_uninstall">Desinstalar</string>

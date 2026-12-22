@@ -13,6 +13,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -202,8 +203,9 @@ internal fun ZipBrowserDialog(
                 )
                 summary?.let { loaded ->
                     Text(
-                        stringResource(
-                            R.string.zip_browser_summary,
+                        pluralStringResource(
+                            R.plurals.zip_browser_summary,
+                            loaded.items.size,
                             loaded.items.size,
                             Formatter.formatFileSize(context, loaded.totalBytes)
                         ),

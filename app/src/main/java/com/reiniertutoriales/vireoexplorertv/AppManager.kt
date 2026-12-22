@@ -29,6 +29,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -284,8 +285,9 @@ internal fun AppManager(
     if (confirmQuickClean && readyPlan != null) {
         TvConfirmDialog(
             title = stringResource(R.string.quick_clean_confirm_title),
-            message = stringResource(
-                R.string.quick_clean_confirm,
+            message = pluralStringResource(
+                R.plurals.quick_clean_confirm,
+                readyPlan.entries.size,
                 readyPlan.entries.size,
                 Formatter.formatFileSize(context, readyPlan.bytes + ownCacheBytes)
             ),
