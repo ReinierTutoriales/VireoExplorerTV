@@ -27,4 +27,4 @@ License of smbj-rpc:
 
 Google Material Symbols Rounded (24 px), Copyright Google LLC, Apache License 2.0. The symbols in `app/src/main/res/drawable/symbol_*.xml` are Android VectorDrawable conversions of assets from https://github.com/google/material-design-icons/tree/10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7/symbols/web . License text retained in `LICENSE-MATERIAL-SYMBOLS.txt`.
 
-Google Sans Flex (weight 700), Copyright Google LLC, SIL Open Font License 1.1, https://github.com/google/fonts/tree/1179807583d55291a13604e30b6affd988d08bb4/ofl/googlesansflex . Only outlined lettering in `app/src/main/res/drawable/banner.xml` and `assets/brand/vireoexplorer-readme.svg`; no font file is distributed. The brand generator `scripts/build-brand-assets.py` is adapted from the owner's VireoFlux-TV repository.
+Google Sans Flex (weight 700), Copyright Google LLC, SIL Open Font License 1.1, https://github.com/google/fonts/tree/1179807583d55291a13604e30b6affd988d08bb4/ofl/googlesansflex . Only outlined lettering in `app/src/main/res/drawable/banner.xml` and `assets/brand/`; no font file is distributed.
