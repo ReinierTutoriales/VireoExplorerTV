@@ -3,7 +3,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#00FAFC" android:pathData="M22,54a32,32 0,1 1,64,0a32,32 0,1 1,-64,0z" />
+    <path android:fillColor="#80DCC0" android:pathData="M22,54a32,32 0,1 1,64,0a32,32 0,1 1,-64,0z" />
     <path android:fillColor="#000000" android:pathData="M26.96,54a27.04,27.04 0,1 1,54.08,0a27.04,27.04 0,1 1,-54.08,0z" />
-    <path android:fillColor="#00FAFC" android:pathData="M38.84,36.63L47.63,39.87L56.33,61.83L64.07,52.37L55.15,49.32L59.24,44.58L73.68,49.75L53.11,74.47z" />
+    <path android:fillColor="#80DCC0" android:pathData="M38.84,36.63L47.63,39.87L56.33,61.83L64.07,52.37L55.15,49.32L59.24,44.58L73.68,49.75L53.11,74.47z" />
 </vector>
