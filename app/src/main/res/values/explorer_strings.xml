@@ -182,6 +182,7 @@
     <string name="smb_discover_card_title">Scan local network</string>
     <string name="smb_discover_card_subtitle">Find Windows, NAS, Linux, Mac and router shares on this network</string>
     <string name="smb_discover_stop">Stop network scan</string>
+    <string name="smb_discover_progress">Searching… %1$d%%</string>
     <string name="smb_system_picker_title">Select network server (Android 17)</string>
     <string name="smb_system_picker_subtitle">Choose an SMB server via the system device picker without broad LAN permission</string>
     <string name="smb_lan_permission_denied">Local network permission is required on Android 17 to connect to LAN servers.</string>

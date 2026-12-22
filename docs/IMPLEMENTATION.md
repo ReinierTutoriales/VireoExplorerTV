@@ -410,6 +410,19 @@ Al elegir un archivo se pide confirmación para copiarlo a Descargas. La copia u
 
 Se probaron en JVM cuatro imágenes de 96 MiB creadas con FATtools 1.1.23 (MBR y GPT con FAT32 y exFAT). En cada una se recuperó un archivo de 198913 bytes con nombre Unicode en una subcarpeta. Se verificaron también 25 archivos de una imagen NTFS de 128 MiB creada con mkntfs y ntfscp. Los bytes se compararon con los originales. Estas herramientas de prueba no se distribuyen. Las pruebas unitarias incluyen corrupción de tablas, lecturas cortas, direcciones de 64 bits, cancelación y registros NTFS inválidos. Falta comprobar la solicitud de permiso, el mando y la conexión física en Android TV y Google TV.
 
+## Escáner SMB: límites corregidos (2026-12-22)
+
+- Los servidores aparecen en cuanto responden y la tarjeta muestra el porcentaje; antes la lista del escaneo salía entera al final.
+- Redes grandes: hasta la /20 propia (4093 direcciones), empezando por la /24 de la TV; antes, por encima de /22 solo se miraba la /24.
+- Los equipos de la /24 que no contestan en 450 ms tienen un segundo intento de 1,5 s (NAS en reposo, Wi-Fi con ahorro de energía).
+- Con una VPN activa se escanea la red Wi-Fi o Ethernet, no la del túnel. Si la VPN bloquea la red local, tampoco se podrá conectar.
+- Nombre del equipo también desde el saludo SMB (desafío NTLM, con SMBJ y sesión anónima) cuando fallan NetBIOS y DNS inverso.
+- Los servicios mDNS se resuelven durante la búsqueda: muestran su IP y no se duplican con el mismo equipo escaneado. Antes de API 34 se resuelven de uno en uno, como exige `NsdManager`.
+- El escaneo usa su propio límite de 64 hilos y no bloquea las operaciones de archivos. Al elegir un servidor, el foco empieza en el recurso compartido.
+- Validado en local: 148 tests, lint sin errores, `assembleDebug` y `assembleRelease`; sondeo y nombre comprobados contra un Samba 4.19 con NetBIOS desactivado.
+- Pendiente: TV física, VPN y red real mayor que /24. El usuario aún debe escribir el nombre del recurso: SMBJ no enumera recursos compartidos.
+- Fuentes: [NsdManager](https://developer.android.com/reference/android/net/nsd/NsdManager), [ConnectivityManager](https://developer.android.com/reference/android/net/ConnectivityManager), [limitedParallelism](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-coroutine-dispatcher/limited-parallelism.html).
+
 ## Correcciones de la revisión: SMB, reproductor, plurales y MainActivity (2026-12-22)
 
 - SMB: `SmbModel.startTransfer` centraliza las siete operaciones remotas y usa `TransferKeepAlive`, el mismo servicio en primer plano `dataSync` que las copias locales. Un trabajo cancelado al desconectar ya no borra el siguiente. La copia desde USB directo también lo usa. Los avisos de borrado remoto están traducidos.

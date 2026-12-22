@@ -329,6 +329,7 @@ internal fun SmbBrowser(
     val pickerScope = rememberCoroutineScope()
     var credentialBusy by remember { mutableStateOf(false) }
     var discovering by remember { mutableStateOf(false) }
+    var discoveryPercent by remember { mutableIntStateOf(0) }
     var services by remember { mutableStateOf<List<SmbService>>(emptyList()) }
     var discoveredHost by remember { mutableStateOf("") }
     var pickedService by remember { mutableStateOf<PickedSmbService?>(null) }
@@ -431,38 +432,16 @@ internal fun SmbBrowser(
         if (discovering) {
             services = emptyList()
             smbModel.status = null
-            var advertised = emptyList<SmbService>()
-            var scanned = emptyList<LanSmbHost>()
+            discoveryPercent = 0
+            var failed = false
             try {
-                // mDNS finds Bonjour/Avahi servers; the subnet scan finds Windows, routers and NAS that stay silent.
-                val failures = coroutineScope {
-                    val mdns = async {
-                        try {
-                            withTimeoutOrNull(15000) {
-                                discoverSmb(context).collect { advertised = it; services = mergeSmbDiscoveries(it, scanned) }
-                            }
-                            false
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            true
-                        }
-                    }
-                    val lan = async {
-                        try {
-                            scanned = scanLanSmbHosts(context)
-                            services = mergeSmbDiscoveries(advertised, scanned)
-                            false
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            true
-                        }
-                    }
-                    listOf(mdns.await(), lan.await())
+                searchSmbServers(context).collect {
+                    services = it.services
+                    discoveryPercent = it.percent
+                    failed = it.failed
                 }
                 if (services.isEmpty()) smbModel.status = resources.getString(
-                    if (failures.all { it }) R.string.smb_discovery_failed else R.string.smb_discovery_empty
+                    if (failed) R.string.smb_discovery_failed else R.string.smb_discovery_empty
                 )
             } finally {
                 discovering = false
@@ -1300,7 +1279,10 @@ internal fun SmbBrowser(
                                         if (discovering) stringResource(R.string.smb_discover_stop) else stringResource(R.string.smb_discover_card_title),
                                         style = MaterialTheme.typography.titleMedium
                                     )
-                                    Text(stringResource(R.string.smb_discover_card_subtitle), style = MaterialTheme.typography.bodySmall, color = vireoMutedContent())
+                                    Text(
+                                        if (discovering) stringResource(R.string.smb_discover_progress, discoveryPercent)
+                                        else stringResource(R.string.smb_discover_card_subtitle),
+                                        style = MaterialTheme.typography.bodySmall, color = vireoMutedContent())
                                 }
                             }
                         }
@@ -1355,7 +1337,7 @@ internal fun SmbBrowser(
                         item {
                             Text(stringResource(R.string.smb_discovered_servers, services.size), style = MaterialTheme.typography.titleMedium)
                         }
-                        items(services, key = { it.address ?: "mdns:${it.name}" }) { service ->
+                        items(services, key = { "found:" + it.key }) { service ->
                             ListItem(
                                 selected = discoveredHost.isNotEmpty() && discoveredHost == service.address,
                                 enabled = !resolving && transfer == null,
@@ -1527,13 +1509,13 @@ private fun SmbConnectDialog(
     val domainState = rememberTextFieldState(changedAddressProfile?.domain.orEmpty())
     val passwordState = rememberTextFieldState()
     var error by remember { mutableStateOf<String?>(null) }
-    val hostFocus = remember { FocusRequester() }
+    val firstFocus = remember { FocusRequester() }
     val connectFocus = remember { FocusRequester() }
     val colors = MaterialTheme.colorScheme
     val invalidHostMsg = stringResource(R.string.smb_invalid_host)
     val invalidShareMsg = stringResource(R.string.smb_invalid_share)
     val scopedAddressMsg = stringResource(R.string.smb_scoped_fixed_address)
-    LaunchedEffect(Unit) { hostFocus.requestFocus() }
+    LaunchedEffect(Unit) { firstFocus.requestFocus() }
     LaunchedEffect(hostState, shareState) {
         snapshotFlow { hostState.text.toString() to shareState.text.toString() }.collect { error = null }
     }
@@ -1596,11 +1578,13 @@ private fun SmbConnectDialog(
                 TvTextField(
                     state = hostState,
                     label = stringResource(R.string.smb_host_label),
-                    inputFocusRequester = hostFocus
+                    inputFocusRequester = firstFocus.takeIf { initialHost.isEmpty() }
                 )
+                // With the server already chosen, the share is the first thing left to enter.
                 TvTextField(
                     state = shareState,
-                    label = stringResource(R.string.smb_share_label)
+                    label = stringResource(R.string.smb_share_label),
+                    inputFocusRequester = firstFocus.takeIf { initialHost.isNotEmpty() }
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TvTextField(

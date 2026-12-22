@@ -10,22 +10,41 @@ import android.os.PatternMatcher
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.Inet4Address
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** A discovered SMB host: an mDNS service to resolve ([info]) or a scanned LAN host with a known [address]. */
-internal data class SmbService(val name: String, val info: NsdServiceInfo?, val address: String? = null)
+/** A discovered SMB host: an mDNS service ([info], with [address] once resolved) or a scanned LAN host. */
+internal data class SmbService(val name: String, val info: NsdServiceInfo?, val address: String? = null) {
+    /** Stays the same while the entry gains an address or a name, so the list keeps its focus. */
+    val key: String get() = if (info != null || address == null) "mdns:$name" else address
+}
+
+private const val MDNS_SEARCH_MS = 15_000L
+private const val MDNS_RESOLVE_MS = 5_000L
+
 private fun hostLabel(name: String) = name.substringBefore('.').trim().lowercase()
 
-/** mDNS services first, then scanned hosts whose name or address no mDNS service already covers. */
+/**
+ * mDNS services first, then scanned hosts that no mDNS service already covers. Services with a known IPv4
+ * address are matched by it; the others, by name.
+ */
 internal fun mergeSmbDiscoveries(mdns: List<SmbService>, lan: List<LanSmbHost>): List<SmbService> {
-    val advertised = mdns.mapTo(HashSet()) { hostLabel(it.name) }
-    return mdns + lan.filter { host -> host.name == null || hostLabel(host.name) !in advertised }
+    val addresses = mdns.mapNotNullTo(HashSet()) { it.address }
+    val names = mdns.filter { it.address?.contains('.') != true }.mapTo(HashSet()) { hostLabel(it.name) }
+    return mdns + lan.filter { host -> host.address !in addresses && (host.name == null || hostLabel(host.name) !in names) }
         .map { host -> SmbService(host.name ?: host.address, null, host.address) }
 }
 
@@ -62,6 +81,65 @@ internal fun discoverSmb(context: Context) = callbackFlow<List<SmbService>> {
     manager.discoverServices("_smb._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
     awaitClose { runCatching { manager.stopServiceDiscovery(listener) } }
 }
+
+/** Servers found so far, scan progress in percent, and whether every search method failed. */
+internal data class SmbSearch(val services: List<SmbService>, val percent: Int, val failed: Boolean = false)
+
+/** mDNS finds Bonjour/Avahi servers; the subnet scan finds Windows, routers and NAS that stay silent. */
+internal fun searchSmbServers(context: Context): Flow<SmbSearch> =
+    searchSmbServers(discoverSmb(context), scanLanSmbHosts(context)) { resolveSmb(context, it) }
+
+internal fun searchSmbServers(
+    mdns: Flow<List<SmbService>>, lan: Flow<LanScan>, resolve: suspend (SmbService) -> String,
+): Flow<SmbSearch> = channelFlow {
+    val lock = Any()
+    var advertised = emptyList<SmbService>()
+    var scan = LanScan(emptyList(), 0, 0)
+    val addresses = HashMap<String, String?>()
+    var failures = 0
+    fun publish(change: () -> Unit) = synchronized(lock) {
+        change()
+        val named = advertised.map { it.copy(address = addresses[it.name]) }
+        val percent = if (scan.total == 0) 0 else scan.probed * 100 / scan.total
+        trySend(SmbSearch(mergeSmbDiscoveries(named, scan.hosts), percent, failures == 2))
+    }
+    launch {
+        try {
+            withTimeoutOrNull(MDNS_SEARCH_MS) {
+                mdns.collect { found ->
+                    val new = synchronized(lock) { found.filter { it.name !in addresses }.onEach { addresses[it.name] = null } }
+                    publish { advertised = found }
+                    // The address shows in the list and tells this server apart from the scanned ones.
+                    new.forEach { service ->
+                        this@channelFlow.launch {
+                            val address = try {
+                                withTimeoutOrNull(MDNS_RESOLVE_MS) { resolve(service) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (address != null) publish { addresses[service.name] = address }
+                        }
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            publish { failures++ }
+        }
+    }
+    launch {
+        try {
+            lan.collect { publish { scan = it } }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            publish { failures++ }
+        }
+    }
+}.conflate()
 
 @RequiresApi(37)
 internal suspend fun pickSmbServerViaSystem(
@@ -163,8 +241,15 @@ internal suspend fun awaitSmbRoute(
     }
 }
 
-@Suppress("DEPRECATION")
+// Before API 34, NsdManager resolves one service at a time and rejects the others (FAILURE_ALREADY_ACTIVE).
+private val resolveTurn = Mutex()
+
 internal suspend fun resolveSmb(context: Context, service: SmbService): String =
+    if (Build.VERSION.SDK_INT >= 34) resolveNow(context, service)
+    else resolveTurn.withLock { resolveNow(context, service) }
+
+@Suppress("DEPRECATION")
+private suspend fun resolveNow(context: Context, service: SmbService): String =
     suspendCancellableCoroutine { continuation ->
         val manager = context.getSystemService(NsdManager::class.java)
         val info = checkNotNull(service.info) { "Service has no mDNS record" }

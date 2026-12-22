@@ -2,42 +2,67 @@ package com.reiniertutoriales.vireoexplorertv
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.Network
+import android.net.LinkAddress
+import android.net.NetworkCapabilities
+import com.hierynomus.smbj.SMBClient
+import com.hierynomus.smbj.SmbConfig
+import com.hierynomus.smbj.auth.AuthenticationContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 // Windows, routers and many NAS do not announce _smb._tcp over mDNS, so discovery also probes
 // TCP 445 across the TV's own IPv4 subnet (the approach of X-plore, CX File Explorer and VLC's
-// NetBIOS browsing) and names hosts with a NetBIOS node status query or reverse DNS.
+// NetBIOS browsing) and names hosts with a NetBIOS node status query, reverse DNS or the SMB handshake.
+// Sockets follow the default route, the one the later SMB connection uses, so every listed host is reachable.
 private const val SMB_PORT = 445
 private const val NETBIOS_PORT = 137
 private const val CONNECT_TIMEOUT_MS = 450
+// Sleeping NAS disks and Wi-Fi power saving can miss the first, short probe.
+private const val RETRY_TIMEOUT_MS = 1_500
 private const val NAME_TIMEOUT_MS = 700
+private const val HANDSHAKE_TIMEOUT_S = 3L
+// Also keeps unanswered ARP entries below the kernel's default neighbour table limit (1024).
 private const val PARALLEL_PROBES = 64
+private const val WIDEST_PREFIX = 20
 
 internal data class LanSmbHost(val address: String, val name: String?)
 
-/** Hosts of [address]'s IPv4 subnet, without network, broadcast and [address]; large subnets use the own /24. */
+/** Servers found so far, with [probed] of [total] connection attempts finished. */
+internal data class LanScan(val hosts: List<LanSmbHost>, val probed: Int, val total: Int)
+
+internal enum class SmbProbe { OPEN, CLOSED, SILENT }
+
+/**
+ * Hosts of [address]'s IPv4 subnet, without network, broadcast and [address], the own /24 first.
+ * Subnets larger than /20 are limited to the own /20.
+ */
 internal fun ipv4SubnetHosts(address: ByteArray, prefixLength: Int): List<ByteArray> {
     require(address.size == 4)
-    val prefix = if (prefixLength in 22..30) prefixLength else 24
+    val prefix = if (prefixLength > 30) 24 else prefixLength.coerceAtLeast(WIDEST_PREFIX)
     val own = address.fold(0L) { acc, byte -> (acc shl 8) or (byte.toLong() and 0xFF) }
     val mask = (0xFFFFFFFFL shl (32 - prefix)) and 0xFFFFFFFFL
     val network = own and mask
     val broadcast = network or (mask.inv() and 0xFFFFFFFFL)
-    return ((network + 1) until broadcast).filter { it != own }.map { value ->
+    return ((network + 1) until broadcast).filter { it != own }.sortedBy { it shr 8 != own shr 8 }.map { value ->
         ByteArray(4) { index -> (value shr (8 * (3 - index))).toByte() }
     }
 }
@@ -91,9 +116,8 @@ internal fun parseNetbiosStatusName(response: ByteArray, length: Int, transactio
     return null
 }
 
-private fun netbiosName(network: Network, address: InetAddress): String? = try {
+private fun netbiosName(address: InetAddress): String? = try {
     DatagramSocket().use { socket ->
-        network.bindSocket(socket)
         socket.soTimeout = NAME_TIMEOUT_MS
         val id = Random.nextInt(0x10000)
         val request = netbiosStatusRequest(id)
@@ -112,37 +136,113 @@ private fun reverseDnsName(address: InetAddress): String? {
     return name.takeIf { it != address.hostAddress }?.removeSuffix(".")
 }
 
-private fun acceptsSmb(network: Network, address: InetAddress): Boolean = try {
-    Socket().use { socket ->
-        network.bindSocket(socket)
-        socket.connect(InetSocketAddress(address, SMB_PORT), CONNECT_TIMEOUT_MS)
-        true
+/**
+ * The computer name an SMB server gives in its NTLM challenge. Windows stopped answering NetBIOS by default in
+ * many setups, so this is often its only name. The anonymous logon sends no user data and may be refused.
+ */
+private fun smbHandshakeName(address: InetAddress): String? {
+    val config = SmbConfig.builder().withTimeout(HANDSHAKE_TIMEOUT_S, TimeUnit.SECONDS).build()
+    return SMBClient(config).use { client ->
+        client.connect(address.hostAddress).use { connection ->
+            runCatching { connection.authenticate(AuthenticationContext.anonymous()).close() }
+            connection.connectionContext.netBiosName?.trim()?.takeIf { it.isNotEmpty() }
+        }
     }
-} catch (_: Exception) {
-    false
 }
 
-/** Probes the active network's IPv4 subnet for SMB servers. Cancellable; returns hosts in address order. */
-internal suspend fun scanLanSmbHosts(context: Context): List<LanSmbHost> = withContext(Dispatchers.IO) {
-    val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return@withContext emptyList()
-    val network = connectivity.activeNetwork ?: return@withContext emptyList()
-    val link = connectivity.getLinkProperties(network)?.linkAddresses
-        ?.firstOrNull { it.address is Inet4Address && !it.address.isLoopbackAddress && !it.address.isLinkLocalAddress }
-        ?: return@withContext emptyList()
-    val candidates = ipv4SubnetHosts(link.address.address, link.prefixLength).map { InetAddress.getByAddress(it) }
+private fun smbHostName(address: InetAddress): String? =
+    // Reverse DNS uses the system resolver and its own timeouts; names are looked up only for open hosts.
+    netbiosName(address)
+        ?: runCatching { reverseDnsName(address) }.getOrNull()
+        ?: runCatching { smbHandshakeName(address) }.getOrNull()
+
+private fun probeSmb(address: InetAddress, timeoutMs: Int): SmbProbe = try {
+    Socket().use { it.connect(InetSocketAddress(address, SMB_PORT), timeoutMs) }
+    SmbProbe.OPEN
+} catch (_: SocketTimeoutException) {
+    SmbProbe.SILENT
+} catch (_: Exception) {
+    SmbProbe.CLOSED
+}
+
+/** The LAN addresses of the TV. Behind a VPN these come from the Wi-Fi or Ethernet network below it. */
+// allNetworks is deprecated in favour of callbacks for tracking changes; this is a single snapshot.
+@Suppress("DEPRECATION")
+private fun lanLinks(connectivity: ConnectivityManager): List<LinkAddress> {
+    val active = connectivity.activeNetwork ?: return emptyList()
+    val networks = if (connectivity.getNetworkCapabilities(active)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+        connectivity.allNetworks.filter { network ->
+            connectivity.getNetworkCapabilities(network)?.let {
+                !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                    (it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) || it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))
+            } == true
+        }
+    } else listOf(active)
+    return networks.flatMap { connectivity.getLinkProperties(it)?.linkAddresses.orEmpty() }
+        .filter { it.address is Inet4Address && !it.address.isLoopbackAddress && !it.address.isLinkLocalAddress }
+}
+
+/**
+ * Probes [near] twice, the second time with a longer timeout for hosts that stayed silent, then [far] once.
+ * Emits a host as soon as it answers, and again once [name] resolves.
+ */
+internal fun scanSmbHosts(
+    near: List<InetAddress>, far: List<InetAddress>,
+    probe: (InetAddress, Int) -> SmbProbe, name: (InetAddress) -> String?,
+): Flow<LanScan> = channelFlow {
     val gate = Semaphore(PARALLEL_PROBES)
-    coroutineScope {
-        candidates.map { address ->
-            async { gate.withPermit { address.takeIf { acceptsSmb(network, it) } } }
-        }.awaitAll().filterNotNull().map { address ->
-            async {
-                gate.withPermit {
-                    // Reverse DNS uses the system resolver and its own timeouts; it runs only for open hosts.
-                    val name = netbiosName(network, address) ?: runCatching { reverseDnsName(address) }.getOrNull()
-                    LanSmbHost(checkNotNull(address.hostAddress), name)
+    val state = ScanState(this, total = near.size * 2 + far.size)
+    state.publish()
+    suspend fun pass(addresses: List<InetAddress>, timeoutMs: Int): List<InetAddress> {
+        val silent = java.util.Collections.synchronizedList(mutableListOf<InetAddress>())
+        coroutineScope {
+            addresses.forEach { address ->
+                launch {
+                    val result = gate.withPermit { probe(address, timeoutMs) }
+                    if (result == SmbProbe.SILENT) silent += address
+                    state.probed(address.takeIf { result == SmbProbe.OPEN })
+                    // Names resolve outside the pass so that a slow lookup does not hold back the scan.
+                    if (result == SmbProbe.OPEN) this@channelFlow.launch { name(address)?.let { state.named(address, it) } }
                 }
             }
-        }.awaitAll()
+        }
+        return silent
+    }
+    val silent = pass(near, CONNECT_TIMEOUT_MS)
+    state.skip(near.size - silent.size)
+    pass(silent, RETRY_TIMEOUT_MS)
+    pass(far, CONNECT_TIMEOUT_MS)
+}.conflate()
+
+private class ScanState(private val output: ProducerScope<LanScan>, private val total: Int) {
+    private val hosts = linkedMapOf<InetAddress, LanSmbHost>()
+    private var done = 0
+
+    @Synchronized fun publish() { output.trySend(LanScan(hosts.values.toList(), done, total)) }
+    @Synchronized fun skip(count: Int) { done += count; publish() }
+    @Synchronized fun probed(open: InetAddress?) {
+        done++
+        if (open != null) hosts[open] = LanSmbHost(checkNotNull(open.hostAddress), null)
+        publish()
+    }
+    @Synchronized fun named(address: InetAddress, name: String) {
+        hosts[address] = LanSmbHost(checkNotNull(address.hostAddress), name)
+        publish()
     }
 }
 
+/** Probes the TV's IPv4 subnets for SMB servers. Cancellable. */
+internal fun scanLanSmbHosts(context: Context): Flow<LanScan> = flow {
+    val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return@flow
+    val near = linkedSetOf<InetAddress>()
+    val far = linkedSetOf<InetAddress>()
+    lanLinks(connectivity).forEach { link ->
+        val own = link.address.address
+        ipv4SubnetHosts(own, link.prefixLength).forEach { host ->
+            val target = if (host[0] == own[0] && host[1] == own[1] && host[2] == own[2]) near else far
+            target += InetAddress.getByAddress(host)
+        }
+    }
+    emitAll(scanSmbHosts(near.toList(), (far - near).toList(), ::probeSmb, ::smbHostName))
+    // A view of its own, so that waiting probes do not occupy the threads that file operations use.
+}.flowOn(Dispatchers.IO.limitedParallelism(PARALLEL_PROBES))
