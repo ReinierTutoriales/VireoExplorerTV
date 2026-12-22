@@ -205,7 +205,12 @@
     <string name="smb_forget">Forget saved</string>
     <string name="smb_empty_share">This shared folder is empty.</string>
     <string name="smb_host_label">Server host or IP</string>
-    <string name="smb_share_label">Share name</string>
+    <string name="smb_share_label">Share name (blank: choose from a list)</string>
+    <string name="smb_shares_title">Choose a shared folder</string>
+    <string name="smb_shares_loading">Looking for shared folders…</string>
+    <string name="smb_shares_empty">The server shows no shared folders. Enter the share name.</string>
+    <string name="smb_shares_failed">Could not get the shared folders. Check the server and user, or enter the share name.</string>
+    <string name="smb_logon_failed">The server rejected the user or password.</string>
     <string name="smb_user_label">Username</string>
     <string name="smb_domain_label">Domain (optional)</string>
     <string name="smb_password_label">Password</string>

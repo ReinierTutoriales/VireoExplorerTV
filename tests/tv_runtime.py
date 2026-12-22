@@ -934,9 +934,15 @@ def open_smb_fixtures(tv, user, password, *, without_all_files=False):
     tv.select("Local network")
     tv.select("Manual SMB connection")
     tv.text("Server host or IP")
-    for index, value in [(0, "10.0.2.2"), (1, "vireoci"), (2, user), (4, password)]:
-        tv.edit(index, value)
+    # The release build leaves the share blank and picks it from the server's list.
+    fields = [(0, "10.0.2.2"), (1, "vireoci"), (2, user), (4, password)]
+    for index, value in fields:
+        if index != 1 or not without_all_files:
+            tv.edit(index, value)
     tv.submit_smb()
+    if without_all_files:
+        tv.text("Choose a shared folder")
+        tv.select("vireoci", strict=True)
     tv.text("vireo-smb-fixture.txt")
     return api
 
