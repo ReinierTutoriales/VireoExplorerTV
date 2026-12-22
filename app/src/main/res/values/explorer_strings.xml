@@ -372,7 +372,6 @@
     <string name="support_check">Check for updates</string>
     <string name="support_check_hint">Compare your version with the latest release on GitHub.</string>
     <string name="support_checking">Checking GitHub…</string>
-    <string name="support_new">Version %1$s is available on GitHub.</string>
     <string name="support_current">You have the latest version.</string>
     <string name="support_failed">Could not check for updates. Try again later.</string>
     <string name="support_scan">Scan with your phone</string>
@@ -438,8 +437,6 @@
     <string name="support_install_permission">Allow VireoExplorerTV to install apps, then press again.</string>
     <string name="support_install_failed">The update could not be installed. Try again or scan the QR code.</string>
     <string name="support_rate_limited">GitHub rate limit reached. Try again in a few minutes.</string>
-    <string name="support_status_current">Up to date</string>
-    <string name="support_status_new">Update %1$s</string>
     <string name="settings_about_details">Version %1$s (%2$d) · Android %3$s (API %4$d) · %5$s</string>
     <string name="settings_about_open_support">Check for updates, report issues and view support options</string>
     <string name="explorer_sort_newest">Newest first</string>
