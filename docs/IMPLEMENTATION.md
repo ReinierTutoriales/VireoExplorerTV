@@ -368,7 +368,7 @@ Compose Foundation 1.13.1 y TV Material 1.1.0, sin cambios de dependencias. Men�
 Se usa la carpeta azul con la firma circular del propietario. PNG fuente de 1254 × 1254, SHA-256 `247051f5301715835316379e518d3e8c8679d8806fe47e4219e65703750f8afd`. El ajuste centra la carpeta sin alterar la proporción. El nombre se mantiene en la etiqueta del sistema.
 
 - Android 7 y 7.1 usan iconos cuadrados de 80 a 320 px. Desde API 26, icono adaptativo de 108 dp por capa con fondo negro. La firma forma parte del original. Android TV no usa iconos temáticos.
-- Banner 16:9. Desde el 2026-12-22 sigue las medidas de VireoLumaTV-browser; véase más abajo.
+- Banner 16:9. Desde el 2026-12-22 sale del generador de VireoFlux TV; véase más abajo.
 - Verificadas las dimensiones de 15 PNG y el encaje circular de los símbolos en cinco densidades. Pendiente de verificar en un lanzador físico.
 - https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines
 - https://developer.android.com/develop/ui/compose/system/icon_design_adaptive
@@ -412,12 +412,13 @@ Se probaron en JVM cuatro imágenes de 96 MiB creadas con FATtools 1.1.23 (MBR y
 
 ## Banner e icono de la familia Vireo (2026-12-22)
 
-El propietario rechazó el banner anterior, una carpeta pequeña sobre negro. Ahora el banner y el icono tienen las mismas medidas, forma y formato que los de VireoLumaTV-browser. Solo cambia el nombre: «ireoExplorer» en la primera línea y «TV» en la segunda. El procedimiento y las medidas están en `assets/brand/README.md`.
+El propietario rechazó el banner anterior, una carpeta pequeña sobre negro. El banner, el icono y el logo del README ahora salen de `scripts/build-brand-assets.py`, adaptado del generador de ReinierTutoriales/VireoFlux-TV (`tooling/build-brand-assets.py` en f6cf9c6). Antes de adaptarlo se comprobó que el generador original reproduce byte a byte el `vireoflux-readme.svg` y el `vireoflux-banner.svg` de Flux. Solo cambia el texto, «ireoExplorer»; la insignia, los colores, la etiqueta y las medidas son los de Flux. Como el nombre es más largo y ocupa el mismo ancho que «ireoFlux», sus letras quedan al 65 % de la altura de las de Flux.
 
-- Banner: `drawable-nodpi/banner_art.png`, de 640 × 360 y opaco, con el contenedor `mipmap-anydpi/banner.xml` de 160 × 90 dp. Al ser nodpi no se reduce antes del escalado del launcher, que era la causa del pixelado de los PNG por densidad. Se eliminaron `drawable/banner.xml` y los PNG por densidad.
-- Comparado con el banner de Luma, la insignia difiere como máximo en 1 nivel de color y la etiqueta es idéntica. El área visible empieza en (65, 92) y mide 536 × 177 px; la de Luma, 516 × 178. La diferencia se debe a que «ireoExplorer» es más largo.
-- Icono: adaptativo con la insignia de 65 dp sobre 108 dp y fondo negro, más una capa monocroma. En API 24 y 25 se usa `mipmap-anydpi/vireo_launcher.xml`. Se eliminaron los cinco PNG de icono.
-- El nombre se rasterizó con Outfit Bold (SIL OFL 1.1). No se distribuye ninguna fuente.
+- Banner: `drawable/banner.xml`, vector de 160 × 90 dp (viewport de 320 × 180), opaco y a sangre completa. Las esquinas las pone el launcher. Al ser vector no se pixela. La etiqueta dice «TV», como en Flux.
+- Icono: adaptativo con fondo negro, insignia de 65 dp dentro de la zona segura de 66 dp y capa monocroma. Antes de API 26 se usa un vector de 48 dp con disco negro de 44 dp e insignia de 36 dp. Los cuatro archivos son idénticos a los de Flux, salvo el comentario de cabecera.
+- README: `assets/brand/vireoexplorer-readme.svg`, de 1280 × 548 con esquinas de radio 190 y la etiqueta «android tv». Se muestra con un ancho de 640, como en Flux.
+- `python3 scripts/build-brand-assets.py --font GoogleSansFlex[...].ttf --check` comprueba que los recursos coinciden. La fuente está fijada por SHA-256 y no se incluye en la app.
+- Se eliminaron el banner PNG, el logotipo raster y los iconos anteriores.
 - Falta comprobarlo en una TV física.
 - [Recursos para TV](https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines), consultados el 2026-12-22.
 
