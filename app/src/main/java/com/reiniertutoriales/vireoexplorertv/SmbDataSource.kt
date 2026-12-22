@@ -37,6 +37,16 @@ internal suspend fun <T, R> retrySmbReadOnly(
     return operation(recovered)
 }
 
+internal fun smbClient(network: android.net.Network?) = SMBClient(
+    SmbConfig.builder()
+        // SMBJ's receive loop also waits on an idle connection.
+        // Bound individual requests and keep the default idle socket behavior.
+        .withTimeout(10, TimeUnit.SECONDS)
+        .withSigningRequired(true)
+        .apply { network?.socketFactory?.let { withSocketFactory(it) } }
+        .build()
+)
+
 internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
     private val host = endpoint.host
     private val port = endpoint.port
@@ -62,15 +72,7 @@ internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
         closeResourcesLocked()
         val password = secret.copyOf()
         try {
-            val smbClient = SMBClient(
-                SmbConfig.builder()
-                    // SMBJ's receive loop also waits on an idle connection.
-                    // Bound individual requests and keep the default idle socket behavior.
-                    .withTimeout(10, TimeUnit.SECONDS)
-                    .withSigningRequired(true)
-                    .apply { network?.socketFactory?.let { withSocketFactory(it) } }
-                    .build()
-            )
+            val smbClient = smbClient(network)
             client = smbClient
             val conn = smbClient.connect(host, port)
             connection = conn
