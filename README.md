@@ -1,5 +1,7 @@
 # VireoExplorerTV
 
+<img src="assets/brand/vireoexplorer-readme.svg" alt="VireoExplorerTV" width="640">
+
 Native Android TV and Google TV file explorer.
 
 ## License
