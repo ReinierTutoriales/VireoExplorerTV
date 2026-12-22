@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -90,13 +91,15 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
     var installState by remember { mutableStateOf<InstallState>(InstallState.Idle) }
     var installJob by remember { mutableStateOf<Job?>(null) }
     var browserMissing by remember { mutableStateOf(false) }
-    val installResult by UpdateInstallEvents.latest.collectAsState()
+    val installResult by UpdateInstallEvents.latest.collectAsStateWithLifecycle()
     LaunchedEffect(installResult) {
+        // Consume each result once so a past failure does not reappear when the screen opens again.
         when (installResult) {
             is InstallResult.Failed -> installState = InstallState.Failed
             InstallResult.Cancelled -> installState = InstallState.Idle
-            else -> Unit
+            else -> return@LaunchedEffect
         }
+        UpdateInstallEvents.publish(null)
     }
 
     fun checkVersion() {

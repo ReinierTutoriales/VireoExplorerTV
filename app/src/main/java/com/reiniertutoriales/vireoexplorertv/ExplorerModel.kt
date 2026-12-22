@@ -539,7 +539,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                         items.size,
                         failedNames(failed.map { it.first.name }) + if (failed.size == 1) " · " + failed.first().second else ""
                     )
-                    skipped > 0 -> app.getString(R.string.explorer_transfer_skipped, skipped)
+                    skipped > 0 -> app.resources.getQuantityString(R.plurals.explorer_transfer_skipped, skipped, skipped)
                     else -> null
                 }
             } catch (e: CancellationException) {
