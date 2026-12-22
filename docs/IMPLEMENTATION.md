@@ -368,7 +368,7 @@ Compose Foundation 1.13.1 y TV Material 1.1.0, sin cambios de dependencias. Men�
 Se usa la carpeta azul con la firma circular del propietario. PNG fuente de 1254 × 1254, SHA-256 `247051f5301715835316379e518d3e8c8679d8806fe47e4219e65703750f8afd`. El ajuste centra la carpeta sin alterar la proporción. El nombre se mantiene en la etiqueta del sistema.
 
 - Android 7 y 7.1 usan iconos cuadrados de 80 a 320 px. Desde API 26, icono adaptativo de 108 dp por capa con fondo negro. La firma forma parte del original. Android TV no usa iconos temáticos.
-- Banner 16:9 con el logo centrado sin texto, por elección del propietario, de 160 × 90 a 640 × 360. En xhdpi, 320 × 180. Misma marca para ambos idiomas.
+- Banner 16:9. Desde el 2026-12-22 sale del generador de VireoFlux TV; véase más abajo.
 - Verificadas las dimensiones de 15 PNG y el encaje circular de los símbolos en cinco densidades. Pendiente de verificar en un lanzador físico.
 - https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines
 - https://developer.android.com/develop/ui/compose/system/icon_design_adaptive
@@ -410,15 +410,17 @@ Al elegir un archivo se pide confirmación para copiarlo a Descargas. La copia u
 
 Se probaron en JVM cuatro imágenes de 96 MiB creadas con FATtools 1.1.23 (MBR y GPT con FAT32 y exFAT). En cada una se recuperó un archivo de 198913 bytes con nombre Unicode en una subcarpeta. Se verificaron también 25 archivos de una imagen NTFS de 128 MiB creada con mkntfs y ntfscp. Los bytes se compararon con los originales. Estas herramientas de prueba no se distribuyen. Las pruebas unitarias incluyen corrupción de tablas, lecturas cortas, direcciones de 64 bits, cancelación y registros NTFS inválidos. Falta comprobar la solicitud de permiso, el mando y la conexión física en Android TV y Google TV.
 
-## Carpeta azul petróleo del lanzador (2026-12-19)
+## Banner e icono de la familia Vireo (2026-12-22)
 
-Se actualizaron los 15 PNG de mdpi a xxxhdpi. El banner de 640 × 360 coincide con el diseño aprobado (SHA-256 `e89ce926b76fe5308f4b093c5904ea99bfe80f162ec65a24cb24d4eaa01cf583`). El icono cuadrado usa la misma carpeta sobre negro. La capa adaptativa de 108 dp conserva la transparencia exterior y centra la carpeta a 50 dp de ancho. En las cinco densidades se verificaron las dimensiones y la ausencia de píxeles opacos o semitransparentes fuera del círculo adaptativo de 66 dp. Falta comprobar el resultado en TV física.
+El propietario rechazó el banner anterior, una carpeta pequeña sobre negro. El banner, el icono y el logo del README ahora salen de `scripts/build-brand-assets.py`, adaptado del generador de ReinierTutoriales/VireoFlux-TV (`tooling/build-brand-assets.py` en f6cf9c6). Antes de adaptarlo se comprobó que el generador original reproduce byte a byte el `vireoflux-readme.svg` y el `vireoflux-banner.svg` de Flux. Solo cambia el texto, «ireoExplorer»; la insignia, los colores, la etiqueta y las medidas son los de Flux. Como el nombre es más largo y ocupa el mismo ancho que «ireoFlux», sus letras quedan al 65 % de la altura de las de Flux.
 
-El propietario eligió mantener el banner sin texto. La etiqueta del sistema no sustituye el nombre exigido por TV-BN.
-
-- [Recursos para TV](https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines)
-- [Zona segura adaptativa](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive)
-- [Calidad de TV](https://developer.android.com/develop/adaptive-apps/quality-guidelines/tv-app-quality)
+- Banner: `drawable/banner.xml`, vector de 160 × 90 dp (viewport de 320 × 180), opaco y a sangre completa. Las esquinas las pone el launcher. Al ser vector no se pixela. La etiqueta dice «TV», como en Flux.
+- Icono: adaptativo con fondo negro, insignia de 65 dp dentro de la zona segura de 66 dp y capa monocroma. Antes de API 26 se usa un vector de 48 dp con disco negro de 44 dp e insignia de 36 dp. Los cuatro archivos son idénticos a los de Flux, salvo el comentario de cabecera.
+- README: `assets/brand/vireoexplorer-readme.svg`, de 1280 × 548 con esquinas de radio 190 y la etiqueta «android tv». Se muestra con un ancho de 640, como en Flux.
+- `python3 scripts/build-brand-assets.py --font GoogleSansFlex[...].ttf --check` comprueba que los recursos coinciden. La fuente está fijada por SHA-256 y no se incluye en la app.
+- Se eliminaron el banner PNG, el logotipo raster y los iconos anteriores.
+- Falta comprobarlo en una TV física.
+- [Recursos para TV](https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines), consultados el 2026-12-22.
 
 ## Publicación automática de versiones (2026-12-20)
 `signed-apk.yml` añade el job `release`, que depende de la firma. Solo se ejecuta cuando la firma produce un APK desde `main` cuyo `versionName` aún no tiene etiqueta. Antes de publicar comprueba `BUILD.txt` contra el commit y verifica `SHA256SUMS`. Después crea la release con el APK, `SHA256SUMS`, `BUILD.txt` y notas generadas por GitHub. El permiso `contents: write` queda limitado a ese job y la clave de firma no llega a él. Un merge sin cambio de versión no publica nada.
