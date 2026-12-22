@@ -553,9 +553,11 @@ internal fun SmbBrowser(
                 smbModel.listingTruncated = listing.truncated
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                smbModel.error = if (server?.network != null) resources.getString(R.string.smb_scoped_reconnect)
-                else resources.getString(R.string.smb_connection_failed)
+            } catch (e: Exception) {
+                smbModel.error = resources.getString(
+                    smbLogonMessage(e)
+                        ?: if (server?.network != null) R.string.smb_scoped_reconnect else R.string.smb_connection_failed
+                )
             } finally {
                 smbModel.loading = false
                 listingReady = true
@@ -1526,7 +1528,7 @@ private fun SmbConnectDialog(
     val scopedAddressMsg = stringResource(R.string.smb_scoped_fixed_address)
     val sharesEmptyMsg = stringResource(R.string.smb_shares_empty)
     val sharesFailedMsg = stringResource(R.string.smb_shares_failed)
-    val logonFailedMsg = stringResource(R.string.smb_logon_failed)
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var listing by remember { mutableStateOf<Job?>(null) }
     var waitingForAccess by remember { mutableStateOf(false) }
@@ -1560,7 +1562,7 @@ private fun SmbConnectDialog(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = if (isSmbLogonFailure(e)) logonFailedMsg else sharesFailedMsg
+                error = smbLogonMessage(e)?.let(resources::getString) ?: sharesFailedMsg
             } finally {
                 server.password.fill('\u0000')
                 listing = null

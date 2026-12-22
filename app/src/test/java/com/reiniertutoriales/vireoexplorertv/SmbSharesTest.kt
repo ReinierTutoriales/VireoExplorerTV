@@ -3,9 +3,11 @@ package com.reiniertutoriales.vireoexplorertv
 import com.hierynomus.mserref.NtStatus
 import com.hierynomus.mssmb2.SMB2MessageCommandCode
 import com.hierynomus.mssmb2.SMBApiException
+import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import com.rapid7.client.dcerpc.mssrvs.dto.NetShareInfo1
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -25,8 +27,17 @@ class SmbSharesTest {
 
     @Test fun recognisesRejectedCredentials() {
         fun api(status: NtStatus) = SMBApiException(status.value, SMB2MessageCommandCode.SMB2_SESSION_SETUP, "", null)
-        assertTrue(isSmbLogonFailure(IOException(api(NtStatus.STATUS_LOGON_FAILURE))))
-        assertFalse(isSmbLogonFailure(api(NtStatus.STATUS_ACCESS_DENIED)))
-        assertFalse(isSmbLogonFailure(IOException("timeout")))
+        assertEquals(R.string.smb_logon_failed, smbLogonMessage(IOException(api(NtStatus.STATUS_LOGON_FAILURE))))
+        assertEquals(R.string.smb_guest_only, smbLogonMessage(SMB2GuestSigningRequiredException()))
+        assertEquals(R.string.smb_password_required, smbLogonMessage(SmbPasswordRequiredException(api(NtStatus.STATUS_LOGON_FAILURE))))
+        assertNull(smbLogonMessage(api(NtStatus.STATUS_ACCESS_DENIED)))
+        assertNull(smbLogonMessage(IOException("timeout")))
+    }
+
+    @Test fun onlyALogonWithPasswordMustBeSigned() {
+        assertFalse(isGuestLogon("vireo", "clave".toCharArray()))
+        assertTrue(isGuestLogon("vireo", CharArray(0)))
+        assertTrue(isGuestLogon("", CharArray(0)))
+        assertTrue(isGuestLogon(" ", "clave".toCharArray()))
     }
 }

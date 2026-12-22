@@ -211,9 +211,11 @@
     <string name="smb_shares_empty">The server shows no shared folders. Enter the share name.</string>
     <string name="smb_shares_failed">Could not get the shared folders. Check the server and user, or enter the share name.</string>
     <string name="smb_logon_failed">The server rejected the user or password.</string>
-    <string name="smb_user_label">Username</string>
+    <string name="smb_password_required">This server does not let you in without a password.</string>
+    <string name="smb_guest_only">This server lets you in only as a guest. Leave the password blank.</string>
+    <string name="smb_user_label">Username (optional)</string>
     <string name="smb_domain_label">Domain (optional)</string>
-    <string name="smb_password_label">Password</string>
+    <string name="smb_password_label">Password (optional)</string>
     <string name="smb_connect_action">Connect</string>
     <string name="smb_invalid_host">Enter a server hostname or IP</string>
     <string name="smb_invalid_share">Enter a valid share name</string>
