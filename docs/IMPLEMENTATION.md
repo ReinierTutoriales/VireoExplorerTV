@@ -453,17 +453,16 @@ Antes, «Abrir versión» de Soporte solo abría la página de la release con `A
 - Pantalla de Soporte rehecha: una sola acción de actualización (buscar o instalar según el estado) en lugar de dos filas y una píldora duplicada; `LazyColumn` con claves y tipos estables; textos con `maxLines` y elipsis; el QR ocupa el alto que queda (máx. 240 dp, proporción 1:1), así que el panel ya no se recorta. `SupportContent` es sin estado. Capturas con Robolectric (gráficos nativos, solo en local, sin añadir dependencias) a 1280×720 y 1920×1080, en español e inglés y con escala de fuente 1,3: nada se recorta. Se eliminaron `support_new`, `support_status_current` y `support_status_new`.
 - [PackageInstaller](https://developer.android.com/reference/android/content/pm/PackageInstaller) y [assets de releases](https://docs.github.com/en/rest/releases/assets), consultados el 2026-12-22.
 
-## Banner e icono de la familia Vireo (2026-12-22)
+## Logo unificado de Vireo (2026-12-22)
 
-El propietario rechazó el banner anterior, una carpeta pequeña sobre negro. El banner, el icono y el logo del README ahora salen de `scripts/build-brand-assets.py`, adaptado del generador de ReinierTutoriales/VireoFlux-TV (`tooling/build-brand-assets.py` en f6cf9c6). Antes de adaptarlo se comprobó que el generador original reproduce byte a byte el `vireoflux-readme.svg` y el `vireoflux-banner.svg` de Flux. Solo cambia el texto, «ireoExplorer»; la insignia, los colores, la etiqueta y las medidas son los de Flux. Como el nombre es más largo y ocupa el mismo ancho que «ireoFlux», sus letras quedan al 65 % de la altura de las de Flux.
+El propietario aprobó un mismo logo para las tres apps: anillo con una V plegada y un play, el nombre en blanco y «Android TV» en cian, en Google Sans Flex Bold. Sustituye a la insignia anterior con «ireoExplorer». Todo sale de `scripts/build-brand-assets.py`; `--check` comprueba los recursos y solo necesita Python.
 
-- Banner: `drawable/banner.xml`, vector de 160 × 90 dp (viewport de 320 × 180), opaco y a sangre completa. Las esquinas las pone el launcher. Al ser vector no se pixela. La etiqueta dice «TV», como en Flux.
-- Icono: adaptativo con fondo negro, insignia de 65 dp dentro de la zona segura de 66 dp y capa monocroma. Antes de API 26 se usa un vector de 48 dp con disco negro de 44 dp e insignia de 36 dp. Los cuatro archivos son idénticos a los de Flux, salvo el comentario de cabecera.
-- README: `assets/brand/vireoexplorer-readme.svg`, de 1280 × 548 con esquinas de radio 190 y la etiqueta «android tv». Se muestra con un ancho de 640, como en Flux.
-- `python3 scripts/build-brand-assets.py --font GoogleSansFlex[...].ttf --check` comprueba que los recursos coinciden. La fuente está fijada por SHA-256 y no se incluye en la app.
-- Se eliminaron el banner PNG, el logotipo raster y los iconos anteriores.
+- Banner: `drawable/banner.xml`, vector de 160 × 90 dp, opaco hasta los bordes. El nombre va en dos líneas para que la insignia ocupe 140 de las 180 unidades de alto (antes 88) y el texto llegue a 12 unidades del borde.
+- Icono adaptativo: anillo de 70 dp. La [guía de iconos para TV](https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines) indica que los 72 dp centrales nunca se recortan. Antes de API 26, anillo de 47 dp en un vector de 48 dp, sin los detalles finos.
+- README: `assets/brand/vireoexplorer-readme.svg`, de 1280 × 480 con esquinas transparentes.
+- Los degradados en vectores requieren API 24, el mínimo de la app.
+- Las [normas de marca de Android](https://developer.android.com/distribute/tools/promote/brand) piden aprobación previa para usar «Android TV» al promocionar un producto. El texto es decisión del propietario.
 - Falta comprobarlo en una TV física.
-- [Recursos para TV](https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines), consultados el 2026-12-22.
 
 ## Publicación automática de versiones (2026-12-20)
 `signed-apk.yml` añade el job `release`, que depende de la firma. Solo se ejecuta cuando la firma produce un APK desde `main` cuyo `versionName` aún no tiene etiqueta. Antes de publicar comprueba `BUILD.txt` contra el commit y verifica `SHA256SUMS`. Después crea la release con el APK, `SHA256SUMS`, `BUILD.txt` y notas generadas por GitHub. El permiso `contents: write` queda limitado a ese job y la clave de firma no llega a él. Un merge sin cambio de versión no publica nada.
