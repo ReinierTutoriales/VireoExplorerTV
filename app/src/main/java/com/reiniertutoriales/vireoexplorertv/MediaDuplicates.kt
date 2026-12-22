@@ -25,6 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -313,7 +314,7 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
     if (confirm && targets.isNotEmpty()) {
         TvConfirmDialog(
             title = stringResource(R.string.media_duplicates_title),
-            message = stringResource(R.string.media_duplicates_confirm, targets.size, Formatter.formatFileSize(context, targetBytes)),
+            message = pluralStringResource(R.plurals.media_duplicates_confirm, targets.size, targets.size, Formatter.formatFileSize(context, targetBytes)),
             confirmLabel = stringResource(R.string.media_duplicates_delete, targets.size),
             onConfirm = {
                 val batch = targets
@@ -411,7 +412,7 @@ internal fun MediaDuplicates(onClose: () -> Unit) {
                         modifier = Modifier.focusRequester(primaryFocus)
                     )
                     Text(
-                        stringResource(R.string.media_duplicates_summary, current.size, Formatter.formatFileSize(context, targetBytes)),
+                        pluralStringResource(R.plurals.media_duplicates_summary, current.size, current.size, Formatter.formatFileSize(context, targetBytes)),
                         style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant
                     )
                 }

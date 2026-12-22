@@ -26,3 +26,7 @@
 -keep,allowobfuscation class net.engio.mbassy.dispatch.ReflectiveHandlerInvocation {
     public <init>(net.engio.mbassy.subscription.SubscriptionContext);
 }
+
+# smbj-rpc throws this JVM-only exception for malformed replies; listSmbShares turns the
+# resulting NoClassDefFoundError into an IOException.
+-dontwarn java.rmi.UnmarshalException
