@@ -93,8 +93,8 @@ internal fun PropertiesDialog(
                     Text(
                         stringResource(
                             R.string.properties_folder_summary,
-                            summary.files,
-                            summary.folders,
+                            pluralStringResource(R.plurals.files_count, summary.files, summary.files),
+                            pluralStringResource(R.plurals.folders_count, summary.folders, summary.folders),
                             Formatter.formatFileSize(context, summary.totalBytes)
                         ),
                         color = vireoAccentContent()

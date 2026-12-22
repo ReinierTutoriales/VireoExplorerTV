@@ -120,7 +120,7 @@
     <string name="properties_title">Propiedades</string>
     <string name="properties_type">Tipo: %1$s</string>
     <string name="properties_size">Tamaño: %1$s (%2$d B)</string>
-    <string name="properties_folder_summary">Contenido: %1$d archivos, %2$d carpetas · %3$s</string>
+    <string name="properties_folder_summary">Contenido: %1$s, %2$s · %3$s</string>
     <string name="properties_modified">Modificado: %1$s</string>
     <string name="properties_location">Ubicación: %1$s</string>
     <string name="properties_access">Acceso: %1$s</string>
@@ -171,9 +171,8 @@
     <string name="analysis_confirm_duplicate_title">¿Eliminar copia duplicada?</string>
     <string name="analysis_confirm_duplicate_msg">¿Eliminar %1$s y conservar %2$s?</string>
     <string name="analysis_confirm_large_title">¿Eliminar archivo pesado?</string>
-    <string name="analysis_freed_summary">Tamaño eliminado: %1$s (%2$d eliminados)</string>
-    <string name="analysis_freed_with_failures">Tamaño eliminado: %1$s (%2$d eliminados, %3$d fallidos)</string>
-    <string name="analysis_duplicate_group_header">%1$d copias idénticas · %2$s cada una (conservando %3$s)</string>
+    <string name="analysis_freed_summary">Tamaño eliminado: %1$s (%2$s)</string>
+    <string name="analysis_freed_with_failures">Tamaño eliminado: %1$s (%2$s, %3$s)</string>
     <string name="analysis_clear_all">Quitar selección de bajo riesgo</string>
     <string name="analysis_empty_folder">Carpeta vacía</string>
     <string name="analysis_no_candidates">No se encontraron archivos temporales, APKs residuales ni carpetas vacías.</string>
@@ -324,7 +323,6 @@
     <string name="settings_about_title">Acerca de VireoExplorerTV</string>
     <string name="smb_upload_cancelled">Subida cancelada. Revisa el destino antes de reintentar.</string>
     <string name="smb_upload_failed">No se pudo confirmar la subida. Revisa el destino, el permiso de escritura y la conexión.</string>
-    <string name="smb_listing_truncated">Se muestran los primeros %1$d elementos devueltos por el servidor. La carpeta contiene más.</string>
     <string name="smb_picker_unavailable">El selector SMB del sistema se cerró, agotó el tiempo o no está disponible.</string>
     <string name="explorer_choose_storage_access">Añade una carpeta o elige Permitir acceso para explorar el almacenamiento compartido y USB.</string>
     <string name="smb_scoped_reconnect">No se pudo conectar al servidor SMB elegido. Vuelve a seleccionarlo si cambió la red.</string>
@@ -520,4 +518,36 @@
         <item quantity="other">Liberados %1$s; no se pudieron eliminar %2$d elementos.</item>
     </plurals>
     <string name="manager_uninstall">Desinstalar</string>
+    <plurals name="files_count">
+        <item quantity="one">%1$d archivo</item>
+        <item quantity="many">%1$d archivos</item>
+        <item quantity="other">%1$d archivos</item>
+    </plurals>
+    <plurals name="folders_count">
+        <item quantity="one">%1$d carpeta</item>
+        <item quantity="many">%1$d carpetas</item>
+        <item quantity="other">%1$d carpetas</item>
+    </plurals>
+    <plurals name="deleted_count">
+        <item quantity="one">%1$d eliminado</item>
+        <item quantity="many">%1$d eliminados</item>
+        <item quantity="other">%1$d eliminados</item>
+    </plurals>
+    <plurals name="failed_count">
+        <item quantity="one">%1$d fallido</item>
+        <item quantity="many">%1$d fallidos</item>
+        <item quantity="other">%1$d fallidos</item>
+    </plurals>
+    <plurals name="analysis_duplicate_group_header">
+        <item quantity="one">%1$d copia idéntica · %2$s (conservando %3$s)</item>
+        <item quantity="many">%1$d copias idénticas · %2$s cada una (conservando %3$s)</item>
+        <item quantity="other">%1$d copias idénticas · %2$s cada una (conservando %3$s)</item>
+    </plurals>
+    <plurals name="smb_listing_truncated">
+        <item quantity="one">Se muestra el primer %1$d elemento devuelto por el servidor. La carpeta contiene más.</item>
+        <item quantity="many">Se muestran los primeros %1$d elementos devueltos por el servidor. La carpeta contiene más.</item>
+        <item quantity="other">Se muestran los primeros %1$d elementos devueltos por el servidor. La carpeta contiene más.</item>
+    </plurals>
+    <string name="smb_delete_folder_hint">Solo se pueden eliminar carpetas vacías.</string>
+    <string name="smb_delete_file_hint">Esta acción no se puede deshacer.</string>
 </resources>

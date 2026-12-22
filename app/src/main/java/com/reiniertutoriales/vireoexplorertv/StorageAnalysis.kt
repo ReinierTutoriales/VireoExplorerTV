@@ -309,9 +309,18 @@ internal fun StorageAnalysis(
             if (removed > 0 || failed > 0) {
                 Text(
                     if (failed > 0) {
-                        stringResource(R.string.analysis_freed_with_failures, Formatter.formatFileSize(context, removedBytes), removed, failed)
+                        stringResource(
+                            R.string.analysis_freed_with_failures,
+                            Formatter.formatFileSize(context, removedBytes),
+                            pluralStringResource(R.plurals.deleted_count, removed, removed),
+                            pluralStringResource(R.plurals.failed_count, failed, failed)
+                        )
                     } else {
-                        stringResource(R.string.analysis_freed_summary, Formatter.formatFileSize(context, removedBytes), removed)
+                        stringResource(
+                            R.string.analysis_freed_summary,
+                            Formatter.formatFileSize(context, removedBytes),
+                            pluralStringResource(R.plurals.deleted_count, removed, removed)
+                        )
                     },
                     color = colors.primary,
                     style = MaterialTheme.typography.bodyMedium
@@ -500,7 +509,7 @@ internal fun StorageAnalysis(
                                 val eachSize = Formatter.formatFileSize(context, keep.size.coerceAtLeast(0L))
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        stringResource(R.string.analysis_duplicate_group_header, group.size, eachSize, keep.name),
+                                        pluralStringResource(R.plurals.analysis_duplicate_group_header, group.size, group.size, eachSize, keep.name),
                                         style = MaterialTheme.typography.titleSmall,
                                         color = colors.primary
                                     )
