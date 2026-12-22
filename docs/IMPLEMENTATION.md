@@ -415,8 +415,11 @@ Se probaron en JVM cuatro imágenes de 96 MiB creadas con FATtools 1.1.23 (MBR y
 - Con el recurso en blanco, "Conectar" pide la lista al servidor (`SmbShares.kt`, smbj-rpc) y la muestra para elegir. Escribir el nombre sigue funcionando.
 - Se ocultan impresoras, recursos administrativos (`C$`, `IPC$`) y los terminados en `$`. Un usuario o contraseña rechazados tienen su propio mensaje.
 - Atrás en la lista vuelve al formulario con los datos escritos. La contraseña de la consulta se borra al terminar.
-- Validado en local contra Samba 4.19 con firma obligatoria y la interfaz real en Robolectric: contraseña incorrecta, lista, foco en la primera carpeta y apertura. 150 tests, lint sin errores, `assembleDebug` y `assembleRelease`. `tests/tv_runtime.py` elige el recurso de la lista en la variante release.
-- Pendiente: TV física, Windows y NAS reales. Los servidores sin usuario siguen sin funcionar, porque la app exige firma SMB.
+- Validado en local contra Samba 4.19 con firma obligatoria y la interfaz real en Robolectric: contraseña incorrecta, lista, foco en la primera carpeta y apertura. 151 tests, lint sin errores, `assembleDebug` y `assembleRelease`. `tests/tv_runtime.py` elige el recurso de la lista en la variante release.
+- Sin contraseña decide el servidor: con usuario se prueba esa cuenta; con el usuario vacío, `guest` o `invitado`, también el acceso de invitado y el anónimo. Si no admite a nadie sin contraseña, el mensaje lo dice.
+- La firma SMB es opcional solo sin contraseña, incluso si el servidor la anuncia como obligatoria pero admite invitados sin ella (`acceptUnsignedGuest`). Un invitado no tiene clave para firmar: alguien en la red local podría alterar los datos sin que la app lo note. Con contraseña la firma sigue siendo obligatoria y, si el servidor degrada la cuenta a invitado, se rechaza con un mensaje propio.
+- Comprobado contra Samba 4.19 (lista y lectura): sin usuario, `invitado`, usuario desconocido, cuenta con contraseña vacía, cuenta con contraseña, contraseña omitida y contraseña incorrecta, con `map to guest = Bad User` (firma opcional y obligatoria) y con `guest ok = no`.
+- Pendiente: TV física, Windows y NAS reales. Windows 11 24H2 rechaza por defecto el acceso de invitados ([Microsoft](https://learn.microsoft.com/en-us/windows-server/storage/file-server/enable-insecure-guest-logons-smb2-and-smb3)).
 
 ## Escáner SMB: límites corregidos (2026-12-22)
 

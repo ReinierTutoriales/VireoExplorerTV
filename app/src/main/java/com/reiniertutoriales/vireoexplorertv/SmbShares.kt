@@ -1,8 +1,9 @@
 package com.reiniertutoriales.vireoexplorertv
 
+import androidx.annotation.StringRes
 import com.hierynomus.mserref.NtStatus
 import com.hierynomus.mssmb2.SMBApiException
-import com.hierynomus.smbj.auth.AuthenticationContext
+import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import com.rapid7.client.dcerpc.mssrvs.ServerService
 import com.rapid7.client.dcerpc.mssrvs.dto.NetShareInfo1
 import com.rapid7.client.dcerpc.transport.SMBTransportFactories
@@ -24,11 +25,9 @@ internal fun browsableShares(shares: List<NetShareInfo1>): List<String> = shares
 
 /** Folder shares of [endpoint]'s server, visible to its user. Ignores [SmbEndpoint.share]. */
 internal suspend fun listSmbShares(endpoint: SmbEndpoint): List<String> = runInterruptible(Dispatchers.IO) {
-    smbClient(endpoint.network).use { client ->
+    smbClient(endpoint.network, isGuestLogon(endpoint.user, endpoint.password)).use { client ->
         client.connect(endpoint.host, endpoint.port).use { connection ->
-            val session = connection.authenticate(
-                AuthenticationContext(endpoint.user, endpoint.password, endpoint.domain)
-            )
+            val session = connection.logOn(endpoint.user, endpoint.password, endpoint.domain)
             try {
                 browsableShares(ServerService(SMBTransportFactories.SRVSVC.getTransport(session)).shares1)
             } catch (e: NoClassDefFoundError) {
@@ -39,10 +38,16 @@ internal suspend fun listSmbShares(endpoint: SmbEndpoint): List<String> = runInt
     }
 }
 
-internal fun isSmbLogonFailure(error: Throwable): Boolean =
-    generateSequence(error) { it.cause }.take(8).any {
-        it is SMBApiException && it.statusCode in LOGON_FAILURES
+/** The message for a rejected logon, or null when [error] has another cause. */
+@StringRes
+internal fun smbLogonMessage(error: Throwable): Int? = generateSequence(error) { it.cause }.take(8).firstNotNullOfOrNull {
+    when {
+        it is SmbPasswordRequiredException -> R.string.smb_password_required
+        it is SMB2GuestSigningRequiredException -> R.string.smb_guest_only
+        it is SMBApiException && it.statusCode in LOGON_FAILURES -> R.string.smb_logon_failed
+        else -> null
     }
+}
 
 private val LOGON_FAILURES = setOf(
     NtStatus.STATUS_LOGON_FAILURE, NtStatus.STATUS_PASSWORD_EXPIRED,
