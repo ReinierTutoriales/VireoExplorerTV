@@ -435,8 +435,12 @@
     <string name="smb_save_credentials_failed">No se pudieron guardar las credenciales</string>
     <string name="smb_resolve_timeout">Tiempo de espera agotado al resolver el servidor</string>
     <string name="smb_resolve_failed">No se pudo resolver el servidor</string>
-    <string name="support_open_update">Abrir versión %1$s</string>
-    <string name="support_open_update_hint">Abre la última versión en GitHub o escanea el código QR.</string>
+    <string name="support_install_update">Instalar versión %1$s</string>
+    <string name="support_install_hint">Descárgala de GitHub e instálala en este televisor.</string>
+    <string name="support_downloading">Descargando actualización… %1$d %%</string>
+    <string name="support_installing">Confirma la instalación en el diálogo del sistema.</string>
+    <string name="support_install_permission">Permite que VireoExplorerTV instale apps y vuelve a pulsar.</string>
+    <string name="support_install_failed">No se pudo instalar la actualización. Inténtalo de nuevo o escanea el código QR.</string>
     <string name="support_rate_limited">Se alcanzó el límite de consultas de GitHub. Inténtalo en unos minutos.</string>
     <string name="support_status_current">Actualizado</string>
     <string name="support_status_new">Nueva %1$s</string>
