@@ -677,7 +677,7 @@ def video_playback(tv, label, output):
         if time.monotonic() >= deadline:
             raise AssertionError(f"{label} could not pause and reveal video controls: {labels}")
         time.sleep(0.25)
-    tv.select("Info", strict=True)
+    tv.select("Info", strict=True, description=True)
     started = time.monotonic()
     deadline = started + 30
     while True:
@@ -691,15 +691,16 @@ def video_playback(tv, label, output):
         time.sleep(0.25)
     print(f"{label} first frame observation after opening Info: {time.monotonic() - started:.2f}s", flush=True)
     report_playback_numbers(tv, label)
-    tv.select("Info", strict=True)
-    tv.select("Subtitles", strict=True)
+    tv.select("Info", strict=True, description=True)
+    tv.select("Subtitles", strict=True, description=True)
     tv.text("Subtitles off", focused=True)
     tv.key("DPAD_DOWN")
     tv.find(lambda n: "vireo-video.srt" in (n.get("text") or ""),
             "focused sidecar subtitle track", focused=True)
     tv.key("DPAD_CENTER")
-    tv.desc("Play", focused=True)
-    tv.select("Info", strict=True)
+    # Closing the panel returns focus to the button that opened it.
+    tv.desc("Subtitles", focused=True)
+    tv.select("Info", strict=True, description=True)
     tv.find(lambda n: n.get("content-desc") == "Selected", "selected track icon")
     tv.find(lambda n: (n.get("text") or "").startswith("application/x-media3-cues"),
             "selected subtitle track")
@@ -708,13 +709,13 @@ def video_playback(tv, label, output):
     tv.key("MEDIA_PAUSE")
     tv.screenshot(output / f"{label.replace(' ', '-')}-video-subtitle.png")
     tv.desc("Play")
-    tv.select("Info", strict=True)
-    tv.select("Fit", strict=True)
-    tv.text("Zoom")
-    tv.select("Zoom", strict=True)
-    tv.text("Stretch")
-    tv.select("Stretch", strict=True)
-    tv.text("Fit")
+    tv.select("Info", strict=True, description=True)
+    tv.select("Fit", strict=True, description=True)
+    tv.desc("Zoom")
+    tv.select("Zoom", strict=True, description=True)
+    tv.desc("Stretch")
+    tv.select("Stretch", strict=True, description=True)
+    tv.desc("Fit")
     tv.key("MEDIA_PLAY")
     # OK must pause after the overlay hides, even if a hierarchy capture
     # would miss the brief visible playback controls.
@@ -741,7 +742,7 @@ def multitrack_playback(tv, label, output):
         if time.monotonic() >= deadline:
             raise AssertionError(f"{label} MKV controls unavailable: {labels}")
         time.sleep(0.25)
-    tv.select("Info", strict=True)
+    tv.select("Info", strict=True, description=True)
     deadline = time.monotonic() + 30
     while True:
         tree = tv.tree()
@@ -754,20 +755,21 @@ def multitrack_playback(tv, label, output):
         if time.monotonic() >= deadline:
             raise AssertionError(f"{label} MKV H264/AAC not ready: {labels}")
         time.sleep(0.25)
-    tv.select("Info", strict=True)
-    tv.select("Subtitles", strict=True)
+    tv.select("Info", strict=True, description=True)
+    tv.select("Subtitles", strict=True, description=True)
     tv.text("Subtitles off", focused=True)
     tv.key("DPAD_DOWN")
     tv.find(lambda n: bool(n.get("text")) and n.get("text") != "Subtitles off",
             "focused embedded subtitle", focused=True)
     tv.key("DPAD_CENTER")
-    tv.desc("Play", focused=True)
-    tv.select("Info", strict=True)
+    # Closing the panel returns focus to the button that opened it.
+    tv.desc("Subtitles", focused=True)
+    tv.select("Info", strict=True, description=True)
     tv.key("MEDIA_PLAY")
     tv.text("Subtitle cue active")
     tv.key("MEDIA_PAUSE")
     tv.screenshot(output / f"{label.replace(' ', '-')}-mkv-embedded.png")
-    tv.select("Info", strict=True)
+    tv.select("Info", strict=True, description=True)
     tv.key("BACK")
     tv.text("vireo-multitrack.mkv")
     print(f"PASS {label} Matroska H264/AAC and embedded subtitle cue", flush=True)
@@ -878,10 +880,10 @@ def large_smb_video(tv, output):
     tv.select(video, strict=True)
     tv.key("MEDIA_PAUSE")
     tv.find(lambda node: node.get("content-desc") == "Play", "large video paused", timeout=40)
-    tv.select("Info", strict=True)
+    tv.select("Info", strict=True, description=True)
     tv.find(lambda node: node.get("text") == "Video rendered", "large video rendered", timeout=30)
     report_playback_numbers(tv, "release SMB large video")
-    tv.select("Info", strict=True)
+    tv.select("Info", strict=True, description=True)
     tv.key("MEDIA_FAST_FORWARD")
     tv.key("MEDIA_FAST_FORWARD")
 
