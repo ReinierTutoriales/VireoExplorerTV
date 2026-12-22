@@ -31,6 +31,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -246,6 +247,7 @@ internal class SmbModel(application: Application) : AndroidViewModel(application
     var refresh by mutableIntStateOf(0)
     var search by mutableStateOf("")
     var transferJob by mutableStateOf<Job?>(null)
+        private set
     private val mutableProgress = MutableStateFlow(0L)
     val progress = mutableProgress.asStateFlow()
 
@@ -280,6 +282,24 @@ internal class SmbModel(application: Application) : AndroidViewModel(application
         entries = emptyList()
         search = ""
         error = null
+    }
+
+    /** Runs one remote operation at a time and keeps the process in the foreground while it is active. */
+    fun startTransfer(work: suspend () -> Unit) {
+        if (transferJob != null) return
+        reportProgress(0L)
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val keepAlive = TransferKeepAlive.start(getApplication(), viewModelScope)
+            try {
+                work()
+            } finally {
+                keepAlive.stop()
+                // Disconnecting clears the job first, so a later transfer must not be cleared by this one.
+                if (transferJob === coroutineContext[Job]) transferJob = null
+            }
+        }
+        transferJob = job
+        job.start()
     }
 
     fun reportProgress(bytes: Long) {
@@ -492,8 +512,7 @@ internal fun SmbBrowser(
         val request = pending
         pending = null
         if (uri != null && request != null && activeSession != null) {
-            smbModel.reportProgress(0L)
-            smbModel.transferJob = scope.launch {
+            smbModel.startTransfer {
                 try {
                     downloadSmb(activeSession, request.first, request.second.bytes, context.contentResolver, uri, smbModel::reportProgress)
                     smbModel.status = resources.getString(R.string.smb_download_verified)
@@ -502,8 +521,6 @@ internal fun SmbBrowser(
                     throw e
                 } catch (_: Exception) {
                     smbModel.status = resources.getString(R.string.smb_download_failed_partial)
-                } finally {
-                    smbModel.transferJob = null
                 }
             }
         }
@@ -512,8 +529,7 @@ internal fun SmbBrowser(
     val upload = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && activeSession != null && smbModel.transferJob == null) {
             val folder = path.toList()
-            smbModel.reportProgress(0L)
-            smbModel.transferJob = scope.launch {
+            smbModel.startTransfer {
                 try {
                     uploadSmb(activeSession, folder, context.contentResolver, uri, smbModel::reportProgress)
                     smbModel.status = resources.getString(R.string.smb_upload_verified)
@@ -523,7 +539,6 @@ internal fun SmbBrowser(
                 } catch (_: Exception) {
                     smbModel.status = resources.getString(R.string.smb_upload_failed)
                 } finally {
-                    smbModel.transferJob = null
                     smbModel.refresh++
                 }
             }
@@ -703,11 +718,11 @@ internal fun SmbBrowser(
             confirmLabel = stringResource(R.string.explorer_ok),
             validate = { if (!validSmbName(it)) invalidSmbMsg else null },
             onConfirm = { name ->
-                smbModel.transferJob = scope.launch {
+                smbModel.startTransfer {
                     try { createSmbFolder(activeSession, folder, name); smbModel.status = resources.getString(R.string.smb_folder_created) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { smbModel.status = resources.getString(R.string.smb_operation_failed) }
-                    finally { smbModel.transferJob = null; smbModel.refresh++ }
+                    finally { smbModel.refresh++ }
                 }
             },
             onDismiss = { newFolderDialog = false }
@@ -717,8 +732,7 @@ internal fun SmbBrowser(
     val savedToDownloadsTemplate = stringResource(R.string.smb_saved_to_downloads)
     fun saveDirectToDownloads(remotePath: String, entry: SmbEntry) {
         val sess = activeSession ?: return
-        smbModel.reportProgress(0L)
-        smbModel.transferJob = scope.launch {
+        smbModel.startTransfer {
             try {
                 val savedName = downloadSmbToLocalDownloads(sess, remotePath, entry, context, smbModel::reportProgress)
                 smbModel.status = String.format(savedToDownloadsTemplate, savedName)
@@ -728,8 +742,6 @@ internal fun SmbBrowser(
                 throw e
             } catch (_: Exception) {
                 smbModel.status = resources.getString(R.string.smb_downloads_failed)
-            } finally {
-                smbModel.transferJob = null
             }
         }
     }
@@ -837,11 +849,11 @@ internal fun SmbBrowser(
             confirmLabel = stringResource(R.string.explorer_ok),
             validate = { if (!validSmbName(it)) invalidSmbMsg else null },
             onConfirm = { name ->
-                smbModel.transferJob = scope.launch {
+                smbModel.startTransfer {
                     try { renameSmbEntry(activeSession, folder, renaming, name); smbModel.status = resources.getString(R.string.smb_renamed) }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { smbModel.status = resources.getString(R.string.smb_operation_failed) }
-                    finally { smbModel.transferJob = null; smbModel.refresh++ }
+                    finally { smbModel.refresh++ }
                 }
             },
             onDismiss = { renameTarget = null }
@@ -853,10 +865,12 @@ internal fun SmbBrowser(
         val folder = path.toList()
         TvConfirmDialog(
             title = stringResource(R.string.smb_confirm_delete_title),
-            message = deleting.name + if (deleting.directory) "\nOnly empty folders can be deleted." else "\nThis cannot be undone.",
+            message = deleting.name + "\n" + stringResource(
+                if (deleting.directory) R.string.smb_delete_folder_hint else R.string.smb_delete_file_hint
+            ),
             confirmLabel = stringResource(R.string.explorer_action_delete),
             onConfirm = {
-                smbModel.transferJob = scope.launch {
+                smbModel.startTransfer {
                     try {
                         deleteSmbEntry(activeSession, folder, deleting)
                         smbModel.status = resources.getString(R.string.smb_deleted)
@@ -866,7 +880,6 @@ internal fun SmbBrowser(
                     } catch (_: Exception) {
                         smbModel.status = resources.getString(R.string.smb_delete_failed)
                     } finally {
-                        smbModel.transferJob = null
                         smbModel.refresh++
                     }
                 }
@@ -1000,8 +1013,7 @@ internal fun SmbBrowser(
                             onClick = paste@{
                                 if (smbModel.transferJob != null || explorerModel.clipboard !== localClipboard) return@paste
                                 val folder = path.toList()
-                                smbModel.reportProgress(0L)
-                                smbModel.transferJob = scope.launch {
+                                smbModel.startTransfer {
                                     var uploaded = 0
                                     try {
                                         val started = copySmbClipboardFiles(
@@ -1024,7 +1036,6 @@ internal fun SmbBrowser(
                                         smbModel.status = if (uploaded == 0) resources.getString(R.string.smb_upload_failed)
                                         else resources.getString(R.string.smb_clipboard_partial, uploaded)
                                     } finally {
-                                        smbModel.transferJob = null
                                         smbModel.refresh++
                                     }
                                 }
@@ -1123,7 +1134,7 @@ internal fun SmbBrowser(
             smbModel.status?.let { Text(it, color = colors.primary, style = MaterialTheme.typography.bodyMedium) }
             smbModel.error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
             if (smbModel.listingTruncated) {
-                Text(stringResource(R.string.smb_listing_truncated, SMB_LIST_LIMIT),
+                Text(pluralStringResource(R.plurals.smb_listing_truncated, SMB_LIST_LIMIT, SMB_LIST_LIMIT),
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
             if (transfer != null) {
