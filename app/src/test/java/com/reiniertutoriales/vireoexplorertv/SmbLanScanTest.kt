@@ -1,10 +1,21 @@
 package com.reiniertutoriales.vireoexplorertv
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class SmbLanScanTest {
     private fun ip(vararg parts: Int) = ByteArray(4) { parts[it].toByte() }
@@ -17,8 +28,15 @@ class SmbLanScanTest {
         assertTrue(hosts.none { it.contentEquals(ip(192, 168, 1, 37)) })
     }
 
-    @Test fun largeOrInvalidPrefixesFallBackToOwnSlash24() {
-        assertEquals(253, ipv4SubnetHosts(ip(10, 0, 2, 15), 16).size)
+    @Test fun largeSubnetsStopAtOwnSlash20AndStartNearby() {
+        val hosts = ipv4SubnetHosts(ip(10, 0, 18, 15), 16)
+        assertEquals(4093, hosts.size)
+        assertTrue(hosts.take(255).all { it[2].toInt() == 18 })
+        assertArrayEquals(ip(10, 0, 16, 1), hosts[255])
+        assertArrayEquals(ip(10, 0, 31, 254), hosts.last())
+    }
+
+    @Test fun smallerAndInvalidPrefixes() {
         assertEquals(253, ipv4SubnetHosts(ip(10, 0, 2, 15), 32).size)
         assertEquals(1021, ipv4SubnetHosts(ip(172, 16, 5, 9), 22).size)
         assertEquals(listOf(ip(10, 0, 0, 2).toList()), ipv4SubnetHosts(ip(10, 0, 0, 1), 30).map { it.toList() })
@@ -54,6 +72,55 @@ class SmbLanScanTest {
         val groups = statusResponse(7, Triple("WORKGROUP", 0x00, true))
         assertNull(parseNetbiosStatusName(groups, groups.size, 7))
         assertNull(parseNetbiosStatusName(response, 60, 7))
+    }
+
+    private fun address(last: Int) = InetAddress.getByAddress(ip(192, 168, 1, last))
+
+    @Test fun scanRetriesOnlySilentNearbyHostsAndNamesOpenOnes() = runBlocking {
+        val calls = ConcurrentLinkedQueue<Pair<Int, Int>>()
+        val updates = scanSmbHosts(
+            near = listOf(address(1), address(2), address(3)), far = listOf(address(200)),
+            probe = { target, timeout ->
+                val last = target.address[3].toInt() and 0xFF
+                calls += last to timeout
+                when {
+                    last == 1 || last == 2 && timeout > 1000 -> SmbProbe.OPEN
+                    last == 3 -> SmbProbe.CLOSED
+                    else -> SmbProbe.SILENT
+                }
+            },
+            name = { if (it == address(1)) "NAS" else null },
+        ).toList()
+        assertEquals(listOf(1, 2, 2, 3, 200), calls.map { it.first }.sorted())
+        val end = updates.last()
+        assertEquals(setOf(LanSmbHost("192.168.1.1", "NAS"), LanSmbHost("192.168.1.2", null)), end.hosts.toSet())
+        assertEquals(7, end.total)
+        assertEquals(end.total, end.probed)
+    }
+
+    @Test fun openHostIsListedBeforeItsNameAndTheRestOfTheScan() = runBlocking {
+        val listed = CountDownLatch(1)
+        scanSmbHosts(
+            near = listOf(address(1), address(2)), far = emptyList(),
+            probe = { target, _ ->
+                if (target == address(1)) SmbProbe.OPEN
+                else SmbProbe.CLOSED.also { assertTrue(listed.await(5, TimeUnit.SECONDS)) }
+            },
+            name = { assertTrue(listed.await(5, TimeUnit.SECONDS)); "NAS" },
+        ).flowOn(Dispatchers.IO).collect { if (it.hosts.isNotEmpty()) listed.countDown() }
+        assertEquals(0L, listed.count)
+    }
+
+    @Test fun searchKeepsScanResultsWhenMdnsFailsAndMergesResolvedAddresses() = runBlocking {
+        val scan = flowOf(LanScan(listOf(LanSmbHost("192.168.1.5", "DISKSTATION")), 1, 1))
+        val failedMdns = searchSmbServers(flow { error("no mDNS") }, scan) { error("unused") }.toList().last()
+        assertEquals(listOf("DISKSTATION"), failedMdns.services.map { it.name })
+        assertEquals(100, failedMdns.percent)
+        assertFalse(failedMdns.failed)
+        assertTrue(searchSmbServers(flow { error("no mDNS") }, flow { error("no LAN") }) { "" }.toList().last().failed)
+        // Same server under another name: one entry, with its address.
+        val merged = searchSmbServers(flowOf(listOf(SmbService("Salon", null))), scan) { "192.168.1.5" }.toList().last()
+        assertEquals(listOf(SmbService("Salon", null, "192.168.1.5")), merged.services)
     }
 
     @Test fun mergeDropsScannedHostsAlreadyAdvertised() {
