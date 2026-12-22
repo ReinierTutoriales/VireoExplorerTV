@@ -35,14 +35,41 @@ finish() {
   exit "$status"
 }
 trap finish EXIT
+# Same readiness contract as tests/tv_runtime.py: transport, boot and package manager answering twice in a row.
+# sys.boot_completed alone can precede an adb transport drop (exit 255 on run 50947770400).
+wait_ready() {
+  local ready=0 deadline=$((SECONDS + 600))
+  while (( SECONDS < deadline )); do
+    if [[ "$(timeout 10 adb -s emulator-5554 get-state 2>/dev/null)" == device ]] &&
+       [[ "$(timeout 10 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] &&
+       timeout 10 adb -s emulator-5554 shell pm path android 2>/dev/null | grep -q '^package:'; then
+      (( ++ready >= 2 )) && { echo "ADB transport, Android boot and package manager ready"; return 0; }
+    else
+      ready=0
+    fi
+    sleep 2
+  done
+  echo "Emulator readiness deadline exceeded" >&2
+  return 1
+}
+# Setup commands are idempotent: retry them once the device is ready again.
+adb_setup() {
+  local attempt
+  for attempt in 1 2 3; do
+    timeout 60 adb -s emulator-5554 shell "$@" && return 0
+    echo "adb shell $1 failed (attempt $attempt); waiting for the device" >&2
+    wait_ready
+  done
+  return 1
+}
 timeout 180 adb -s emulator-5554 wait-for-device
-timeout 600 bash -c 'until [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+wait_ready
 for setting in window_animation_scale transition_animation_scale animator_duration_scale; do
-  adb -s emulator-5554 shell settings put global "$setting" 0
+  adb_setup settings put global "$setting" 0
 done
 
 # Seed a scrollable grid with a known first folder on the disposable TV image.
-adb -s emulator-5554 shell 'for i in $(seq 1 48); do mkdir -p /sdcard/000-Profile-$i || exit 1; done'
+adb_setup 'for i in $(seq 1 48); do mkdir -p /sdcard/000-Profile-$i || exit 1; done'
 gradle :app:generateReleaseBaselineProfile --stacktrace
 profile_dir=app/src/release/generated/baselineProfiles
 test -s "$profile_dir/baseline-prof.txt"
