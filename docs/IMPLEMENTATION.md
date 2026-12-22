@@ -368,7 +368,7 @@ Compose Foundation 1.13.1 y TV Material 1.1.0, sin cambios de dependencias. Men�
 Se usa la carpeta azul con la firma circular del propietario. PNG fuente de 1254 × 1254, SHA-256 `247051f5301715835316379e518d3e8c8679d8806fe47e4219e65703750f8afd`. El ajuste centra la carpeta sin alterar la proporción. El nombre se mantiene en la etiqueta del sistema.
 
 - Android 7 y 7.1 usan iconos cuadrados de 80 a 320 px. Desde API 26, icono adaptativo de 108 dp por capa con fondo negro. La firma forma parte del original. Android TV no usa iconos temáticos.
-- Banner 16:9 de 160 × 90 a 640 × 360. Desde el 2026-12-22 sigue el estilo de la familia Vireo y lleva el nombre; véase más abajo.
+- Banner 16:9. Desde el 2026-12-22 sigue el estilo de la familia Vireo y lleva el nombre; véase más abajo.
 - Verificadas las dimensiones de 15 PNG y el encaje circular de los símbolos en cinco densidades. Pendiente de verificar en un lanzador físico.
 - https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines
 - https://developer.android.com/develop/ui/compose/system/icon_design_adaptive
@@ -414,10 +414,10 @@ Se probaron en JVM cuatro imágenes de 96 MiB creadas con FATtools 1.1.23 (MBR y
 
 En TV, el banner anterior era una carpeta pequeña sobre negro y dejaba franjas vacías. Ahora sigue el estilo de VireoFlux TV y VireoLumaTV Browser: fondo negro a sangre completa y la firma circular menta (`#80DCC0`) como «V» de «ireoExplorer», con el resto del nombre en blanco. Debajo va una etiqueta menta con un icono de carpeta y «TV» que identifica el explorador de archivos. La nota oficial exige texto en el banner. El grupo se centra con un margen lateral del 6 %. El nombre es una marca y se mantiene igual en ambos idiomas. El texto está rasterizado con Inter Display (SIL OFL 1.1) y la app no distribuye ninguna fuente.
 
-- Hay cinco banners PNG, de 160 × 90 a 640 × 360. SHA-256 del de xxxhdpi: `1c693d859626bdd94c397f5226924818022f78acf1771f9796226ae4b33c7546`.
+- El banner es un único vector, `drawable/banner.xml` (160 × 90 dp, viewport de 640 × 360), con el texto convertido en contornos. El launcher lo dibuja al tamaño de la tarjeta, así que no se pixela al ampliarse en 1080p ni en 4K. Los cinco PNG anteriores, que el launcher escalaba por encima de su resolución, se eliminaron. VectorDrawable existe en el framework desde API 21 y minSdk es 24. Cada trazado tiene menos de 800 caracteres, el límite de la comprobación VectorPath de lint.
 - Desde API 26, la capa frontal del icono adaptativo es el vector `vireo_launcher_foreground.xml`, con la firma de 64 dp dentro del círculo seguro de 66 dp sobre fondo negro. Se eliminaron los cinco PNG de esa capa.
 - En API 24 y 25 se usan iconos cuadrados PNG de 80 a 320 px con la misma composición.
-- La geometría de la firma se ajustó al PNG aprobado por mínimos cuadrados sobre ocho vértices. Se revisaron renders en mdpi y xxxhdpi. Falta comprobarlo en una TV física.
+- La geometría de la firma se ajustó al PNG aprobado por mínimos cuadrados sobre ocho vértices. El SVG equivalente se revisó renderizado con Chromium a 1920 × 1080. Falta comprobarlo en una TV física.
 - [Recursos para TV](https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines), consultados el 2026-12-22.
 - [Zona segura adaptativa](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive)
 - [Calidad de TV](https://developer.android.com/develop/adaptive-apps/quality-guidelines/tv-app-quality)
