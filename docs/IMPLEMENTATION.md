@@ -410,6 +410,15 @@ Al elegir un archivo se pide confirmación para copiarlo a Descargas. La copia u
 
 Se probaron en JVM cuatro imágenes de 96 MiB creadas con FATtools 1.1.23 (MBR y GPT con FAT32 y exFAT). En cada una se recuperó un archivo de 198913 bytes con nombre Unicode en una subcarpeta. Se verificaron también 25 archivos de una imagen NTFS de 128 MiB creada con mkntfs y ntfscp. Los bytes se compararon con los originales. Estas herramientas de prueba no se distribuyen. Las pruebas unitarias incluyen corrupción de tablas, lecturas cortas, direcciones de 64 bits, cancelación y registros NTFS inválidos. Falta comprobar la solicitud de permiso, el mando y la conexión física en Android TV y Google TV.
 
+## Actualizador integrado (2026-12-22)
+
+Antes, «Abrir versión» de Soporte solo abría la página de la release con `ACTION_VIEW`. En las TV sin navegador fallaba y, con navegador, la instalación quedaba fuera de la app. Ahora `AppUpdate.kt` descarga `VireoExplorerTV-<tag>.apk` desde las descargas de releases de este repositorio, comprueba el tamaño y el SHA-256 que GitHub publica en el campo `digest` del asset, y verifica con `getPackageArchiveInfo` que es este paquete con un `versionCode` mayor. Después lo instala con una sesión de `PackageInstaller`. `UpdateInstallReceiver` (no exportado) abre la confirmación del sistema y comunica el resultado a la pantalla. Si falta el permiso de orígenes desconocidos se abre `ACTION_MANAGE_UNKNOWN_APP_SOURCES`. Se eliminaron `html_url` y los textos de «Abrir versión».
+
+- Las releases 0.1.6 y 0.1.7 están firmadas con el mismo certificado (SHA-256 `B6:42:66:16:…:31:A3`), así que la actualización sobre una instalación anterior es válida.
+- Las versiones instaladas hasta la 0.1.7 tienen el actualizador antiguo: hay que instalar a mano una vez la primera versión que incluya este cambio.
+- Validado: `assembleDebug`, `lintDebug` sin errores y `ReleaseApkTest`/`SupportScreenTest`. Falta probar descarga e instalación en una TV física.
+- [PackageInstaller](https://developer.android.com/reference/android/content/pm/PackageInstaller) y [assets de releases](https://docs.github.com/en/rest/releases/assets), consultados el 2026-12-22.
+
 ## Banner e icono de la familia Vireo (2026-12-22)
 
 El propietario rechazó el banner anterior, una carpeta pequeña sobre negro. El banner, el icono y el logo del README ahora salen de `scripts/build-brand-assets.py`, adaptado del generador de ReinierTutoriales/VireoFlux-TV (`tooling/build-brand-assets.py` en f6cf9c6). Antes de adaptarlo se comprobó que el generador original reproduce byte a byte el `vireoflux-readme.svg` y el `vireoflux-banner.svg` de Flux. Solo cambia el texto, «ireoExplorer»; la insignia, los colores, la etiqueta y las medidas son los de Flux. Como el nombre es más largo y ocupa el mismo ancho que «ireoFlux», sus letras quedan al 65 % de la altura de las de Flux.

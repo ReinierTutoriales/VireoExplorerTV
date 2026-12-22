@@ -5,7 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
-import android.util.JsonReader
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,17 +26,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.net.URL
-import javax.net.ssl.HttpsURLConnection
 
-private const val REPO = "ReinierTutoriales/VireoExplorerTV"
-private const val RELEASES_URL = "https://github.com/$REPO/releases/latest"
+private const val RELEASES_URL = "https://github.com/$UPDATE_REPO/releases/latest"
 private const val UPDATE_CACHE_MS = 5 * 60 * 1000L
-
-private data class LatestRelease(val tag: String, val url: String)
 
 private sealed interface UpdateState {
     data object Idle : UpdateState
@@ -47,13 +41,22 @@ private sealed interface UpdateState {
     data object Failed : UpdateState
 }
 
+/** Progress of downloading and installing an available release. */
+private sealed interface InstallState {
+    data object Idle : InstallState
+    data class Downloading(val percent: Int) : InstallState
+    data object Installing : InstallState
+    data object NeedsPermission : InstallState
+    data object Failed : InstallState
+}
+
 private var cachedUpdateState: UpdateState? = null
 private var cachedUpdateAtMs: Long = 0L
 
 private enum class SupportLink(val label: Int, val icon: Int, val qr: Int, val url: String) {
     RELEASES(R.string.support_releases, R.drawable.symbol_download, R.drawable.qr_releases, RELEASES_URL),
     ISSUES(R.string.support_issues, R.drawable.symbol_info, R.drawable.qr_issues,
-        "https://github.com/$REPO/issues"),
+        "https://github.com/$UPDATE_REPO/issues"),
     PAYPAL(R.string.support_paypal, R.drawable.symbol_star, R.drawable.qr_paypal,
         "https://www.paypal.com/paypalme/ReinierTutoriales")
 }
@@ -71,39 +74,6 @@ internal fun newerRelease(installed: String, tag: String): Boolean {
     val latest = parts(tag)
     val index = current.indices.firstOrNull { current[it] != latest[it] } ?: return false
     return latest[index] > current[index]
-}
-
-private class GitHubRateLimitException : Exception()
-
-private suspend fun fetchLatestRelease(): LatestRelease = withContext(Dispatchers.IO) {
-    val connection = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpsURLConnection
-    try {
-        connection.connectTimeout = 5000
-        connection.readTimeout = 7000
-        connection.instanceFollowRedirects = false
-        connection.setRequestProperty("User-Agent", "VireoExplorerTV/" + BuildConfig.VERSION_NAME)
-        val code = connection.responseCode
-        if (code == 403 || code == 429) throw GitHubRateLimitException()
-        check(code == 200)
-        var tag: String? = null
-        var htmlUrl: String? = null
-        JsonReader(connection.inputStream.reader(Charsets.UTF_8)).use { reader ->
-            reader.beginObject()
-            while (reader.hasNext()) {
-                when (reader.nextName()) {
-                    "tag_name" -> tag = reader.nextString()
-                    "html_url" -> htmlUrl = reader.nextString()
-                    else -> reader.skipValue()
-                }
-            }
-            reader.endObject()
-        }
-        val resolvedTag = checkNotNull(tag?.takeIf { it.isNotBlank() }) { "Missing release tag" }
-        val safeUrl = htmlUrl?.takeIf { it.startsWith("https://github.com/$REPO/") } ?: RELEASES_URL
-        LatestRelease(resolvedTag, safeUrl)
-    } finally {
-        connection.disconnect()
-    }
 }
 
 @Composable
@@ -129,6 +99,17 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
         )
     }
 
+    var installState by remember { mutableStateOf<InstallState>(InstallState.Idle) }
+    var installJob by remember { mutableStateOf<Job?>(null) }
+    val installResult by UpdateInstallEvents.latest.collectAsState()
+    LaunchedEffect(installResult) {
+        when (installResult) {
+            is InstallResult.Failed -> installState = InstallState.Failed
+            InstallResult.Cancelled -> installState = InstallState.Idle
+            else -> Unit
+        }
+    }
+
     val abi = remember { Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "unknown" } }
 
     fun checkVersion(force: Boolean = false) {
@@ -148,6 +129,7 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
                 val next = if (newerRelease(BuildConfig.VERSION_NAME, release.tag)) {
                     UpdateState.Available(release)
                 } else {
+                    clearDownloadedUpdates(context)
                     UpdateState.UpToDate(release.tag)
                 }
                 cachedUpdateState = next
@@ -159,6 +141,39 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
                 updateState = UpdateState.RateLimited
             } catch (_: Exception) {
                 updateState = UpdateState.Failed
+            }
+        }
+    }
+
+    fun installRelease(release: LatestRelease) {
+        if (installJob?.isActive == true) return
+        val apk = release.apk
+        if (apk == null) {
+            installState = InstallState.Failed
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
+            installState = InstallState.NeedsPermission
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                )
+            } catch (_: RuntimeException) {
+                installState = InstallState.Failed
+            }
+            return
+        }
+        installState = InstallState.Downloading(0)
+        installJob = scope.launch {
+            try {
+                val file = downloadUpdate(context, apk) { installState = InstallState.Downloading(it) }
+                installState = InstallState.Installing
+                installUpdate(context, file)
+            } catch (e: CancellationException) {
+                installState = InstallState.Idle
+                throw e
+            } catch (_: Exception) {
+                installState = InstallState.Failed
             }
         }
     }
@@ -232,20 +247,29 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
             ) {
                 val currentUpdate = updateState
                 if (currentUpdate is UpdateState.Available) {
+                    val tag = currentUpdate.release.tag
                     ListItem(
                         selected = true,
                         modifier = Modifier.focusRequester(initialFocus).onFocusChanged {
                             if (it.hasFocus) { active = SupportLink.RELEASES; unavailable = false }
                         },
-                        onClick = { openUrl(currentUpdate.release.url, SupportLink.RELEASES) },
+                        onClick = { installRelease(currentUpdate.release) },
                         leadingContent = {
                             IconBadge(R.drawable.symbol_download, VireoInternalTone)
                         },
                         headlineContent = {
-                            Text(stringResource(R.string.support_open_update, currentUpdate.release.tag))
+                            Text(stringResource(R.string.support_install_update, tag))
                         },
                         supportingContent = {
-                            Text(stringResource(R.string.support_open_update_hint))
+                            Text(
+                                when (val install = installState) {
+                                    InstallState.Idle -> stringResource(R.string.support_install_hint)
+                                    is InstallState.Downloading -> stringResource(R.string.support_downloading, install.percent)
+                                    InstallState.Installing -> stringResource(R.string.support_installing)
+                                    InstallState.NeedsPermission -> stringResource(R.string.support_install_permission)
+                                    InstallState.Failed -> stringResource(R.string.support_install_failed)
+                                }
+                            )
                         },
                         shape = ListItemDefaults.shape(VireoCardShape),
                         colors = itemColors,

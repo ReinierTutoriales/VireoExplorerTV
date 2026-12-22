@@ -431,8 +431,12 @@
     <string name="smb_save_credentials_failed">Could not save credentials</string>
     <string name="smb_resolve_timeout">Server resolution timed out</string>
     <string name="smb_resolve_failed">Server resolution failed</string>
-    <string name="support_open_update">Open release %1$s</string>
-    <string name="support_open_update_hint">Open the latest GitHub release page or scan the QR code.</string>
+    <string name="support_install_update">Install version %1$s</string>
+    <string name="support_install_hint">Download it from GitHub and install it on this TV.</string>
+    <string name="support_downloading">Downloading update… %1$d%%</string>
+    <string name="support_installing">Confirm the installation in the system dialog.</string>
+    <string name="support_install_permission">Allow VireoExplorerTV to install apps, then press again.</string>
+    <string name="support_install_failed">The update could not be installed. Try again or scan the QR code.</string>
     <string name="support_rate_limited">GitHub rate limit reached. Try again in a few minutes.</string>
     <string name="support_status_current">Up to date</string>
     <string name="support_status_new">Update %1$s</string>
