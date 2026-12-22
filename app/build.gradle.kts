@@ -22,6 +22,14 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.savedstate)
     implementation(libs.profileinstaller)
     implementation(libs.smbj)
+    implementation(libs.smbj.rpc)
+    constraints {
+        // smbj-rpc asks for the server flavour of Guava, which needs newer Java APIs than Android 7 has.
+        implementation(libs.guava)
+        // smbj-rpc asks for commons-io 2.7 and commons-lang3 3.4, which have published vulnerabilities.
+        implementation(libs.commons.io)
+        implementation(libs.commons.lang3)
+    }
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
     implementation(libs.media3.session)

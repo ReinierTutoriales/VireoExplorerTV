@@ -15,24 +15,31 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -47,6 +54,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -56,11 +64,13 @@ import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.IconButton
 import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.ListItem
+import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -142,6 +152,8 @@ internal fun MediaViewer(
     var seekable by remember(playlist) { mutableStateOf(false) }
     var firstFrame by remember(playlist) { mutableStateOf(false) }
     var captionPresent by remember(playlist) { mutableStateOf(false) }
+    var captionsAtBottom by remember(playlist) { mutableStateOf(false) }
+    var controlsHeight by remember { mutableIntStateOf(0) }
     // Diagnostics for the Info panel and the TV runtime tests; they do not change playback.
     var firstFrameMs by remember(playlist) { mutableLongStateOf(-1L) }
     var throughput by remember(playlist) { mutableStateOf<ActiveThroughput?>(null) }
@@ -313,6 +325,7 @@ internal fun MediaViewer(
                 }
                 override fun onCues(cueGroup: androidx.media3.common.text.CueGroup) {
                     captionPresent = cueGroup.cues.isNotEmpty()
+                    captionsAtBottom = cueGroup.cues.any(::isBottomCue)
                 }
                 override fun onPlayerError(value: PlaybackException) {
                     playbackFailure = value
@@ -383,6 +396,7 @@ internal fun MediaViewer(
 
     val controlsFocus = remember { FocusRequester() }
     val panelFocus = remember { FocusRequester() }
+    val panelButtonFocus = remember { PlayerPanel.entries.associateWith { FocusRequester() } }
     val errorFocus = remember { FocusRequester() }
     val surfaceFocus = remember { FocusRequester() }
     val video = activeEntry.mime.startsWith("video/") || tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO }
@@ -413,9 +427,11 @@ internal fun MediaViewer(
         if (error != null || subtitleError != null) controlsVisible = true
     }
     fun closePanel() {
+        val closed = panel
         val wasTrackPanel = trackPanelOpen
         panel = PlayerPanel.NONE
-        if (wasTrackPanel) controlsFocus.requestFocus()
+        // Back to the button that opened the panel; it can be missing when the tracks changed meanwhile.
+        if (wasTrackPanel && !panelButtonFocus.getValue(closed).requestFocus()) controlsFocus.requestFocus()
     }
     fun togglePanel(target: PlayerPanel) {
         controlsVisible = true
@@ -515,6 +531,7 @@ internal fun MediaViewer(
             delay(1000L)
         }
     }
+    val captionLift = with(LocalDensity.current) { (controlsHeight - CONTROLS_FADE.roundToPx()).coerceAtLeast(0).toFloat() }
     val title = metadata.title?.toString()?.takeIf { it.isNotBlank() } ?: activeEntry.name
     Box(
         Modifier.fillMaxSize().background(Color.Black).onPreviewKeyEvent { event ->
@@ -618,7 +635,12 @@ internal fun MediaViewer(
                 if (it.player !== player) it.player = player
                 if (it.keepScreenOn != playing) it.keepScreenOn = playing
                 if (it.resizeMode != aspectModes[aspect]) it.resizeMode = aspectModes[aspect]
-                it.subtitleView?.setFractionalTextSize(captionFractions[captionSize])
+                it.subtitleView?.apply {
+                    setFractionalTextSize(captionFractions[captionSize])
+                    // Bottom captions move above the controls; SRT, ASS and bitmap cues are positioned differently,
+                    // so the whole view moves instead of its bottom padding. Captions placed higher stay put.
+                    translationY = if (controlsVisible && captionsAtBottom) -captionLift else 0f
+                }
             },
             onRelease = { it.player = null; it.keepScreenOn = false; playerView = null },
             modifier = Modifier.fillMaxSize()
@@ -679,7 +701,7 @@ internal fun MediaViewer(
             video && !firstFrame && !ended -> stringResource(R.string.player_waiting_video)
             else -> null
         }
-        if (status != null) {
+        if (status != null && panel == PlayerPanel.NONE) {
             Text(
                 status,
                 modifier = Modifier.align(Alignment.Center)
@@ -751,8 +773,9 @@ internal fun MediaViewer(
         if (controlsVisible && error == null) {
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .onSizeChanged { controlsHeight = it.height }
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
-                    .padding(start = 56.dp, end = 56.dp, top = 80.dp, bottom = 32.dp),
+                    .padding(start = 56.dp, end = 56.dp, top = CONTROLS_FADE, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 subtitleError?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium) }
@@ -801,52 +824,37 @@ internal fun MediaViewer(
                             enabled = currentIndex < playlist.lastIndex
                         ) { goTo(currentIndex + 1) }
                     }
-                    // Secondary actions stay on one line; they scroll instead of wrapping on narrow layouts.
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                        Row(
-                            Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            VireoOutlinedButton(
-                                text = stringResource(R.string.player_subtitles),
-                                icon = R.drawable.symbol_subtitles,
-                                enabled = p != null,
-                                onClick = { togglePanel(PlayerPanel.SUBTITLES) }
-                            )
-                            if (hasAudioTracks) {
-                                VireoOutlinedButton(
-                                    text = stringResource(R.string.player_audio),
-                                    icon = R.drawable.symbol_volume_up,
-                                    onClick = { togglePanel(PlayerPanel.AUDIO) }
-                                )
-                            }
-                            if (video && selectableVideoTracks > 1) {
-                                VireoOutlinedButton(
-                                    text = stringResource(R.string.player_video_tracks),
-                                    icon = R.drawable.symbol_movie,
-                                    onClick = { togglePanel(PlayerPanel.VIDEO) }
-                                )
-                            }
-                            if (video) {
-                                VireoOutlinedButton(
-                                    text = aspectLabels[aspect],
-                                    icon = R.drawable.symbol_aspect_ratio,
-                                    onClick = { aspect = (aspect + 1) % aspectModes.size; interaction++ }
-                                )
-                            }
-                            VireoOutlinedButton(
-                                text = speeds[speedIndex].toString() + "×",
-                                icon = R.drawable.symbol_speed,
-                                enabled = p != null,
-                                onClick = { speedIndex = (speedIndex + 1) % speeds.size; interaction++ }
-                            )
-                            VireoOutlinedButton(
-                                text = stringResource(R.string.player_info),
-                                icon = R.drawable.symbol_info,
-                                onClick = { togglePanel(PlayerPanel.INFO) }
-                            )
+                    Spacer(Modifier.weight(1f))
+                    // Icon-only until focused, so every action fits without scrolling or clipping.
+                    PlayerAction(
+                        R.drawable.symbol_subtitles, stringResource(R.string.player_subtitles),
+                        modifier = Modifier.focusRequester(panelButtonFocus.getValue(PlayerPanel.SUBTITLES)),
+                        enabled = p != null
+                    ) { togglePanel(PlayerPanel.SUBTITLES) }
+                    if (hasAudioTracks) {
+                        PlayerAction(
+                            R.drawable.symbol_volume_up, stringResource(R.string.player_audio),
+                            modifier = Modifier.focusRequester(panelButtonFocus.getValue(PlayerPanel.AUDIO))
+                        ) { togglePanel(PlayerPanel.AUDIO) }
+                    }
+                    if (video && selectableVideoTracks > 1) {
+                        PlayerAction(
+                            R.drawable.symbol_movie, stringResource(R.string.player_video_tracks),
+                            modifier = Modifier.focusRequester(panelButtonFocus.getValue(PlayerPanel.VIDEO))
+                        ) { togglePanel(PlayerPanel.VIDEO) }
+                    }
+                    if (video) {
+                        PlayerAction(R.drawable.symbol_aspect_ratio, aspectLabels[aspect]) {
+                            aspect = (aspect + 1) % aspectModes.size
+                            interaction++
                         }
+                    }
+                    PlayerAction(R.drawable.symbol_speed, speeds[speedIndex].toString() + "×", enabled = p != null) {
+                        speedIndex = (speedIndex + 1) % speeds.size
+                        interaction++
+                    }
+                    PlayerAction(R.drawable.symbol_info, stringResource(R.string.player_info)) {
+                        togglePanel(PlayerPanel.INFO)
                     }
                 }
             }
@@ -855,8 +863,17 @@ internal fun MediaViewer(
         if (controlsVisible && error == null && panel != PlayerPanel.NONE) {
             Column(
                 Modifier.align(Alignment.TopEnd)
-                    .padding(top = 32.dp, end = 32.dp, bottom = 200.dp)
+                    .padding(top = 32.dp, end = 56.dp, bottom = 200.dp)
                     .width(440.dp)
+                    .focusProperties {
+                        // The D-pad stays inside the open panel; Back or a choice closes it.
+                        onExit = {
+                            if (requestedFocusDirection != FocusDirection.Enter && requestedFocusDirection != FocusDirection.Exit) {
+                                cancelFocusChange()
+                            }
+                        }
+                    }
+                    .focusGroup()
                     .background(colors.surface.copy(alpha = 0.97f), VireoCardShape)
                     .border(BorderStroke(1.dp, colors.borderVariant), VireoCardShape)
                     .padding(16.dp),
@@ -884,7 +901,8 @@ internal fun MediaViewer(
                             stringResource(R.string.player_caption_medium),
                             stringResource(R.string.player_caption_large)
                         )
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // The padding leaves room for the focus scale of the first and last rows.
+                        LazyColumn(contentPadding = PaddingValues(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             item(key = "off") {
                                 PanelOption(
                                     stringResource(R.string.player_subtitles_off),
@@ -950,7 +968,8 @@ internal fun MediaViewer(
                         val type = if (panel == PlayerPanel.AUDIO) C.TRACK_TYPE_AUDIO else C.TRACK_TYPE_VIDEO
                         val groups = tracks.groups.filter { it.type == type }
                         val automatic = p.trackSelectionParameters.overrides.keys.none { it.type == type }
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // The padding leaves room for the focus scale of the first and last rows.
+                        LazyColumn(contentPadding = PaddingValues(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             item(key = "auto") {
                                 PanelOption(
                                     stringResource(R.string.player_automatic),
@@ -992,6 +1011,14 @@ internal fun MediaViewer(
 private enum class PlayerPanel { NONE, SUBTITLES, AUDIO, VIDEO, INFO }
 
 private const val NEXT_ITEM_PRELOAD_US = 5_000_000L
+private val CONTROLS_FADE = 80.dp
+
+/** Whether a cue sits in the lower part of the picture, where the controls would cover it. */
+internal fun isBottomCue(cue: Cue): Boolean = when {
+    cue.line == Cue.DIMEN_UNSET -> true
+    cue.lineType == Cue.LINE_TYPE_NUMBER -> cue.line < 0f
+    else -> cue.line >= 0.6f
+}
 
 /** Near the end a file counts as watched and reopens from the start, as in Kodi and Plex. */
 internal fun resumePositionToSave(positionMs: Long, durationMs: Long): Long {
@@ -1028,6 +1055,40 @@ private fun TransportButton(
         } else IconButtonDefaults.colors()
     ) {
         Icon(painterResource(icon), contentDescription = description, modifier = Modifier.size(if (primary) 32.dp else 26.dp))
+    }
+}
+
+/** Secondary player action: an icon that shows its label while focused. */
+@Composable
+internal fun PlayerAction(
+    icon: Int,
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = modifier.onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },
+        enabled = enabled,
+        shape = ClickableSurfaceDefaults.shape(VireoPillShape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = colors.surfaceVariant.copy(alpha = 0.8f),
+            contentColor = colors.onSurface
+        )
+    ) {
+        Row(
+            Modifier.height(52.dp).padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(24.dp))
+            if (focused) {
+                Text(label, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            }
+        }
     }
 }
 

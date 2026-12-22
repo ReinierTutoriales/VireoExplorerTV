@@ -135,6 +135,7 @@ internal fun DirectUsbScreen(device: UsbDevice, onPicker: () -> Unit, onClose: (
                 message = null
                 percent = 0
                 transfer = scope.launch {
+                    val keepAlive = TransferKeepAlive.start(context, scope)
                     try {
                         focus.requestFocus()
                         val saved = withContext(Dispatchers.IO) {
@@ -158,6 +159,7 @@ internal fun DirectUsbScreen(device: UsbDevice, onPicker: () -> Unit, onClose: (
                     } catch (_: Exception) {
                         message = resources.getString(R.string.usb_copy_failed)
                     } finally {
+                        keepAlive.stop()
                         transfer = null
                     }
                 }

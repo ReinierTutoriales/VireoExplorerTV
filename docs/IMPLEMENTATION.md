@@ -410,6 +410,49 @@ Al elegir un archivo se pide confirmación para copiarlo a Descargas. La copia u
 
 Se probaron en JVM cuatro imágenes de 96 MiB creadas con FATtools 1.1.23 (MBR y GPT con FAT32 y exFAT). En cada una se recuperó un archivo de 198913 bytes con nombre Unicode en una subcarpeta. Se verificaron también 25 archivos de una imagen NTFS de 128 MiB creada con mkntfs y ntfscp. Los bytes se compararon con los originales. Estas herramientas de prueba no se distribuyen. Las pruebas unitarias incluyen corrupción de tablas, lecturas cortas, direcciones de 64 bits, cancelación y registros NTFS inválidos. Falta comprobar la solicitud de permiso, el mando y la conexión física en Android TV y Google TV.
 
+## Lista de carpetas compartidas SMB (2026-12-22)
+
+- Con el recurso en blanco, "Conectar" pide la lista al servidor (`SmbShares.kt`, smbj-rpc) y la muestra para elegir. Escribir el nombre sigue funcionando.
+- Se ocultan impresoras, recursos administrativos (`C$`, `IPC$`) y los terminados en `$`. Un usuario o contraseña rechazados tienen su propio mensaje.
+- Atrás en la lista vuelve al formulario con los datos escritos. La contraseña de la consulta se borra al terminar.
+- Validado en local contra Samba 4.19 con firma obligatoria y la interfaz real en Robolectric: contraseña incorrecta, lista, foco en la primera carpeta y apertura. 151 tests, lint sin errores, `assembleDebug` y `assembleRelease`. `tests/tv_runtime.py` elige el recurso de la lista en la variante release.
+- Sin contraseña decide el servidor: con usuario se prueba esa cuenta; con el usuario vacío, `guest` o `invitado`, también el acceso de invitado y el anónimo. Si no admite a nadie sin contraseña, el mensaje lo dice.
+- La firma SMB es opcional solo sin contraseña, incluso si el servidor la anuncia como obligatoria pero admite invitados sin ella (`acceptUnsignedGuest`). Un invitado no tiene clave para firmar: alguien en la red local podría alterar los datos sin que la app lo note. Con contraseña la firma sigue siendo obligatoria y, si el servidor degrada la cuenta a invitado, se rechaza con un mensaje propio.
+- Comprobado contra Samba 4.19 (lista y lectura): sin usuario, `invitado`, usuario desconocido, cuenta con contraseña vacía, cuenta con contraseña, contraseña omitida y contraseña incorrecta, con `map to guest = Bad User` (firma opcional y obligatoria) y con `guest ok = no`.
+- Pendiente: TV física, Windows y NAS reales. Windows 11 24H2 rechaza por defecto el acceso de invitados ([Microsoft](https://learn.microsoft.com/en-us/windows-server/storage/file-server/enable-insecure-guest-logons-smb2-and-smb3)).
+
+## Escáner SMB: límites corregidos (2026-12-22)
+
+- Los servidores aparecen en cuanto responden y la tarjeta muestra el porcentaje; antes la lista del escaneo salía entera al final.
+- Redes grandes: hasta la /20 propia (4093 direcciones), empezando por la /24 de la TV; antes, por encima de /22 solo se miraba la /24.
+- Los equipos de la /24 que no contestan en 450 ms tienen un segundo intento de 1,5 s (NAS en reposo, Wi-Fi con ahorro de energía).
+- Con una VPN activa se escanea la red Wi-Fi o Ethernet, no la del túnel. Si la VPN bloquea la red local, tampoco se podrá conectar.
+- Nombre del equipo también desde el saludo SMB (desafío NTLM, con SMBJ y sesión anónima) cuando fallan NetBIOS y DNS inverso.
+- Los servicios mDNS se resuelven durante la búsqueda: muestran su IP y no se duplican con el mismo equipo escaneado. Antes de API 34 se resuelven de uno en uno, como exige `NsdManager`.
+- El escaneo usa su propio límite de 64 hilos y no bloquea las operaciones de archivos. Al elegir un servidor, el foco pasa al primer dato que falta.
+- Validado en local: 148 tests, lint sin errores, `assembleDebug` y `assembleRelease`; sondeo y nombre comprobados contra un Samba 4.19 con NetBIOS desactivado.
+- Pendiente: TV física, VPN y red real mayor que /24.
+- Fuentes: [NsdManager](https://developer.android.com/reference/android/net/nsd/NsdManager), [ConnectivityManager](https://developer.android.com/reference/android/net/ConnectivityManager), [limitedParallelism](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-coroutine-dispatcher/limited-parallelism.html).
+
+## Correcciones de la revisión: SMB, reproductor, plurales y MainActivity (2026-12-22)
+
+- SMB: `SmbModel.startTransfer` centraliza las siete operaciones remotas y usa `TransferKeepAlive`, el mismo servicio en primer plano `dataSync` que las copias locales. Un trabajo cancelado al desconectar ya no borra el siguiente. La copia desde USB directo también lo usa. Los avisos de borrado remoto están traducidos.
+- Reproductor: los subtítulos de la parte baja suben con `translationY` la altura real de los controles; los colocados más arriba no se mueven (`isBottomCue`). El D-pad no sale del panel abierto (`focusProperties.onExit`) y al cerrarlo el foco vuelve al botón que lo abrió. Las acciones secundarias son iconos que muestran su etiqueta con el foco, sin desplazamiento horizontal ni recorte.
+- Plurales en los cinco mensajes restantes, con `files_count`, `folders_count`, `deleted_count` y `failed_count`.
+- `MainActivity.kt` pasa de 2283 a menos de 1000 líneas: `FolderScreen`, `FolderDialogs`, `EntryActionsDialog`, `FilesPage`, `FavoritesPage`, `TransfersPage` y `SettingsPage`. Es un traslado sin cambios de comportamiento.
+- Validado en local con Robolectric, sin añadir dependencias: foco del panel, retorno y etiquetas a 1080p con fuente normal y al 130 %; navegación por las páginas, abrir una carpeta, su menú contextual y borrar un archivo. Pendiente: subtítulos sobre vídeo real, transferencia SMB larga fuera de la app y TV física.
+- Fuentes: [foco en Compose](https://developer.android.com/develop/ui/compose/touch-input/focus/change-focus-behavior), [servicios dataSync](https://developer.android.com/develop/background-work/services/fgs/service-types#data-sync).
+
+## Actualizador integrado (2026-12-22)
+
+Antes, «Abrir versión» de Soporte solo abría la página de la release con `ACTION_VIEW`. En las TV sin navegador fallaba y, con navegador, la instalación quedaba fuera de la app. Ahora `AppUpdate.kt` descarga `VireoExplorerTV-<tag>.apk` desde las descargas de releases de este repositorio, comprueba el tamaño y el SHA-256 que GitHub publica en el campo `digest` del asset, y verifica con `getPackageArchiveInfo` que es este paquete con un `versionCode` mayor. Después lo instala con una sesión de `PackageInstaller`. `UpdateInstallReceiver` (no exportado) abre la confirmación del sistema y comunica el resultado a la pantalla. Si falta el permiso de orígenes desconocidos se abre `ACTION_MANAGE_UNKNOWN_APP_SOURCES`. Se eliminaron `html_url` y los textos de «Abrir versión».
+
+- Las releases 0.1.6 y 0.1.7 están firmadas con el mismo certificado (SHA-256 `B6:42:66:16:…:31:A3`), así que la actualización sobre una instalación anterior es válida.
+- Las versiones instaladas hasta la 0.1.7 tienen el actualizador antiguo: hay que instalar a mano una vez la primera versión que incluya este cambio.
+- Validado: `assembleDebug`, `lintDebug` sin errores y `ReleaseApkTest`/`SupportScreenTest`. Falta probar descarga e instalación en una TV física.
+- Pantalla de Soporte rehecha: una sola acción de actualización (buscar o instalar según el estado) en lugar de dos filas y una píldora duplicada; `LazyColumn` con claves y tipos estables; textos con `maxLines` y elipsis; el QR ocupa el alto que queda (máx. 240 dp, proporción 1:1), así que el panel ya no se recorta. `SupportContent` es sin estado. Capturas con Robolectric (gráficos nativos, solo en local, sin añadir dependencias) a 1280×720 y 1920×1080, en español e inglés y con escala de fuente 1,3: nada se recorta. Se eliminaron `support_new`, `support_status_current` y `support_status_new`.
+- [PackageInstaller](https://developer.android.com/reference/android/content/pm/PackageInstaller) y [assets de releases](https://docs.github.com/en/rest/releases/assets), consultados el 2026-12-22.
+
 ## Banner e icono de la familia Vireo (2026-12-22)
 
 El propietario rechazó el banner anterior, una carpeta pequeña sobre negro. El banner, el icono y el logo del README ahora salen de `scripts/build-brand-assets.py`, adaptado del generador de ReinierTutoriales/VireoFlux-TV (`tooling/build-brand-assets.py` en f6cf9c6). Antes de adaptarlo se comprobó que el generador original reproduce byte a byte el `vireoflux-readme.svg` y el `vireoflux-banner.svg` de Flux. Solo cambia el texto, «ireoExplorer»; la insignia, los colores, la etiqueta y las medidas son los de Flux. Como el nombre es más largo y ocupa el mismo ancho que «ireoFlux», sus letras quedan al 65 % de la altura de las de Flux.

@@ -71,3 +71,10 @@ Referencias de la implementación: [MediaStore e IS_PENDING](https://developer.a
 - Media3 `1.11.1` → `1.11.2`, parche estable publicado el 2026-12-21 en [Google Maven](https://dl.google.com/android/maven2/androidx/media3/media3-exoplayer/1.11.2/media3-exoplayer-1.11.2.pom).
 - Baseline Profiles según la [guía oficial](https://developer.android.com/topic/performance/baselineprofiles/create-baselineprofile): plugin `androidx.baselineprofile` y `benchmark-macro-junit4` `1.5.0` (último estable de `androidx.benchmark`; `1.6.0-alpha04` excluido), UiAutomator `2.4.1`, `androidx.test.ext:junit` `1.3.0`. [DEX layout optimization](https://developer.android.com/topic/performance/baselineprofiles/dex-layout-optimizations) activada.
 - Sin cambios: Compose `1.13.1`, TV Material `1.1.0`, Core `1.20.0`, Activity `1.13.1`, Lifecycle `2.11.1`, AGP `9.5.3`, ProfileInstaller `1.4.1`, Coroutines `1.11.0` (`1.12.0-rc01` excluido), SMBJ `0.15.0`.
+
+## 2026-12-22 · Lista de recursos compartidos SMB
+
+- Android y SMBJ no enumeran recursos compartidos. [smbj-rpc](https://github.com/rapid7/smbj-rpc) `0.12.13` (última versión en [Maven Central](https://repo1.maven.org/maven2/com/rapid7/client/dcerpc/), publicada en junio de 2025) implementa NetrShareEnum de [MS-SRVS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-srvs/accf23b0-0f57-441c-9185-43041f1b0ee9) sobre SMBJ. BSD de 3 cláusulas, compatible con distribución propietaria.
+- Declara SMBJ `0.12.2`; se resuelve a `0.15.0` y se probó con esa versión. Se elevan Guava a `33.8.0-android`, commons-io a `2.22.0` y commons-lang3 a `3.22.0`, últimas estables.
+- Usa `java.rmi.UnmarshalException`, que no existe en Android, solo ante respuestas mal formadas: hay una regla `-dontwarn` y el error se convierte en `IOException`.
+- El APK de release crece 56 KB (4 595 815 → 4 651 743 bytes).

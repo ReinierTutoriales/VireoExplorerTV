@@ -11,10 +11,13 @@ import com.hierynomus.msdtyp.AccessMask
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
 import com.hierynomus.mssmb2.SMB2ShareAccess
+import com.hierynomus.protocol.transport.TransportException
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.connection.Connection
+import com.hierynomus.smbj.server.Server
+import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import com.hierynomus.smbj.session.Session
 import com.hierynomus.smbj.share.DiskShare
 import com.hierynomus.smbj.share.File
@@ -35,6 +38,79 @@ internal suspend fun <T, R> retrySmbReadOnly(
     if (!readOnly || failure is CancellationException) throw failure
     val recovered = reconnect() ?: throw failure
     return operation(recovered)
+}
+
+/** Whether there is nothing to prove who the person is, so the server decides if it lets them in. */
+internal fun isGuestLogon(user: String, password: CharArray): Boolean = user.isBlank() || password.isEmpty()
+
+/**
+ * A guest has no key to sign with, so signing is optional for a [guest] logon and only there: with a
+ * password, a server that answers as guest or unsigned is rejected.
+ */
+internal fun smbClient(network: android.net.Network?, guest: Boolean) = SMBClient(
+    SmbConfig.builder()
+        // SMBJ's receive loop also waits on an idle connection.
+        // Bound individual requests and keep the default idle socket behavior.
+        .withTimeout(10, TimeUnit.SECONDS)
+        .withSigningRequired(!guest)
+        .apply { network?.socketFactory?.let { withSocketFactory(it) } }
+        .build()
+)
+
+/**
+ * Some servers ask for signing and still let guests in unsigned, since a guest has no key; SMBJ refuses that.
+ * Drops the requirement that the server announced, for this connection only.
+ */
+private fun Connection.acceptUnsignedGuest() {
+    val announced = connectionContext.server
+    connectionContext.server = Server(announced.serverName, announced.port).apply {
+        init(
+            announced.serverGUID, announced.dialectRevision,
+            announced.securityMode and SMB2_NEGOTIATE_SIGNING_REQUIRED.inv(), announced.capabilities,
+        )
+    }
+}
+
+// MS-SMB2 2.2.4, SecurityMode.
+private const val SMB2_NEGOTIATE_SIGNING_REQUIRED = 0x02
+
+/** The server does not let anyone in without a password. */
+internal class SmbPasswordRequiredException(cause: Exception?) : IOException("SMB password required", cause)
+
+private val GUEST_NAMES = setOf("guest", "invitado")
+
+/**
+ * Logs in with the account. Without a password it also tries the server's guest and anonymous access, when
+ * the name is blank or a guest's, or when the server already treats the person as a guest.
+ */
+internal fun Connection.logOn(user: String, password: CharArray, domain: String): Session {
+    val account = AuthenticationContext(user, password, domain)
+    if (!isGuestLogon(user, password)) return authenticate(account)
+    val named = user.isNotBlank()
+    val asksForGuest = !named || user.trim().lowercase() in GUEST_NAMES
+    val attempts = listOfNotNull(
+        account.takeIf { named },
+        AuthenticationContext.guest().takeIf { asksForGuest },
+        AuthenticationContext.anonymous(),
+    )
+    var rejected: Exception? = null
+    for (attempt in attempts) {
+        try {
+            return try {
+                authenticate(attempt)
+            } catch (_: SMB2GuestSigningRequiredException) {
+                acceptUnsignedGuest()
+                authenticate(attempt)
+            }
+        } catch (e: TransportException) {
+            throw e
+        } catch (e: Exception) {
+            // SMBJ also fails with a NullPointerException when the server wants an anonymous session signed.
+            rejected = rejected ?: e
+            if (!asksForGuest) break
+        }
+    }
+    throw SmbPasswordRequiredException(rejected)
 }
 
 internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
@@ -62,19 +138,11 @@ internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
         closeResourcesLocked()
         val password = secret.copyOf()
         try {
-            val smbClient = SMBClient(
-                SmbConfig.builder()
-                    // SMBJ's receive loop also waits on an idle connection.
-                    // Bound individual requests and keep the default idle socket behavior.
-                    .withTimeout(10, TimeUnit.SECONDS)
-                    .withSigningRequired(true)
-                    .apply { network?.socketFactory?.let { withSocketFactory(it) } }
-                    .build()
-            )
+            val smbClient = smbClient(network, isGuestLogon(user, password))
             client = smbClient
             val conn = smbClient.connect(host, port)
             connection = conn
-            val sess = conn.authenticate(AuthenticationContext(user, password, domain))
+            val sess = conn.logOn(user, password, domain)
             session = sess
             val disk = sess.connectShare(shareName) as DiskShare
             share = disk
