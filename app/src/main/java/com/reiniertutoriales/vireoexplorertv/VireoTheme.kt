@@ -139,39 +139,41 @@ internal fun VireoProgressBar(progress: Float, modifier: Modifier = Modifier) {
 @Composable
 internal fun VireoSeekBar(
     progress: Float,
+    targetProgress: Float?,
     enabled: Boolean,
-    onStepBackward: (repeatCount: Int) -> Unit,
-    onStepForward: (repeatCount: Int) -> Unit,
+    onStep: (forward: Boolean, repeatCount: Int) -> Unit,
+    onStepEnd: () -> Unit,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val clamped = progress.coerceIn(0f, 1f)
+    val target = targetProgress?.coerceIn(0f, 1f)
     val colors = MaterialTheme.colorScheme
     var focused by remember { mutableStateOf(false) }
     Canvas(
         modifier
             .fillMaxWidth()
-            .height(22.dp)
+            .height(28.dp)
             .then(
                 if (focused) Modifier.border(2.dp, colors.primary, VireoPillShape) else Modifier
             )
-            .padding(horizontal = 8.dp)
+            .padding(horizontal = 10.dp)
             .semantics {
-                progressBarRangeInfo = ProgressBarRangeInfo(clamped, 0f..1f)
+                progressBarRangeInfo = ProgressBarRangeInfo(target ?: clamped, 0f..1f)
             }
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                // Leaving the bar with a pending target still seeks there.
+                if (focused && !it.isFocused) onStepEnd()
+                focused = it.isFocused
+            }
             .onPreviewKeyEvent { event ->
                 if (!enabled || !focused) return@onPreviewKeyEvent false
                 when (event.key) {
-                    Key.DirectionLeft -> {
-                        if (event.type == KeyEventType.KeyDown) {
-                            onStepBackward(event.nativeKeyEvent.repeatCount)
-                        }
-                        true
-                    }
-                    Key.DirectionRight -> {
-                        if (event.type == KeyEventType.KeyDown) {
-                            onStepForward(event.nativeKeyEvent.repeatCount)
+                    Key.DirectionLeft, Key.DirectionRight -> {
+                        // Each press moves the target; the player seeks once, when the key is released.
+                        when (event.type) {
+                            KeyEventType.KeyDown -> onStep(event.key == Key.DirectionRight, event.nativeKeyEvent.repeatCount)
+                            KeyEventType.KeyUp -> onStepEnd()
                         }
                         true
                     }
@@ -184,7 +186,7 @@ internal fun VireoSeekBar(
             }
             .focusable(enabled = enabled)
     ) {
-        val trackHeight = if (focused) 8.dp.toPx() else 6.dp.toPx()
+        val trackHeight = if (focused) 10.dp.toPx() else 6.dp.toPx()
         val top = (size.height - trackHeight) / 2f
         val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
         drawRoundRect(
@@ -194,6 +196,16 @@ internal fun VireoSeekBar(
             cornerRadius = radius
         )
         val fillWidth = (size.width * clamped).coerceIn(0f, size.width)
+        if (target != null) {
+            val targetX = size.width * target
+            val from = minOf(fillWidth, targetX)
+            drawRoundRect(
+                color = colors.primary.copy(alpha = 0.45f),
+                topLeft = Offset(from, top),
+                size = Size((maxOf(fillWidth, targetX) - from).coerceAtLeast(trackHeight.coerceAtMost(size.width)), trackHeight),
+                cornerRadius = radius
+            )
+        }
         if (fillWidth > 0f) {
             drawRoundRect(
                 color = colors.primary,
@@ -203,11 +215,12 @@ internal fun VireoSeekBar(
             )
         }
         if (enabled) {
-            val thumbRadius = if (focused) 7.dp.toPx() else 4.5.dp.toPx()
+            val thumbRadius = if (focused) 10.dp.toPx() else 4.5.dp.toPx()
+            val thumbX = target?.let { size.width * it } ?: fillWidth
             drawCircle(
                 color = if (focused) colors.onSurface else colors.primary,
                 radius = thumbRadius,
-                center = Offset(fillWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius)), size.height / 2f)
+                center = Offset(thumbX.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius)), size.height / 2f)
             )
         }
     }

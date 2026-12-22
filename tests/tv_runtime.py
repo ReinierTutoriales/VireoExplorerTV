@@ -623,6 +623,17 @@ def media_playback(tv, label, output):
     tv.key("MEDIA_FAST_FORWARD")
     if position() < before + 8:
         raise AssertionError("Audio seek did not advance by approximately ten seconds")
+    # The focused bar moves a target with each D-pad press and seeks once, on key release.
+    before_bar = position()
+    tv.key("DPAD_UP")
+    tv.key("DPAD_RIGHT")
+    deadline = time.monotonic() + 10
+    while position() < before_bar + 8:
+        if time.monotonic() > deadline:
+            raise AssertionError("Seek bar did not move playback by approximately ten seconds")
+        time.sleep(0.5)
+    tv.key("DPAD_DOWN")
+    print(f"PASS {label} seek bar commits on release", flush=True)
     tv.key("MEDIA_PLAY_PAUSE")
     tv.desc("Pause")
     # One player serves the folder: the remote's Next key moves to the following file in place.
