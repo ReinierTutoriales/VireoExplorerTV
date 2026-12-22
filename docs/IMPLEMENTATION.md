@@ -417,6 +417,7 @@ Antes, «Abrir versión» de Soporte solo abría la página de la release con `A
 - Las releases 0.1.6 y 0.1.7 están firmadas con el mismo certificado (SHA-256 `B6:42:66:16:…:31:A3`), así que la actualización sobre una instalación anterior es válida.
 - Las versiones instaladas hasta la 0.1.7 tienen el actualizador antiguo: hay que instalar a mano una vez la primera versión que incluya este cambio.
 - Validado: `assembleDebug`, `lintDebug` sin errores y `ReleaseApkTest`/`SupportScreenTest`. Falta probar descarga e instalación en una TV física.
+- Pantalla de Soporte rehecha: una sola acción de actualización (buscar o instalar según el estado) en lugar de dos filas y una píldora duplicada; `LazyColumn` con claves y tipos estables; textos con `maxLines` y elipsis; el QR ocupa el alto que queda (máx. 240 dp, proporción 1:1), así que el panel ya no se recorta. `SupportContent` es sin estado. Capturas con Robolectric (gráficos nativos, solo en local, sin añadir dependencias) a 1280×720 y 1920×1080, en español e inglés y con escala de fuente 1,3: nada se recorta. Se eliminaron `support_new`, `support_status_current` y `support_status_new`.
 - [PackageInstaller](https://developer.android.com/reference/android/content/pm/PackageInstaller) y [assets de releases](https://docs.github.com/en/rest/releases/assets), consultados el 2026-12-22.
 
 ## Banner e icono de la familia Vireo (2026-12-22)

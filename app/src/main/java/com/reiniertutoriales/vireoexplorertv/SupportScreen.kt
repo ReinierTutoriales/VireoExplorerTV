@@ -2,7 +2,7 @@ package com.reiniertutoriales.vireoexplorertv
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
@@ -10,8 +10,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
@@ -32,7 +33,7 @@ import kotlinx.coroutines.launch
 private const val RELEASES_URL = "https://github.com/$UPDATE_REPO/releases/latest"
 private const val UPDATE_CACHE_MS = 5 * 60 * 1000L
 
-private sealed interface UpdateState {
+internal sealed interface UpdateState {
     data object Idle : UpdateState
     data object Checking : UpdateState
     data class UpToDate(val tag: String) : UpdateState
@@ -42,7 +43,7 @@ private sealed interface UpdateState {
 }
 
 /** Progress of downloading and installing an available release. */
-private sealed interface InstallState {
+internal sealed interface InstallState {
     data object Idle : InstallState
     data class Downloading(val percent: Int) : InstallState
     data object Installing : InstallState
@@ -53,7 +54,7 @@ private sealed interface InstallState {
 private var cachedUpdateState: UpdateState? = null
 private var cachedUpdateAtMs: Long = 0L
 
-private enum class SupportLink(val label: Int, val icon: Int, val qr: Int, val url: String) {
+internal enum class SupportLink(val label: Int, val icon: Int, val qr: Int, val url: String) {
     RELEASES(R.string.support_releases, R.drawable.symbol_download, R.drawable.qr_releases, RELEASES_URL),
     ISSUES(R.string.support_issues, R.drawable.symbol_info, R.drawable.qr_issues,
         "https://github.com/$UPDATE_REPO/issues"),
@@ -80,27 +81,15 @@ internal fun newerRelease(installed: String, tag: String): Boolean {
 internal fun SupportScreen(initialFocus: FocusRequester) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val colors = MaterialTheme.colorScheme
-    val focusBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
-    val itemColors = ListItemDefaults.colors(
-        containerColor = colors.surface,
-        contentColor = colors.onSurface,
-        selectedContainerColor = colors.primaryContainer,
-        selectedContentColor = colors.onPrimaryContainer,
-    )
-    val itemBorders = ListItemDefaults.border(border = Border.None, focusedBorder = focusBorder)
-
-    var active by remember { mutableStateOf(SupportLink.RELEASES) }
-    var unavailable by remember { mutableStateOf(false) }
     var updateState by remember {
         mutableStateOf(
             cachedUpdateState?.takeIf { SystemClock.elapsedRealtime() - cachedUpdateAtMs < UPDATE_CACHE_MS }
                 ?: UpdateState.Idle
         )
     }
-
     var installState by remember { mutableStateOf<InstallState>(InstallState.Idle) }
     var installJob by remember { mutableStateOf<Job?>(null) }
+    var browserMissing by remember { mutableStateOf(false) }
     val installResult by UpdateInstallEvents.latest.collectAsState()
     LaunchedEffect(installResult) {
         when (installResult) {
@@ -110,14 +99,11 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
         }
     }
 
-    val abi = remember { Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "unknown" } }
-
-    fun checkVersion(force: Boolean = false) {
+    fun checkVersion() {
         if (updateState is UpdateState.Checking) return
-        val now = SystemClock.elapsedRealtime()
         val cached = cachedUpdateState
-        if (!force && cached != null && now - cachedUpdateAtMs < UPDATE_CACHE_MS &&
-            (cached is UpdateState.UpToDate || cached is UpdateState.Available)
+        if ((cached is UpdateState.UpToDate || cached is UpdateState.Available) &&
+            SystemClock.elapsedRealtime() - cachedUpdateAtMs < UPDATE_CACHE_MS
         ) {
             updateState = cached
             return
@@ -156,7 +142,7 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
             installState = InstallState.NeedsPermission
             try {
                 context.startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
                 )
             } catch (_: RuntimeException) {
                 installState = InstallState.Failed
@@ -178,216 +164,222 @@ internal fun SupportScreen(initialFocus: FocusRequester) {
         }
     }
 
-    fun openUrl(url: String, link: SupportLink) {
-        active = link
-        unavailable = false
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: ActivityNotFoundException) {
-            unavailable = true
-        } catch (_: SecurityException) {
-            unavailable = true
-        }
-    }
-
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        // Header with app identity, runtime info and update status pill.
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.support_title), style = MaterialTheme.typography.headlineMedium)
-                Text(
-                    stringResource(
-                        R.string.settings_about_details,
-                        BuildConfig.VERSION_NAME,
-                        BuildConfig.VERSION_CODE,
-                        Build.VERSION.RELEASE,
-                        Build.VERSION.SDK_INT,
-                        abi
-                    ),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+    SupportContent(
+        updateState = updateState,
+        installState = installState,
+        browserMissing = browserMissing,
+        initialFocus = initialFocus,
+        onUpdate = {
+            when (val state = updateState) {
+                is UpdateState.Available -> installRelease(state.release)
+                else -> checkVersion()
             }
-            val badgeText = when (val state = updateState) {
-                is UpdateState.Available -> stringResource(R.string.support_status_new, state.release.tag)
-                is UpdateState.UpToDate -> stringResource(R.string.support_status_current)
-                UpdateState.Checking -> stringResource(R.string.support_checking)
-                else -> null
-            }
-            if (badgeText != null) {
-                val highlight = updateState is UpdateState.Available
-                Box(
-                    Modifier
-                        .background(if (highlight) colors.primary else colors.primaryContainer, VireoPillShape)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        badgeText,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (highlight) colors.onPrimary else colors.onPrimaryContainer,
-                        maxLines = 1
-                    )
-                }
+        },
+        onFocusLink = { browserMissing = false },
+        onOpenLink = { link ->
+            browserMissing = try {
+                context.startActivity(Intent(Intent.ACTION_VIEW, link.url.toUri()))
+                false
+            } catch (_: ActivityNotFoundException) {
+                true
+            } catch (_: SecurityException) {
+                true
             }
         }
+    )
+}
 
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-            Column(
-                Modifier.weight(1.25f).verticalScroll(rememberScrollState()).padding(vertical = 4.dp),
+/** Stateless layout: one update action, the GitHub/PayPal links, and a QR panel sized to the screen. */
+@Composable
+internal fun SupportContent(
+    updateState: UpdateState,
+    installState: InstallState,
+    browserMissing: Boolean,
+    initialFocus: FocusRequester,
+    onUpdate: () -> Unit,
+    onFocusLink: () -> Unit,
+    onOpenLink: (SupportLink) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val itemColors = ListItemDefaults.colors(
+        containerColor = colors.surface,
+        contentColor = colors.onSurface,
+        selectedContainerColor = colors.primaryContainer,
+        selectedContentColor = colors.onPrimaryContainer,
+    )
+    val itemBorders = ListItemDefaults.border(
+        border = Border.None,
+        focusedBorder = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
+    )
+    val itemShape = ListItemDefaults.shape(VireoCardShape)
+    var active by remember { mutableStateOf(SupportLink.RELEASES) }
+    val abi = remember { Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "unknown" } }
+
+    Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 40.dp, top = 24.dp, bottom = 24.dp)) {
+        Text(
+            stringResource(R.string.support_title),
+            color = colors.onSurface,
+            style = MaterialTheme.typography.headlineMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            stringResource(
+                R.string.settings_about_details,
+                BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, Build.VERSION.RELEASE, Build.VERSION.SDK_INT, abi
+            ),
+            Modifier.padding(top = 4.dp, bottom = 16.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            LazyColumn(
+                Modifier.weight(1.4f).fillMaxHeight(),
+                contentPadding = PaddingValues(6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                val currentUpdate = updateState
-                if (currentUpdate is UpdateState.Available) {
-                    val tag = currentUpdate.release.tag
+                item(key = "update", contentType = "update") {
+                    val available = updateState is UpdateState.Available
                     ListItem(
-                        selected = true,
+                        selected = available,
+                        onClick = onUpdate,
                         modifier = Modifier.focusRequester(initialFocus).onFocusChanged {
-                            if (it.hasFocus) { active = SupportLink.RELEASES; unavailable = false }
+                            if (it.hasFocus) { active = SupportLink.RELEASES; onFocusLink() }
                         },
-                        onClick = { installRelease(currentUpdate.release) },
                         leadingContent = {
-                            IconBadge(R.drawable.symbol_download, VireoInternalTone)
+                            IconBadge(if (available) R.drawable.symbol_download else R.drawable.symbol_refresh)
                         },
                         headlineContent = {
-                            Text(stringResource(R.string.support_install_update, tag))
+                            Text(
+                                if (updateState is UpdateState.Available) {
+                                    stringResource(R.string.support_install_update, updateState.release.tag)
+                                } else {
+                                    stringResource(R.string.support_check)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         },
                         supportingContent = {
                             Text(
-                                when (val install = installState) {
-                                    InstallState.Idle -> stringResource(R.string.support_install_hint)
-                                    is InstallState.Downloading -> stringResource(R.string.support_downloading, install.percent)
-                                    InstallState.Installing -> stringResource(R.string.support_installing)
-                                    InstallState.NeedsPermission -> stringResource(R.string.support_install_permission)
-                                    InstallState.Failed -> stringResource(R.string.support_install_failed)
-                                }
+                                updateStatusText(updateState, installState),
+                                color = vireoMutedContent(),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         },
-                        shape = ListItemDefaults.shape(VireoCardShape),
+                        shape = itemShape,
                         colors = itemColors,
                         border = itemBorders,
                     )
                 }
-                ListItem(
-                    selected = false,
-                    modifier = (if (currentUpdate !is UpdateState.Available) Modifier.focusRequester(initialFocus) else Modifier)
-                        .onFocusChanged {
-                            if (it.hasFocus) { active = SupportLink.RELEASES; unavailable = false }
-                        },
-                    onClick = { checkVersion(force = currentUpdate is UpdateState.Failed || currentUpdate is UpdateState.RateLimited) },
-                    leadingContent = { IconBadge(R.drawable.symbol_refresh, VireoInternalTone) },
-                    headlineContent = { Text(stringResource(R.string.support_check)) },
-                    supportingContent = {
-                        Text(
-                            when (currentUpdate) {
-                                UpdateState.Idle -> stringResource(R.string.support_check_hint)
-                                UpdateState.Checking -> stringResource(R.string.support_checking)
-                                is UpdateState.UpToDate -> stringResource(R.string.support_current)
-                                is UpdateState.Available -> stringResource(R.string.support_new, currentUpdate.release.tag)
-                                UpdateState.RateLimited -> stringResource(R.string.support_rate_limited)
-                                UpdateState.Failed -> stringResource(R.string.support_failed)
-                            },
-                            color = vireoMutedContent()
-                        )
-                    },
-                    shape = ListItemDefaults.shape(VireoCardShape),
-                    colors = itemColors,
-                    border = itemBorders,
-                )
-                SupportLink.entries.forEach { link ->
-                    val tone = when (link) {
-                        SupportLink.RELEASES -> VireoFolderTone
-                        SupportLink.ISSUES -> VireoNetworkTone
-                        SupportLink.PAYPAL -> VireoZipTone
-                    }
+                items(SupportLink.entries, key = { it.name }, contentType = { "link" }) { link ->
                     ListItem(
                         selected = false,
+                        onClick = { active = link; onOpenLink(link) },
                         modifier = Modifier.onFocusChanged {
-                            if (it.hasFocus) { active = link; unavailable = false }
+                            if (it.hasFocus) { active = link; onFocusLink() }
                         },
-                        onClick = { openUrl(link.url, link) },
-                        leadingContent = { IconBadge(link.icon, tone) },
-                        headlineContent = { Text(stringResource(link.label)) },
-                        shape = ListItemDefaults.shape(VireoCardShape),
+                        leadingContent = { IconBadge(link.icon) },
+                        headlineContent = {
+                            Text(stringResource(link.label), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        shape = itemShape,
                         colors = itemColors,
                         border = itemBorders,
                     )
                 }
             }
-
-            // Dedicated QR card with light quiet-zone for reliable scanning in dark TV rooms.
-            Surface(
-                modifier = Modifier.weight(0.95f).fillMaxHeight(),
-                shape = VireoCardShape,
-                colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface)
-            ) {
-                Column(
-                    Modifier.fillMaxSize().padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        stringResource(active.label),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Box(
-                        Modifier
-                            .background(Color.White, VireoCardShape)
-                            .padding(14.dp)
-                    ) {
-                        Image(
-                            painterResource(active.qr),
-                            contentDescription = stringResource(active.label),
-                            modifier = Modifier.size(184.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    // Readable address for viewers who cannot scan the code and type it elsewhere.
-                    Text(
-                        active.url,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        stringResource(if (unavailable) R.string.support_no_browser else R.string.support_scan),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (unavailable) colors.error else colors.primary
-                    )
-                    if (active == SupportLink.PAYPAL) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            stringResource(R.string.support_optional),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant
-                        )
-                    }
-                }
-            }
+            QrPanel(active, browserMissing, Modifier.weight(1f).fillMaxHeight().padding(vertical = 6.dp))
         }
     }
 }
 
 @Composable
-private fun IconBadge(icon: Int, tone: VireoIconTone) {
+private fun updateStatusText(update: UpdateState, install: InstallState): String = when (update) {
+    is UpdateState.Available -> when (install) {
+        InstallState.Idle -> stringResource(R.string.support_install_hint)
+        is InstallState.Downloading -> stringResource(R.string.support_downloading, install.percent)
+        InstallState.Installing -> stringResource(R.string.support_installing)
+        InstallState.NeedsPermission -> stringResource(R.string.support_install_permission)
+        InstallState.Failed -> stringResource(R.string.support_install_failed)
+    }
+    UpdateState.Idle -> stringResource(R.string.support_check_hint)
+    UpdateState.Checking -> stringResource(R.string.support_checking)
+    is UpdateState.UpToDate -> stringResource(R.string.support_current)
+    UpdateState.RateLimited -> stringResource(R.string.support_rate_limited)
+    UpdateState.Failed -> stringResource(R.string.support_failed)
+}
+
+/** The QR code takes whatever height is left after its caption, so it never pushes text off screen. */
+@Composable
+private fun QrPanel(link: SupportLink, browserMissing: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        shape = VireoCardShape,
+        colors = SurfaceDefaults.colors(containerColor = colors.surface, contentColor = colors.onSurface)
+    ) {
+        Column(
+            Modifier.fillMaxSize().padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                stringResource(link.label),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .sizeIn(maxWidth = 240.dp, maxHeight = 240.dp)
+                        .aspectRatio(1f)
+                        .background(Color.White, VireoCardShape)
+                        .padding(12.dp)
+                ) {
+                    Image(
+                        painterResource(link.qr),
+                        contentDescription = stringResource(link.label),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            Text(
+                link.url.removePrefix("https://"),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                stringResource(
+                    when {
+                        browserMissing -> R.string.support_no_browser
+                        link == SupportLink.PAYPAL -> R.string.support_optional
+                        else -> R.string.support_scan
+                    }
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (browserMissing) colors.error else colors.primary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun IconBadge(icon: Int) {
     Box(
-        Modifier.size(42.dp).background(tone.container, VireoThumbnailShape),
+        Modifier.size(40.dp).background(VireoInternalTone.container, VireoThumbnailShape),
         contentAlignment = Alignment.Center
     ) {
-        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(22.dp), tint = tone.icon)
+        Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(22.dp), tint = VireoInternalTone.icon)
     }
 }
