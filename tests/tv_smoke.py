@@ -45,7 +45,8 @@ def run_smoke(adb, serial, expect_picker_stub):
     if missing := required - home_labels:
         raise AssertionError(f"Missing home labels: {sorted(missing)}")
 
-    key("KEYCODE_DPAD_DOWN")
+    key("KEYCODE_DPAD_RIGHT")
+    key("KEYCODE_DPAD_RIGHT")
     expect("Local network", focused=True)
     key("KEYCODE_DPAD_CENTER")
     expect("Back", focused=True)
@@ -65,7 +66,8 @@ def run_smoke(adb, serial, expect_picker_stub):
 
     key("KEYCODE_DPAD_RIGHT")
     expect("USB", focused=True)
-    key("KEYCODE_DPAD_DOWN")
+    key("KEYCODE_DPAD_RIGHT")
+    key("KEYCODE_DPAD_RIGHT")
     expect("Folders", focused=True)
     key("KEYCODE_DPAD_CENTER")
     expect("Files", focused=True)
@@ -73,7 +75,6 @@ def run_smoke(adb, serial, expect_picker_stub):
     key("KEYCODE_BACK")
     expect("Internal", focused=True)
 
-    key("KEYCODE_DPAD_DOWN")
     key("KEYCODE_DPAD_DOWN")
     expect("Videos", focused=True)
     key("KEYCODE_DPAD_CENTER")

@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
@@ -58,22 +60,40 @@ internal enum class FileCategory(val label: Int, val icon: Int) {
 
 private val documentExtensions = setOf("doc", "docx", "odt", "xls", "xlsx", "ods", "ppt", "pptx", "odp", "rtf", "txt", "md", "csv", "pdf", "json", "xml", "log", "nfo")
 
+// A storage location shown on Home: internal storage, each mounted removable volume, the network and folders.
+internal data class HomeDrive(
+    val key: String,
+    val label: String,
+    val detail: String,
+    val fraction: Float?,
+    val icon: Int,
+    val tone: VireoIconTone,
+    val onClick: () -> Unit
+)
+
+// A saved folder shown on Home. Favorites come first, then recently opened folders.
+internal data class HomeFolder(
+    val key: String,
+    val name: String,
+    val location: String,
+    val favorite: Boolean,
+    val onClick: () -> Unit
+)
+
 @Composable
 internal fun ExplorerHome(
     page: ExplorerPage,
     notice: String?,
-    internalSummary: String? = null,
-    internalFraction: Float? = null,
-    usbSummary: String? = null,
     onPage: (ExplorerPage) -> Unit,
     onSearch: () -> Unit,
-    onInternal: () -> Unit,
-    onUsb: () -> Unit,
-    onFolders: () -> Unit,
     onCategory: (FileCategory) -> Unit,
+    drives: List<HomeDrive> = emptyList(),
+    folders: List<HomeFolder> = emptyList(),
+    resume: List<Entry> = emptyList(),
+    onResume: (Entry) -> Unit = {},
+    enabled: Boolean = true,
     searchPage: Int? = null,
     searchHeader: (@Composable () -> Unit)? = null,
-    homeExtra: (LazyListScope.() -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val initialFocus = remember { FocusRequester() }
@@ -88,10 +108,10 @@ internal fun ExplorerHome(
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(start = 24.dp, end = 40.dp, top = 24.dp, bottom = 24.dp)
+                .padding(start = 24.dp, end = 40.dp, top = 24.dp, bottom = 0.dp)
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -104,7 +124,7 @@ internal fun ExplorerHome(
                     stringResource(page.label),
                     Modifier.weight(1f),
                     color = colors.onSurface,
-                    style = MaterialTheme.typography.headlineMedium
+                    style = MaterialTheme.typography.headlineSmall
                 )
                 if (page == ExplorerPage.HOME) {
                     IconButton(onClick = onSearch) {
@@ -119,97 +139,233 @@ internal fun ExplorerHome(
                 modifier = Modifier.weight(1f),
                 label = "explorer_page"
             ) { (activePage, _) ->
-                LazyColumn(
-                    Modifier.fillMaxSize(),
-                    state = rememberLazyListState(),
-                    contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 8.dp, bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    if (activePage == ExplorerPage.HOME) {
-                        item {
-                            Text(
-                                stringResource(R.string.explorer_storage),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = colors.onSurfaceVariant
-                            )
-                        }
-                        item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                ExplorerTile(
-                                    label = R.string.explorer_internal,
-                                    subtitleText = internalSummary ?: stringResource(R.string.explorer_internal_subtitle),
-                                    progress = internalFraction,
-                                    icon = R.drawable.symbol_hard_drive,
-                                    tone = VireoInternalTone,
-                                    modifier = Modifier.weight(1f).then(
-                                        if (activePage == page) Modifier.focusRequester(initialFocus) else Modifier
-                                    ),
-                                    onClick = onInternal
-                                )
-                                ExplorerTile(
-                                    label = R.string.explorer_usb,
-                                    subtitleText = usbSummary ?: stringResource(R.string.explorer_usb_subtitle),
-                                    icon = R.drawable.symbol_usb,
-                                    tone = VireoUsbTone,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = onUsb
+                if (activePage == ExplorerPage.HOME) {
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = rememberLazyListState(),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (notice != null) {
+                            item(key = "notice") {
+                                Text(
+                                    notice,
+                                    Modifier.padding(horizontal = HomeRowInset),
+                                    color = colors.primary,
+                                    style = MaterialTheme.typography.bodyMedium
                                 )
                             }
                         }
-                        item {
-                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                ExplorerTile(
-                                    label = R.string.explorer_local_network,
-                                    subtitleText = stringResource(R.string.explorer_local_network_subtitle),
-                                    icon = R.drawable.symbol_lan,
-                                    tone = VireoNetworkTone,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onPage(ExplorerPage.NETWORK) }
-                                )
-                                ExplorerTile(
-                                    label = R.string.explorer_folders,
-                                    subtitleText = stringResource(R.string.explorer_folders_subtitle),
-                                    icon = R.drawable.symbol_folder_filled,
-                                    tone = VireoFolderTone,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = onFolders
+                        homeSection("storage", R.string.explorer_storage) {
+                            HomeRow(drives, columns = 4, key = { it.key }) { index, drive, size ->
+                                DriveCard(
+                                    drive,
+                                    enabled = enabled,
+                                    modifier = if (index == 0 && activePage == page) {
+                                        size.focusRequester(initialFocus)
+                                    } else size
                                 )
                             }
                         }
-                        if (notice != null) item { Text(notice, color = colors.primary, style = MaterialTheme.typography.bodyMedium) }
-                        item {
-                            Text(
-                                stringResource(R.string.explorer_categories),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 6.dp)
-                            )
-                        }
-                        FileCategory.entries.chunked(3).forEach { row ->
-                            item {
-                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                    row.forEach { category ->
-                                        ExplorerTile(
-                                            label = category.label,
-                                            subtitleText = null,
-                                            icon = category.icon,
-                                            tone = vireoCategoryTone(category),
-                                            modifier = Modifier.weight(1f),
-                                            compact = true
-                                        ) {
-                                            onCategory(category)
-                                        }
-                                    }
+                        if (folders.isNotEmpty()) {
+                            homeSection("folders", R.string.explorer_recent) {
+                                HomeRow(folders, columns = 3, key = { it.key }) { _, folder, size ->
+                                    FolderCard(folder, enabled = enabled, modifier = size)
                                 }
                             }
                         }
-                        homeExtra?.invoke(this)
-                    } else {
+                        homeSection("categories", R.string.explorer_categories) {
+                            HomeRow(FileCategory.entries, columns = 6, key = { it.name }) { _, category, size ->
+                                CategoryCard(category, enabled = enabled, modifier = size) { onCategory(category) }
+                            }
+                        }
+                        if (resume.isNotEmpty()) {
+                            homeSection("resume", R.string.explorer_continue_watching) {
+                                HomeRow(resume, columns = 4, key = { it.uri.toString() }) { _, entry, size ->
+                                    FolderEntry(
+                                        entry = entry,
+                                        grid = true,
+                                        selected = false,
+                                        enabled = enabled,
+                                        onClick = { onResume(entry) },
+                                        onLongClick = null,
+                                        modifier = size
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        Modifier.fillMaxSize(),
+                        state = rememberLazyListState(),
+                        contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 8.dp, bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
                         if (notice != null) item { Text(notice, color = colors.primary, style = MaterialTheme.typography.bodyMedium) }
                         content()
                     }
                 }
             }
+        }
+    }
+}
+
+// Rows inset their items so the focused scale never clips against the list edges.
+private val HomeRowInset = 8.dp
+private const val HomeFocusScale = 1.05f
+
+private fun LazyListScope.homeSection(key: String, title: Int, row: @Composable () -> Unit) {
+    item(key = "$key-title", contentType = "home-title") {
+        Text(
+            stringResource(title),
+            Modifier.padding(start = HomeRowInset, top = 6.dp),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    item(key = "$key-row", contentType = "home-row") { row() }
+}
+
+// Each row sizes its cards so that [columns] of them fill the visible width; longer rows scroll.
+@Composable
+private fun <T> HomeRow(
+    items: List<T>,
+    columns: Int,
+    key: (T) -> Any,
+    itemContent: @Composable (Int, T, Modifier) -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = 16.dp
+        val width = (maxWidth - HomeRowInset * 2 - gap * (columns - 1)) / columns
+        LazyRow(
+            Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = HomeRowInset, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(gap)
+        ) {
+            itemsIndexed(items, key = { _, item -> key(item) }) { index, item ->
+                itemContent(index, item, Modifier.width(width))
+            }
+        }
+    }
+}
+
+@Composable
+private fun homeCardColors(container: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.surface) =
+    CardDefaults.colors(
+        containerColor = container,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        focusedContainerColor = container,
+        focusedContentColor = MaterialTheme.colorScheme.onSurface,
+        pressedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        pressedContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+    )
+
+@Composable
+private fun homeCardBorder() = CardDefaults.border(
+    border = Border(BorderStroke(1.dp, MaterialTheme.colorScheme.borderVariant), shape = VireoCardShape),
+    focusedBorder = Border(BorderStroke(3.dp, MaterialTheme.colorScheme.primary), shape = VireoCardShape)
+)
+
+@Composable
+private fun DriveCard(drive: HomeDrive, enabled: Boolean, modifier: Modifier = Modifier) {
+    Card(
+        onClick = { if (enabled) drive.onClick() },
+        modifier = modifier,
+        shape = CardDefaults.shape(VireoCardShape),
+        colors = homeCardColors(),
+        border = homeCardBorder(),
+        scale = CardDefaults.scale(focusedScale = HomeFocusScale)
+    ) {
+        Column(Modifier.fillMaxWidth().height(124.dp).padding(14.dp)) {
+            Box(
+                Modifier.size(36.dp).background(drive.tone.container, VireoThumbnailShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(painterResource(drive.icon), contentDescription = null, modifier = Modifier.size(22.dp), tint = drive.tone.icon)
+            }
+            Spacer(Modifier.weight(1f))
+            Text(drive.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                drive.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = vireoMutedContent(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (drive.fraction != null) VireoProgressBar(progress = drive.fraction, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun FolderCard(folder: HomeFolder, enabled: Boolean, modifier: Modifier) {
+    Card(
+        onClick = { if (enabled) folder.onClick() },
+        modifier = modifier,
+        shape = CardDefaults.shape(VireoCardShape),
+        colors = homeCardColors(),
+        border = homeCardBorder(),
+        scale = CardDefaults.scale(focusedScale = HomeFocusScale)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painterResource(R.drawable.symbol_folder_filled),
+                contentDescription = null,
+                modifier = Modifier.size(40.dp),
+                tint = VireoFolderTone.icon
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (folder.favorite) {
+                        Icon(
+                            painterResource(R.drawable.symbol_star),
+                            contentDescription = stringResource(R.string.explorer_favorites),
+                            modifier = Modifier.size(16.dp),
+                            tint = vireoAccentContent()
+                        )
+                    }
+                    Text(folder.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(
+                    folder.location,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = vireoMutedContent(),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryCard(category: FileCategory, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val tone = vireoCategoryTone(category)
+    Card(
+        onClick = { if (enabled) onClick() },
+        modifier = modifier,
+        shape = CardDefaults.shape(VireoCardShape),
+        colors = homeCardColors(tone.container),
+        border = homeCardBorder(),
+        scale = CardDefaults.scale(focusedScale = HomeFocusScale)
+    ) {
+        Column(
+            Modifier.fillMaxWidth().height(92.dp).padding(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+        ) {
+            Icon(painterResource(category.icon), contentDescription = null, modifier = Modifier.size(32.dp), tint = tone.icon)
+            Text(
+                stringResource(category.label),
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -221,80 +377,6 @@ internal fun ExplorerIcon(icon: Int, modifier: Modifier = Modifier, description:
         contentDescription = description,
         modifier = if (modifier === Modifier) Modifier.size(24.dp) else modifier
     )
-}
-
-@Composable
-private fun ExplorerTile(
-    label: Int,
-    subtitleText: String?,
-    icon: Int,
-    tone: VireoIconTone,
-    modifier: Modifier,
-    progress: Float? = null,
-    compact: Boolean = false,
-    onClick: () -> Unit
-) {
-    val colors = MaterialTheme.colorScheme
-    val shape = VireoCardShape
-    val badgeShape = VireoThumbnailShape
-    Card(
-        onClick = onClick,
-        modifier = modifier,
-        shape = CardDefaults.shape(shape),
-        colors = CardDefaults.colors(
-            containerColor = colors.surface,
-            contentColor = colors.onSurface,
-            pressedContainerColor = colors.primaryContainer,
-            pressedContentColor = colors.onPrimaryContainer
-        ),
-        border = CardDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(BorderStroke(2.dp, colors.primary), shape = shape)
-        )
-    ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = if (compact) 68.dp else 92.dp)
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier
-                    .size(if (compact) 38.dp else 48.dp)
-                    .background(tone.container, badgeShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    painterResource(icon),
-                    contentDescription = null,
-                    modifier = Modifier.size(if (compact) 22.dp else 26.dp),
-                    tint = tone.icon
-                )
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    stringResource(label),
-                    style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (subtitleText != null) {
-                    Text(
-                        subtitleText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = vireoMutedContent(),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (progress != null) {
-                    VireoProgressBar(progress = progress, modifier = Modifier.padding(top = 2.dp))
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -351,4 +433,28 @@ internal fun ExplorerOption(
             content()
         }
     }
+}
+
+// Splits a saved folder into a display name and its parent location. [location] is a file path
+// such as /storage/emulated/0/Movies or a storage document id such as primary:Movies.
+internal fun savedFolderLabel(location: String, primaryPath: String?, internalLabel: String): Pair<String, String> {
+    val segments = when {
+        location.startsWith("/") -> {
+            val root = primaryPath?.trimEnd('/')
+            if (root != null && (location == root || location.startsWith("$root/"))) {
+                listOf(internalLabel) + location.removePrefix(root).split('/').filter { it.isNotEmpty() }
+            } else {
+                // Removable volumes live at /storage/<uuid>; keep the uuid as the volume label.
+                location.removePrefix("/storage/").split('/').filter { it.isNotEmpty() }
+            }
+        }
+        ':' in location -> {
+            val volume = location.substringBefore(':')
+            listOf(if (volume.equals("primary", ignoreCase = true)) internalLabel else volume) +
+                location.substringAfter(':').split('/').filter { it.isNotEmpty() }
+        }
+        else -> location.split('/').filter { it.isNotEmpty() }
+    }
+    if (segments.isEmpty()) return location to ""
+    return segments.last() to segments.dropLast(1).joinToString(" › ")
 }

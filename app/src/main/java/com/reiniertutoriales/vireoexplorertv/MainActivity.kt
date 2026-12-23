@@ -801,27 +801,105 @@ class MainActivity : ComponentActivity() {
                 rememberExplorerSearch(storage, category, homeSearch, volumes, directStorageGranted, model.roots, model.revision)
             } else null
 
-            val internalSummaryText = internalCapacity?.let { (total, free) ->
-                if (total > 0L) {
-                    val used = (total - free).coerceAtLeast(0L)
-                    stringResource(
-                        R.string.cleaner_storage_summary,
-                        Formatter.formatFileSize(this@MainActivity, used),
-                        Formatter.formatFileSize(this@MainActivity, total),
-                        Formatter.formatFileSize(this@MainActivity, free)
-                    )
-                } else null
-            }
-            val internalUsedFraction = internalCapacity?.let { (total, free) ->
-                if (total > 0L) ((total - free).coerceAtLeast(0L).toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
-                else null
-            }
-            val usbSummaryText = when {
-                mountedUsb.size == 1 -> mountedUsb.first().label
-                mountedUsb.size > 1 -> stringResource(R.string.explorer_usb_connected_count, mountedUsb.size)
-                else -> null
-            }
             val resumeClearedMsg = stringResource(R.string.settings_resume_cleared)
+            val internalLabel = stringResource(R.string.explorer_internal)
+            val homeDrives = buildList {
+                val internalDetail = internalCapacity?.takeIf { it.first > 0L }?.let { (total, free) ->
+                    stringResource(
+                        R.string.usb_space,
+                        Formatter.formatFileSize(this@MainActivity, free),
+                        Formatter.formatFileSize(this@MainActivity, total)
+                    )
+                }
+                val internalFraction = internalCapacity?.takeIf { it.first > 0L }?.let { (total, free) ->
+                    ((total - free).coerceAtLeast(0L).toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+                }
+                add(HomeDrive(
+                    key = "internal",
+                    label = internalLabel,
+                    detail = internalDetail ?: stringResource(R.string.explorer_internal_subtitle),
+                    fraction = internalFraction,
+                    icon = R.drawable.symbol_hard_drive,
+                    tone = VireoInternalTone
+                ) {
+                    if (!openInternalStorageDirectly()) {
+                        navigate(ExplorerPage.FILES)
+                        folderPickerNotice = getString(R.string.explorer_choose_storage_access)
+                    }
+                })
+                if (mountedUsb.isEmpty()) {
+                    add(HomeDrive(
+                        key = "usb",
+                        label = stringResource(R.string.explorer_usb),
+                        detail = stringResource(R.string.explorer_usb_subtitle),
+                        fraction = null,
+                        icon = R.drawable.symbol_usb,
+                        tone = VireoUsbTone
+                    ) {
+                        navigate(ExplorerPage.FILES)
+                        usbOnly = true
+                        volumeRefresh++
+                    })
+                } else {
+                    mountedUsb.forEach { drive ->
+                        val capacity = drive.capacity
+                        add(HomeDrive(
+                            key = "usb:" + drive.key,
+                            label = drive.label,
+                            detail = capacity?.let {
+                                stringResource(
+                                    R.string.usb_space,
+                                    Formatter.formatFileSize(this@MainActivity, it.available),
+                                    Formatter.formatFileSize(this@MainActivity, it.total)
+                                )
+                            } ?: stringResource(R.string.explorer_usb_subtitle),
+                            fraction = capacity?.takeIf { it.total > 0L }?.let {
+                                ((it.total - it.available).coerceAtLeast(0L).toDouble() / it.total.toDouble()).toFloat().coerceIn(0f, 1f)
+                            },
+                            icon = R.drawable.symbol_usb,
+                            tone = VireoUsbTone
+                        ) {
+                            navigate(ExplorerPage.FILES)
+                            usbOnly = true
+                            pickFolder(drive)
+                        })
+                    }
+                }
+                add(HomeDrive(
+                    key = "network",
+                    label = stringResource(R.string.explorer_local_network),
+                    detail = stringResource(R.string.explorer_local_network_subtitle),
+                    fraction = null,
+                    icon = R.drawable.symbol_lan,
+                    tone = VireoNetworkTone
+                ) { navigateFromDrawer(ExplorerPage.NETWORK) })
+                add(HomeDrive(
+                    key = "folders",
+                    label = stringResource(R.string.explorer_folders),
+                    detail = stringResource(R.string.explorer_folders_subtitle),
+                    fraction = null,
+                    icon = R.drawable.symbol_folder_filled,
+                    tone = VireoFolderTone
+                ) { navigate(ExplorerPage.FILES) })
+            }
+            val primaryPath = remember { primaryDirectStorageDir()?.absolutePath }
+            val homeFolders = remember(settings.favorites, settings.recent, internalLabel, primaryPath) {
+                val saved = settings.favorites.map { it to true } +
+                    settings.recent.filterNot { it in settings.favorites }.map { it to false }
+                saved.take(12).mapNotNull { (value, favorite) ->
+                    val uri = Uri.parse(value)
+                    val location = runCatching {
+                        when {
+                            uri.scheme == "file" -> uri.path
+                            DocumentsContract.isDocumentUri(this@MainActivity, uri) -> DocumentsContract.getDocumentId(uri)
+                            DocumentsContract.isTreeUri(uri) -> DocumentsContract.getTreeDocumentId(uri)
+                            else -> null
+                        }
+                    }.getOrNull() ?: return@mapNotNull null
+                    val (name, parentLabel) = savedFolderLabel(location, primaryPath, internalLabel)
+                    HomeFolder("folder:$value", name, parentLabel, favorite) { openSavedFolder(value) }
+                }
+            }
 
             ExplorerHome(
                 page = page,
@@ -831,53 +909,21 @@ class MainActivity : ComponentActivity() {
                         model.error ?: folderPickerNotice ?: stringResource(usbStatus)
                     else -> model.error ?: folderPickerNotice
                 },
-                internalSummary = internalSummaryText,
-                internalFraction = internalUsedFraction,
-                usbSummary = usbSummaryText,
                 onPage = ::navigateFromDrawer,
                 onSearch = { showHomeSearchDialog = true },
-                onInternal = {
-                    if (!openingExternalFile && !openInternalStorageDirectly()) {
-                        navigate(ExplorerPage.FILES)
-                        folderPickerNotice = getString(R.string.explorer_choose_storage_access)
-                    }
-                },
-                onUsb = {
-                    if (!openingExternalFile) {
-                        navigate(ExplorerPage.FILES)
-                        usbOnly = true
-                        volumeRefresh++
-                        val drive = mountedUsb.singleOrNull()
-                        if (devices.isEmpty() && partitions.size == 1 && snapshot?.recent.isNullOrEmpty() && directStorageGranted && drive?.readable == true) pickFolder(drive)
-                    }
-                },
-                onFolders = { navigate(ExplorerPage.FILES) },
                 onCategory = { selectedCategory ->
                     navigate(ExplorerPage.FILES)
                     category = selectedCategory
                 },
+                drives = homeDrives,
+                folders = homeFolders,
+                resume = resumeEntries,
+                onResume = { model.viewing = it },
+                enabled = !openingExternalFile,
                 searchPage = search?.pageNumber,
                 searchHeader = search?.let { searchState ->
                     { ExplorerSearchHeader(searchState, enabled = !openingExternalFile) }
-                },
-                homeExtra = if (resumeEntries.isNotEmpty()) {
-                    {
-                        item {
-                            Text(stringResource(R.string.explorer_continue_watching), style = MaterialTheme.typography.titleLarge)
-                        }
-                        items(resumeEntries, key = { "resume:" + it.uri }) { mediaEntry ->
-                            FolderEntry(
-                                entry = mediaEntry,
-                                grid = false,
-                                selected = false,
-                                enabled = !openingExternalFile,
-                                onClick = { model.viewing = mediaEntry },
-                                onLongClick = null,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                } else null
+                }
             ) {
                 when (page) {
                     ExplorerPage.FILES -> filesPage(
