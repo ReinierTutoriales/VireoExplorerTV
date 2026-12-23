@@ -129,9 +129,8 @@ internal fun FolderScreen(
         detailsToggleFocus.requestFocus()
     }
     val detailsReady = !model.mutating && !model.busy && !listingPending && !model.multi && !openingExternalFile
-    val focusedEntry = remember(visible, focusedUri) {
-        visible.firstOrNull { it.uri == focusedUri } ?: visible.firstOrNull()
-    }
+    // Read on demand (key handlers, the details panel) so a D-pad move does not recompose the whole screen.
+    fun focusedEntry(): Entry? = visible.firstOrNull { it.uri == focusedUri } ?: visible.firstOrNull()
 
     FolderWorkspace(
         enabled = !model.mutating,
@@ -146,6 +145,7 @@ internal fun FolderScreen(
             }
         },
         details = {
+            val focusedEntry = remember(visible, focusedUri) { focusedEntry() }
             val moveSupported = focusedEntry?.let {
                 writable && it.flags and (if (it.directory) DocumentsContract.Document.FLAG_SUPPORTS_MOVE
                 else DocumentsContract.Document.FLAG_SUPPORTS_DELETE) != 0
@@ -174,6 +174,7 @@ internal fun FolderScreen(
                     if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount > 0) return@onPreviewKeyEvent false
                     when (event.key) {
                         Key.Menu -> {
+                            val focusedEntry = focusedEntry()
                             if (detailsReady && focusedEntry != null) {
                                 returnEntries[parent] = focusedEntry.uri
                                 model.selected = focusedEntry
@@ -181,6 +182,7 @@ internal fun FolderScreen(
                             } else false
                         }
                         Key.Info -> {
+                            val focusedEntry = focusedEntry()
                             if (detailsReady && focusedEntry != null) {
                                 dialogs.properties = focusedEntry
                                 true
@@ -313,7 +315,7 @@ internal fun FolderScreen(
                     ExplorerOption(
                         selected = false,
                         enabled = !model.mutating,
-                        onClick = { model.error = null; model.revision++ },
+                        onClick = { model.error = null; forgetFailedThumbnails(); model.revision++ },
                         leadingIcon = { ExplorerIcon(R.drawable.symbol_refresh) }
                     ) {
                         Text(stringResource(R.string.explorer_refresh))

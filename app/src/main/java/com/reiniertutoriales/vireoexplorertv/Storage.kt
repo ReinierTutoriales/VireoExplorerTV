@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.StatFs
 import android.system.Os
 import android.system.OsConstants
+import androidx.annotation.RequiresApi
 import android.provider.DocumentsContract as D
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -17,9 +18,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
@@ -97,6 +101,32 @@ private val STANDARD_ANDROID_ROOT_FOLDERS = setOf(
 internal fun isProtectedStandardFolder(name: String, depth: Int): Boolean =
     depth <= 1 && name.lowercase(Locale.ROOT) in STANDARD_ANDROID_ROOT_FOLDERS
 
+internal class FileFacts(val directory: Boolean, val size: Long, val modified: Long)
+
+/**
+ * Type, size and modification time of [file] from one stat on API 26+, where java.io.File issues one per property.
+ * A file that vanished or cannot be stat'ed falls back to java.io.File and its defaults.
+ */
+internal fun fileFacts(file: File): FileFacts =
+    (if (Build.VERSION.SDK_INT >= 26) singleStatFileFacts(file) else null) ?: legacyFileFacts(file)
+
+@RequiresApi(26)
+internal fun singleStatFileFacts(file: File): FileFacts? = try {
+    val attributes = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+    FileFacts(attributes.isDirectory, attributes.size(), attributes.lastModifiedTime().toMillis())
+} catch (_: IOException) {
+    null
+} catch (_: InvalidPathException) {
+    null
+} catch (_: SecurityException) {
+    null
+}
+
+internal fun legacyFileFacts(file: File): FileFacts {
+    val directory = file.isDirectory
+    return FileFacts(directory, if (directory) 0L else file.length(), file.lastModified())
+}
+
 class Storage(private val resolver: ContentResolver) {
     internal fun isFileUri(uri: Uri): Boolean = uri.scheme == "file"
 
@@ -106,9 +136,10 @@ class Storage(private val resolver: ContentResolver) {
         entryFromFile(file, file.parentFile?.canWrite() == true)
 
     private fun entryFromFile(file: File, parentWritable: Boolean, includeWriteFlags: Boolean = true): Entry {
-        val isDirectory = file.isDirectory
+        val facts = fileFacts(file)
+        val isDirectory = facts.directory
         val mime = if (isDirectory) D.Document.MIME_TYPE_DIR else inferFileMime(file.name)
-        val size = if (isDirectory) -1L else file.length()
+        val size = if (isDirectory) -1L else facts.size
         var flags = if (parentWritable) {
             D.Document.FLAG_SUPPORTS_RENAME or D.Document.FLAG_SUPPORTS_DELETE or D.Document.FLAG_SUPPORTS_MOVE
         } else 0
@@ -118,7 +149,7 @@ class Storage(private val resolver: ContentResolver) {
         if (mime.startsWith("image/") || mime.startsWith("video/")) {
             flags = flags or D.Document.FLAG_SUPPORTS_THUMBNAIL
         }
-        return Entry(Uri.fromFile(file), file.name.ifEmpty { file.path }, mime, size, flags, modified = file.lastModified())
+        return Entry(Uri.fromFile(file), file.name.ifEmpty { file.path }, mime, size, flags, modified = facts.modified)
     }
 
     private fun requireGrant(uri: Uri, write: Boolean = false) {
@@ -399,6 +430,9 @@ class Storage(private val resolver: ContentResolver) {
         val root = createChildDocument(parent, D.Document.MIME_TYPE_DIR, name)
         val folders = mutableMapOf<List<String>, Uri>(emptyList<String>() to root)
         val paths = HashSet<List<String>>()
+        // The destination root is created empty here, so every name inside it comes from this archive and is
+        // tracked in memory instead of listing the destination again before each entry (quadratic on large ZIPs).
+        val created = ExtractedNames()
         var total = 0L
         var count = 0
         val buffer = ByteArray(64 * 1024)
@@ -409,7 +443,7 @@ class Storage(private val resolver: ContentResolver) {
                 val key = parts.take(i + 1)
                 current = folders[key] ?: run {
                     check(folders.size < 10000) { "Too many directories" }
-                    check(!hasChildNamed(current, parts[i])) { "Archive name conflict" }
+                    check(created.claim(parts.take(i), parts[i])) { "Archive name conflict" }
                     createChildDocument(current, D.Document.MIME_TYPE_DIR, parts[i]).also { folders[key] = it }
                 }
             }
@@ -428,7 +462,7 @@ class Storage(private val resolver: ContentResolver) {
                         check(zip.read() == -1) { "Invalid directory entry" }
                     } else {
                         val target = folder(parts.dropLast(1))
-                        check(!hasChildNamed(target, parts.last())) { "Archive name conflict" }
+                        check(created.claim(parts.dropLast(1), parts.last())) { "Archive name conflict" }
                         val file = createChildDocument(target, "application/octet-stream", parts.last())
                         try {
                             openOutput(file).use { output ->
