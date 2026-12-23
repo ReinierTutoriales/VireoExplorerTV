@@ -42,6 +42,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -1359,7 +1361,11 @@ private fun PlayerProgressRow(
                     style = MaterialTheme.typography.titleMedium,
                     color = colors.onSurface,
                     modifier = Modifier.align(BiasAlignment(fraction * 2f - 1f, -1f))
-                        .offset(y = (-48).dp)
+                        // Takes no height, so the controls do not move while the label is shown.
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                            layout(placeable.width, 0) { placeable.place(0, -placeable.height - 12.dp.roundToPx()) }
+                        }
                         .background(colors.surface, VireoPillShape)
                         .border(BorderStroke(1.dp, colors.primary), VireoPillShape)
                         .padding(horizontal = 14.dp, vertical = 6.dp)
