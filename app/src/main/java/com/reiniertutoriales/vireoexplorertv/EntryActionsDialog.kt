@@ -4,6 +4,8 @@ import android.provider.DocumentsContract
 import android.text.format.Formatter
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -63,90 +65,84 @@ internal fun EntryActionsDialog(
             border = Border(BorderStroke(2.dp, colors.primary), shape = VireoCardShape)
         ) {
             Column(
-                modifier = Modifier.widthIn(min = 420.dp, max = 580.dp).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.width(420.dp).verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(item.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(
-                    if (item.size >= 0) Formatter.formatFileSize(context, item.size) else item.mime,
-                    color = vireoMutedContent()
+                Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp)) {
+                    Text(item.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (item.size >= 0) Formatter.formatFileSize(context, item.size) else item.mime,
+                        color = vireoMutedContent()
+                    )
+                }
+                // A vertical menu, as TV contextual actions are: Up/Down walks every action in order and Back closes.
+                // The first action takes focus; the destructive one is last and uses the error colour pair.
+                val apk = !item.directory && FileCategory.APK.matches(item)
+                val media = !item.directory && mediaMime(item.name, item.mime).let { it.startsWith("video/") || it.startsWith("audio/") }
+                EntryAction(
+                    label = stringResource(
+                        when {
+                            apk -> R.string.explorer_action_install_apk
+                            isZip -> R.string.explorer_action_browse_zip
+                            else -> R.string.explorer_action_open
+                        }
+                    ),
+                    icon = when {
+                        item.directory -> R.drawable.symbol_folder_filled
+                        apk -> R.drawable.symbol_android
+                        isZip -> R.drawable.symbol_folder_zip
+                        media -> R.drawable.symbol_play_arrow
+                        else -> R.drawable.symbol_description
+                    },
+                    enabled = enabled,
+                    modifier = Modifier.focusRequester(actionFocus),
+                    onClick = onOpen
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.explorer_back),
-                        icon = R.drawable.symbol_arrow_back,
-                        modifier = Modifier.focusRequester(actionFocus),
-                        enabled = enabled,
-                        onClick = { onDismiss() }
-                    )
-                    VireoButton(
-                        text = stringResource(
-                            when {
-                                !item.directory && FileCategory.APK.matches(item) -> R.string.explorer_action_install_apk
-                                isZip -> R.string.explorer_action_browse_zip
-                                else -> R.string.explorer_action_open
-                            }
-                        ),
-                        enabled = enabled,
-                        onClick = { onOpen() }
-                    )
-                    if (writable && item.flags and DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0) {
-                        VireoButton(
-                            text = stringResource(R.string.explorer_action_rename),
-                            icon = R.drawable.symbol_edit,
-                            enabled = enabled,
-                            onClick = { onRename() }
-                        )
-                    }
-                    if (writable && item.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0) {
-                        VireoButton(
-                            text = stringResource(R.string.explorer_action_delete),
-                            icon = R.drawable.symbol_delete,
-                            enabled = enabled,
-                            onClick = { onDelete() }
-                        )
-                    }
-                    if (canCreateChildren) {
-                        VireoButton(
-                            text = stringResource(R.string.explorer_action_create_zip),
-                            icon = R.drawable.symbol_folder_zip,
-                            enabled = enabled,
-                            onClick = { onCreateZip() }
-                        )
-                    }
-                    if (canCreateChildren && isZip) {
-                        VireoButton(
-                            text = stringResource(R.string.explorer_action_extract_zip),
-                            icon = R.drawable.symbol_folder_zip,
-                            enabled = enabled,
-                            onClick = { onExtractZip() }
-                        )
-                    }
-                    VireoButton(
-                        text = stringResource(R.string.explorer_action_copy),
-                        icon = R.drawable.symbol_content_copy,
-                        enabled = enabled,
-                        onClick = { onCopy() }
-                    )
-                    if (writable && (if (item.directory) item.flags and DocumentsContract.Document.FLAG_SUPPORTS_MOVE != 0 else item.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0)) {
-                        VireoButton(
-                            text = stringResource(R.string.explorer_action_move),
-                            icon = R.drawable.symbol_drive_file_move,
-                            enabled = enabled && (!item.directory || item.flags and DocumentsContract.Document.FLAG_SUPPORTS_MOVE != 0),
-                            onClick = { onMove() }
-                        )
-                    }
-                    VireoOutlinedButton(
-                        text = stringResource(R.string.explorer_action_properties),
-                        icon = R.drawable.symbol_info,
-                        enabled = enabled,
-                        onClick = { onProperties() }
-                    )
+                EntryAction(stringResource(R.string.explorer_action_copy), R.drawable.symbol_content_copy, enabled, onClick = onCopy)
+                if (writable && (if (item.directory) item.flags and DocumentsContract.Document.FLAG_SUPPORTS_MOVE != 0 else item.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0)) {
+                    EntryAction(stringResource(R.string.explorer_action_move), R.drawable.symbol_drive_file_move, enabled, onClick = onMove)
+                }
+                if (writable && item.flags and DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0) {
+                    EntryAction(stringResource(R.string.explorer_action_rename), R.drawable.symbol_edit, enabled, onClick = onRename)
+                }
+                if (canCreateChildren) {
+                    EntryAction(stringResource(R.string.explorer_action_create_zip), R.drawable.symbol_folder_zip, enabled, onClick = onCreateZip)
+                }
+                if (canCreateChildren && isZip) {
+                    EntryAction(stringResource(R.string.explorer_action_extract_zip), R.drawable.symbol_folder_zip, enabled, onClick = onExtractZip)
+                }
+                EntryAction(stringResource(R.string.explorer_action_properties), R.drawable.symbol_info, enabled, onClick = onProperties)
+                if (writable && item.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0) {
+                    EntryAction(stringResource(R.string.explorer_action_delete), R.drawable.symbol_delete, enabled, destructive = true, onClick = onDelete)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun EntryAction(
+    label: String,
+    icon: Int,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    destructive: Boolean = false,
+    onClick: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    DenseListItem(
+        selected = false,
+        enabled = enabled,
+        onClick = onClick,
+        modifier = modifier.padding(horizontal = 12.dp),
+        leadingContent = { ExplorerIcon(icon, Modifier.size(20.dp)) },
+        headlineContent = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        colors = if (destructive) {
+            ListItemDefaults.colors(
+                contentColor = colors.error,
+                focusedContainerColor = colors.error,
+                focusedContentColor = colors.onError
+            )
+        } else ListItemDefaults.colors()
+    )
 }
