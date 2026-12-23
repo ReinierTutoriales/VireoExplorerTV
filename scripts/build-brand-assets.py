@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Generates the VireoExplorerTV brand assets: the logo card, the TV banner and the icons.
 
-The emblem, the card and the banner layout are the same in VireoExplorerTV, VireoLumaTV and
-VireoFlux TV; only APP and the output paths differ. The lettering is
+The emblem, the card and the banner layout are the same in VireoExplorerTV, VireoBrowserTV and
+VireoPlayTV; only APP and the output paths differ. The lettering is
 drawn here as round strokes, so there is no font to license or ship and regenerating needs only
 Python.
 

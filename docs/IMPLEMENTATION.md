@@ -368,7 +368,7 @@ Compose Foundation 1.13.1 y TV Material 1.1.0, sin cambios de dependencias. Men�
 Se usa la carpeta azul con la firma circular del propietario. PNG fuente de 1254 × 1254, SHA-256 `247051f5301715835316379e518d3e8c8679d8806fe47e4219e65703750f8afd`. El ajuste centra la carpeta sin alterar la proporción. El nombre se mantiene en la etiqueta del sistema.
 
 - Android 7 y 7.1 usan iconos cuadrados de 80 a 320 px. Desde API 26, icono adaptativo de 108 dp por capa con fondo negro. La firma forma parte del original. Android TV no usa iconos temáticos.
-- Banner 16:9. Desde el 2026-12-22 sale del generador de VireoFlux TV; véase más abajo.
+- Banner 16:9. Desde el 2026-12-22 sale del generador de VireoPlayTV; véase más abajo.
 - Verificadas las dimensiones de 15 PNG y el encaje circular de los símbolos en cinco densidades. Pendiente de verificar en un lanzador físico.
 - https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines
 - https://developer.android.com/develop/ui/compose/system/icon_design_adaptive
