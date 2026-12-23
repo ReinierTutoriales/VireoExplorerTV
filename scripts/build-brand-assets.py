@@ -32,7 +32,7 @@ FONT_SHA256 = "a9ac770798857d5e8ac593ced42b22e40a7c08cec98319f92b0eccc2783a77ba"
 FONT_AXES = {"opsz": 144, "wdth": 100, "ROND": 0, "slnt": 0, "wght": 700}
 TRACKING = 1.6  # percent of the em, added between letters for distance reading
 
-BLACK, WHITE, CYAN, TEAL = "#000000", "#FFFFFF", "#05F1F5", "#0A7F85"
+BLACK, WHITE, TEAL = "#000000", "#FFFFFF", "#0A7F85"
 
 
 # --- geometry -------------------------------------------------------------------------------
@@ -249,23 +249,21 @@ def adaptive(background, foreground, monochrome):
 # --- artwork --------------------------------------------------------------------------------
 
 def logo(lettering):
-    """The approved card, 1280 x 480, with transparent rounded corners."""
+    """The approved card, 1280 x 480, with transparent rounded corners. The emblem is the V."""
     return [(card(0, 0, 1280, 480, 120), TEAL), (card(6, 6, 1268, 468, 114), BLACK),
-            *emblem(224, 240, 161),
-            word(lettering, "Vireo" + APP, 436, 232, 124, WHITE),
-            word(lettering, "Android TV", 436, 336, 74, CYAN)]
+            *emblem(222, 240, 190),
+            word(lettering, "ireo" + APP, 430, 290.5, 140.4, WHITE)]
 
 
 def banner(lettering):
     """TV banner, 320 x 180. The launcher crops and rounds it, so black runs to every edge.
 
     The 8:3 card would leave a third of the 16:9 tile empty. The name takes two lines here so the
-    emblem and the letters can grow to a margin of about 12 units on the left and right.
+    emblem and the letters can grow to a margin of about 10 units on the left and right.
     """
-    return [("M0,0H320V180H0Z", BLACK), *emblem(82, 90, 70),
-            word(lettering, "Vireo", 162, 71, 38, WHITE),
-            word(lettering, APP, 162.9, 108, 38, WHITE),  # stems look further left than V and A
-            word(lettering, "Android TV", 162, 138, 26, CYAN)]
+    return [("M0,0H320V180H0Z", BLACK), *emblem(82, 90, 72),
+            word(lettering, "ireo", 161, 85, 46, WHITE),
+            word(lettering, APP, 161.5, 125, 39, WHITE)]
 
 
 # Android TV shows the inner 72 dp of the 108 dp adaptive layers; the ring fills 70 dp of it.
@@ -287,7 +285,7 @@ def icon_legacy():
 def outputs(lettering):
     res = "app/src/main/res/"
     return {
-        "assets/brand/vireoexplorer-readme.svg": svg(1280, 480, logo(lettering), "VireoExplorer Android TV"),
+        "assets/brand/vireoexplorer-readme.svg": svg(1280, 480, logo(lettering), "VireoExplorer"),
         res + "drawable/banner.xml": vector(320, 180, banner(lettering), dp=(160, 90)),
         res + "drawable/vireo_launcher_background.xml": vector(108, 108, [("M0,0H108V108H0Z", BLACK)]),
         res + "drawable/vireo_launcher_foreground.xml": icon(),
@@ -305,7 +303,7 @@ def main():
                         help="regenerate lettering.json from the pinned Google Sans Flex file")
     parser.add_argument("--check", action="store_true", help="write nothing, fail on stale outputs")
     args = parser.parse_args()
-    texts = ["Vireo", APP, "Vireo" + APP, "Android TV"]
+    texts = ["ireo", APP, "ireo" + APP]
     files = {}
     if args.font:
         lettering = outline(args.font, texts)
