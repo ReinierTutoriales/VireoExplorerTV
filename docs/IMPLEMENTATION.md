@@ -455,9 +455,9 @@ Antes, «Abrir versión» de Soporte solo abría la página de la release con `A
 
 ## Logo unificado de Vireo (2026-12-22)
 
-El propietario aprobó un mismo logo para las tres apps: anillo con una V plegada y un play, seguido del resto del nombre en blanco, en Google Sans Flex Bold. Desde el 2026-12-23 la insignia hace de letra V, las letras son «ireoExplorer» y ya no aparece «Android TV». Todo sale de `scripts/build-brand-assets.py`; `--check` comprueba los recursos y solo necesita Python.
+El propietario aprobó un mismo logo para las tres apps: anillo con una V plegada y un play, seguido del resto del nombre en blanco. Desde el 2026-12-23 la insignia hace de letra V, las letras son «ireoExplorer» y debajo va «TV» en cuatro colores, en lugar de «Android TV». Las letras están dibujadas con un trazo redondo propio, sin fuente; tamaño, grosor y márgenes son iguales en las tres apps. Todo sale de `scripts/build-brand-assets.py`; `--check` comprueba los recursos y solo necesita Python.
 
-- Banner: `drawable/banner.xml`, vector de 160 × 90 dp, opaco hasta los bordes. El nombre va en dos líneas para que la insignia ocupe 144 de las 180 unidades de alto (antes 88) y el texto llegue a unas 10 unidades del borde.
+- Banner: `drawable/banner.xml`, vector de 160 × 90 dp, opaco hasta los bordes. El nombre y «TV» van en tres líneas para que la insignia ocupe 144 de las 180 unidades de alto (antes 88) y el texto llegue a unas 10 unidades del borde.
 - Icono adaptativo: anillo de 70 dp. La [guía de iconos para TV](https://developer.android.com/design/ui/tv/guides/system/tv-app-icon-guidelines) indica que los 72 dp centrales nunca se recortan. Antes de API 26, anillo de 47 dp en un vector de 48 dp, sin los detalles finos.
 - README: `assets/brand/vireoexplorer-readme.svg`, de 1280 × 480 con esquinas transparentes.
 - Los degradados en vectores requieren API 24, el mínimo de la app.
