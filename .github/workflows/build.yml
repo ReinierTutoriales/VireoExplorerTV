@@ -42,7 +42,7 @@ jobs:
           java-version: '25'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          gradle-version: '9.9.3'
+          gradle-version: '9.9.4'
       - name: Install Android SDK platform
         run: |
           source scripts/android-sdk-tools.sh
@@ -217,7 +217,7 @@ jobs:
           java-version: '25'
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          gradle-version: '9.9.3'
+          gradle-version: '9.9.4'
       - name: Install Android SDK platform
         run: |
           source scripts/android-sdk-tools.sh

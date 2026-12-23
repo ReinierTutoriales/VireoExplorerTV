@@ -671,7 +671,14 @@ class MainActivity : ComponentActivity() {
                 val requestParent = parent
                 inspectDeleteJob = settingsScope.launch {
                     try {
-                        val tree = runCatching { storage.inspectTree(target) }.getOrNull()
+                        // A failed measurement still offers the delete; cancellation must not.
+                        val tree = try {
+                            storage.inspectTree(target)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
                         if (model.path.lastOrNull()?.first == requestParent) {
                             dialogs.delete = target to tree
                         }

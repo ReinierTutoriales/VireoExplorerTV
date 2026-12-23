@@ -43,7 +43,7 @@ Verified directly against Google Maven (`dl.google.com/dl/android/maven2/`), Mav
 | Artifact / Platform | Installed / Selected | Latest Upstream Stable | Notes & Official Sources |
 | --- | --- | --- | --- |
 | `compileSdk` / `targetSdk` | `37.2` / `37` | `platforms;android-37.2`, `build-tools;37.0.0` | Upgraded `targetSdk` from `36` to `37` (Android 17). Verified `Manifest.permission.ACCESS_LOCAL_NETWORK` and `NsdManager` `DiscoveryRequest.FLAG_SHOW_PICKER` (`@RequiresApi(37)`): https://developer.android.com/privacy-and-security/local-network-permission |
-| Gradle | `9.9.3` | `9.9.3` (2026-11-27) | Updated from `9.9.1`: https://docs.gradle.org/9.9.3/release-notes.html |
+| Gradle | `9.9.4` | `9.9.4` (2026-12-10) | Updated from `9.9.3` (2026-12-23): stable per https://services.gradle.org/versions/all ; release notes https://docs.gradle.org/9.9.4/release-notes.html not reachable from the audit environment; compilation, unit tests and lint verified locally with AGP 9.5.3 |
 | Android Gradle Plugin | `9.5.3` | `9.5.3` | `9.6.0-alpha07` excluded per stable-only policy: https://developer.android.com/build/releases/gradle-plugin |
 | Kotlin / Coroutines | `2.4.21` / `1.11.0` | `2.4.21` / `1.11.0` | Latest stable: https://kotlinlang.org/docs/releases.html |
 | Compose Foundation | `1.13.0` | `1.13.0` | `1.14.0-alpha01` excluded: https://developer.android.com/jetpack/androidx/releases/compose-foundation |

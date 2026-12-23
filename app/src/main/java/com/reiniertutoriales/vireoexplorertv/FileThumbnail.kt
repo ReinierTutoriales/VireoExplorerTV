@@ -41,13 +41,21 @@ private val thumbnailCache: LruCache<String, Bitmap> by lazy {
     }
 }
 
+// Keys whose decode failed or produced nothing, so scrolling past a corrupt or unsupported file does not start
+// the same decoder again every time its tile is composed. Entries are keys only, so the bound is a count.
+private val failedThumbnails = LruCache<String, Boolean>(512)
+
 // Keyed by content identity, not by the explorer's operation counter, so an unrelated rename or copy keeps
 // every other thumbnail cached while a replaced file (new size or modification time) is decoded again.
 internal fun thumbnailCacheKey(entry: Entry): String = "${entry.uri}:${entry.size}:${entry.modified}"
 
+/** Lets an explicit refresh try again the thumbnails that failed before. */
+internal fun forgetFailedThumbnails() = failedThumbnails.evictAll()
+
 internal fun trimThumbnailCache(level: Int) {
     if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
         thumbnailCache.evictAll()
+        failedThumbnails.evictAll()
     } else if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
         thumbnailCache.trimToSize(thumbnailCache.maxSize() / 2)
     }
@@ -72,7 +80,7 @@ internal fun FileThumbnail(
     val scope = rememberCoroutineScope()
     DisposableEffect(resolver, key) {
         val signal = CancellationSignal()
-        val job = if (bitmap == null) {
+        val job = if (bitmap == null && failedThumbnails.get(key) == null) {
             scope.launch {
                 try {
                     if (preview) delay(180)
@@ -82,9 +90,14 @@ internal fun FileThumbnail(
                             loadThumbnail(resolver, entry, size, signal)?.also { thumbnailCache.put(key, it) }
                         }
                     }
+                    if (image == null) failedThumbnails.put(key, true)
                     bitmap = image
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { bitmap = null }
+                catch (_: Exception) {
+                    // A cancelled decode surfaces as OperationCanceledException; only real failures are remembered.
+                    if (!signal.isCanceled) failedThumbnails.put(key, true)
+                    bitmap = null
+                }
             }
         } else null
         onDispose {
@@ -92,10 +105,10 @@ internal fun FileThumbnail(
             job?.cancel()
         }
     }
-    val image = bitmap
+    val image = remember(bitmap) { bitmap?.asImageBitmap() }
     if (image == null) FileTypeIcon(entry, modifier, iconSize = iconSize)
     else Image(
-        bitmap = image.asImageBitmap(),
+        bitmap = image,
         contentDescription = null,
         modifier = modifier,
         contentScale = ContentScale.Crop
@@ -145,9 +158,11 @@ internal fun FileTypeIcon(
     modifier: Modifier = Modifier,
     iconSize: Dp = 46.dp
 ) {
-    val tone = vireoEntryTone(entry.directory, entry.name, entry.mime)
-    val icon = if (entry.directory) R.drawable.symbol_folder_filled
-    else FileCategory.entries.firstOrNull { it.matches(entry) }?.icon ?: R.drawable.symbol_description
+    val tone = remember(entry.directory, entry.name, entry.mime) { vireoEntryTone(entry.directory, entry.name, entry.mime) }
+    val icon = remember(entry.directory, entry.name, entry.mime) {
+        if (entry.directory) R.drawable.symbol_folder_filled
+        else FileCategory.entries.firstOrNull { it.matches(entry) }?.icon ?: R.drawable.symbol_description
+    }
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
