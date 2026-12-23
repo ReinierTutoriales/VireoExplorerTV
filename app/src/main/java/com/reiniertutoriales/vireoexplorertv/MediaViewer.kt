@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -41,6 +42,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -379,18 +382,9 @@ internal fun MediaViewer(
         controlsVisible = true
         interaction++
     }
-    fun stepSeek(p: Player?, forward: Boolean, repeatCount: Int) {
+    fun seekToTarget(p: Player?, targetMs: Long) {
         if (p == null || !p.isCurrentMediaItemSeekable) return
-        // A held key seeks continuously: scrubbing mode skips decoder flushes and shows frames sooner.
-        if (repeatCount > 0 && p is ExoPlayer && !p.isScrubbingModeEnabled) p.isScrubbingModeEnabled = true
-        val delta = if (repeatCount >= 4) 30_000L else 10_000L
-        val target = if (forward) {
-            val maxPos = if (p.duration > 0) p.duration else Long.MAX_VALUE
-            (p.currentPosition + delta).coerceAtMost(maxPos)
-        } else {
-            (p.currentPosition - delta).coerceAtLeast(0L)
-        }
-        p.seekTo(target)
+        p.seekTo(targetMs)
         interaction++
     }
 
@@ -786,8 +780,8 @@ internal fun MediaViewer(
                         playing = playing,
                         seekable = seekable && p != null,
                         interaction = interaction,
-                        onStepBackward = { repeats -> stepSeek(p, forward = false, repeatCount = repeats) },
-                        onStepForward = { repeats -> stepSeek(p, forward = true, repeatCount = repeats) },
+                        onSeekTo = { target -> seekToTarget(p, target) },
+                        onInteraction = { interaction++ },
                         onSelect = { p?.let(::togglePlayback) }
                     )
                 }
@@ -1321,11 +1315,13 @@ private fun PlayerProgressRow(
     playing: Boolean,
     seekable: Boolean,
     interaction: Int,
-    onStepBackward: (repeatCount: Int) -> Unit,
-    onStepForward: (repeatCount: Int) -> Unit,
+    onSeekTo: (targetMs: Long) -> Unit,
+    onInteraction: () -> Unit,
     onSelect: () -> Unit
 ) {
     var positionMs by remember(player) { mutableLongStateOf(player?.currentPosition?.coerceAtLeast(0L) ?: 0L) }
+    // Target chosen with the D-pad; the player seeks only when the key is released.
+    var targetMs by remember(player) { mutableStateOf<Long?>(null) }
     LaunchedEffect(player, playing, interaction) {
         val active = player ?: return@LaunchedEffect
         while (true) {
@@ -1334,15 +1330,51 @@ private fun PlayerProgressRow(
             delay(500L)
         }
     }
+    val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-        VireoSeekBar(
-            progress = (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat(),
-            enabled = seekable,
-            onStepBackward = onStepBackward,
-            onStepForward = onStepForward,
-            onSelect = onSelect,
-            modifier = Modifier.weight(1f)
-        )
-        Text(playbackTime(positionMs) + " / " + playbackTime(durationMs), style = MaterialTheme.typography.labelLarge)
+        Box(Modifier.weight(1f)) {
+            val target = targetMs
+            VireoSeekBar(
+                progress = (positionMs.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat(),
+                targetProgress = target?.let { (it.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat() },
+                enabled = seekable,
+                onStep = { forward, repeats ->
+                    val delta = seekStepMs(repeats)
+                    val base = targetMs ?: positionMs
+                    targetMs = (if (forward) base + delta else base - delta).coerceIn(0L, durationMs)
+                    onInteraction()
+                },
+                onStepEnd = {
+                    targetMs?.let { value ->
+                        targetMs = null
+                        positionMs = value
+                        onSeekTo(value)
+                    }
+                },
+                onSelect = onSelect
+            )
+            if (target != null) {
+                val fraction = (target.toDouble() / durationMs).coerceIn(0.0, 1.0).toFloat()
+                val offsetMs = target - positionMs
+                Text(
+                    playbackTime(target) + "  " + (if (offsetMs < 0) "−" else "+") + playbackTime(kotlin.math.abs(offsetMs)),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onSurface,
+                    modifier = Modifier.align(BiasAlignment(fraction * 2f - 1f, -1f))
+                        // Takes no height, so the controls do not move while the label is shown.
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                            layout(placeable.width, 0) { placeable.place(0, -placeable.height - 12.dp.roundToPx()) }
+                        }
+                        .background(colors.surface, VireoPillShape)
+                        .border(BorderStroke(1.dp, colors.primary), VireoPillShape)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+        Text(playbackTime(positionMs) + " / " + playbackTime(durationMs), style = MaterialTheme.typography.titleLarge)
     }
 }
+
+/** Ten seconds per press; a held key moves thirty seconds per repeat after the fourth. */
+internal fun seekStepMs(repeatCount: Int): Long = if (repeatCount >= 4) 30_000L else 10_000L

@@ -14,7 +14,6 @@
     <string name="explorer_internal_subtitle">Shared device storage</string>
     <string name="explorer_usb">USB</string>
     <string name="explorer_usb_subtitle">Removable drives &amp; SD</string>
-    <string name="explorer_usb_connected_count">%1$d USB drive(s) ready</string>
     <string name="explorer_local_network">Local network</string>
     <string name="explorer_local_network_subtitle">SMB2/3 shares &amp; streaming</string>
     <string name="explorer_folders">Folders</string>

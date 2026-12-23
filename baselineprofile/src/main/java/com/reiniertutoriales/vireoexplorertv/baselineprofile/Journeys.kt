@@ -60,7 +60,8 @@ internal fun MacrobenchmarkScope.browseJourney() {
     device.waitForIdle()
     device.pressBack()
     waitForHome()
-    device.pressDPadDown()
+    // Home keeps the drives on one row: Internal, USB, Local network.
+    repeat(2) { device.pressDPadRight() }
     device.pressDPadCenter()
     expect("Manual SMB connection")
     device.pressBack()

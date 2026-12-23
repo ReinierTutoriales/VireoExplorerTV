@@ -10,6 +10,27 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
+  authorship:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Reject commits signed by an AI assistant
+        shell: bash
+        run: |
+          # Every commit is authored and committed by the owner; assistant identities and trailers are refused.
+          set -euo pipefail
+          signed=$(git log --format='%h %an <%ae> / %cn <%ce>' HEAD | grep -iE 'claude|anthropic' || true)
+          trailers=$(git log --format='%h%n%B' HEAD | grep -iE '^(co-authored-by:.*(claude|anthropic)|claude-session:)' || true)
+          if [[ -n "$signed$trailers" ]]; then
+            printf '%s\n' "$signed" "$trailers"
+            echo "::error::Commits must be authored and committed by the owner, without assistant trailers."
+            exit 1
+          fi
+          echo "All $(git rev-list --count HEAD) commits carry the owner's identity."
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 20
