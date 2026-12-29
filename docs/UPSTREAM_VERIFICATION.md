@@ -1,29 +1,7 @@
 # Upstream verification
 2026-11-24: Android official reference confirms PACKAGE_USAGE_STATS can be user-granted through Settings and StorageStatsManager queries belong on worker threads: https://developer.android.com/reference/android/app/usage/StorageStatsManager and https://developer.android.com/reference/android/Manifest.permission . This supports the narrow manifest lint exception, not a privileged grant. Jetpack stable index observed Media3 1.11.1 and TV Material 1.1.0: https://developer.android.com/jetpack/androidx/versions/stable-channel . Remaining catalog and toolchain versions need individual release/artifact verification; no version changed in this documentation batch.
 
-Current catalog snapshot:
-```toml
-[versions]
-agp = "9.5.2"
-kotlin = "2.4.21"
-compose = "1.13.0"
-tv = "1.1.0"
-activity = "1.13.0"
-coroutines = "1.11.0"
-media3 = "1.11.1"
-[libraries]
-media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
-media3-session = { module = "androidx.media3:media3-session", version.ref = "media3" }
-tv-material = { module = "androidx.tv:tv-material", version.ref = "tv" }
-compose-foundation = { module = "androidx.compose.foundation:foundation", version.ref = "compose" }
-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
-coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
-[plugins]
-android = { id = "com.android.application", version.ref = "agp" }
-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-
-```
+The current versions live in [the catalog](../gradle/libs.versions.toml).
 
 ## Mandatory upstream-first verification (2026-11-24)
 Before each implementation batch, verify current official Android platform behavior changes, API contract, permissions, target/min/compile SDK and actual SDK package availability. Check every direct dependency and tool against its official release notes and published artifact metadata; use newest compatible stable release, never assume a version copied from another repository is current. Record date, URL, installed and candidate versions, compatibility and exceptions. Check Kotlin/AGP/Gradle/JDK matrix, Compose alignment, Media3 and TV releases, transitive conflicts, license/security and native ABI/page size. No speculative upgrades, dynamic version selectors or unnecessary libraries. Run focused tests, build, lint and release checks before declaring completion; inspect actual CI logs and fix root causes. Suppress lint only locally with documented API justification and regression coverage; never globally silence errors. Optimize from measured evidence, remove replaced code and avoid unused scaffolding. If upstream or runtime verification is unavailable, disclose and leave status unverified. Official entry points: https://developer.android.com/latest-updates ; https://developer.android.com/jetpack/androidx/versions ; https://developer.android.com/jetpack/androidx/versions/stable-channel ; https://developer.android.com/build/releases/gradle-plugin ; https://developer.android.com/reference ; https://developer.android.com/training/tv ; https://developer.android.com/media/media3 ; https://kotlinlang.org/docs/releases.html ; https://docs.gradle.org/current/userguide/compatibility.html .
@@ -78,3 +56,18 @@ Referencias de la implementación: [MediaStore e IS_PENDING](https://developer.a
 - Declara SMBJ `0.12.2`; se resuelve a `0.15.0` y se probó con esa versión. Se elevan Guava a `33.8.0-android`, commons-io a `2.22.0` y commons-lang3 a `3.22.0`, últimas estables.
 - Usa `java.rmi.UnmarshalException`, que no existe en Android, solo ante respuestas mal formadas: hay una regla `-dontwarn` y el error se convierte en `IOException`.
 - El APK de release crece 56 KB (4 595 815 → 4 651 743 bytes).
+
+## 2026-12-29 · Revisión completa de versiones
+
+Comprobado en [versiones de AndroidX](https://developer.android.com/jetpack/androidx/versions), [canal estable](https://developer.android.com/jetpack/androidx/versions/stable-channel), [AGP](https://developer.android.com/build/releases/gradle-plugin), [Kotlin](https://kotlinlang.org/docs/releases.html), [Gradle](https://services.gradle.org/versions/current), etiquetas de GitHub Actions y metadatos de [Maven Central](https://repo1.maven.org/maven2/).
+
+| Componente | Antes | Ahora | Motivo |
+| --- | --- | --- | --- |
+| `com.hierynomus:asn-one` | 0.6.0 | 0.8.0 | Lo trae SMBJ. La versión 0.6.0 reserva la longitud que declara el servidor: una respuesta de 7 bytes provoca `OutOfMemoryError`, que `catch (Exception)` no captura. La 0.8.0 la rechaza con `ASN1ParseException` |
+| `org.bouncycastle:bcprov-jdk18on` | 1.85.2 | 1.87 | Lo trae SMBJ. [Correcciones de seguridad](https://www.bouncycastle.org/download/bouncy-castle-java/) de la biblioteca |
+| `org.slf4j:slf4j-api` | 2.0.18 | 2.0.20 | Lo trae SMBJ. Última estable |
+| `gradle/actions/setup-gradle` | 6.4.1 | 6.5.0 | [Verifica la suma SHA-256 de Gradle](https://github.com/gradle/actions/releases/tag/v6.5.0) |
+
+- Las tres bibliotecas se elevan con `constraints`: SMBJ 0.15.0 sigue siendo la última publicada. Con 0.6.0 y 0.8.0 los mensajes de inicio de sesión SPNEGO generados y leídos por SMBJ son idénticos byte a byte. Prueba: `SmbLoginReplyTest`.
+- Ya estaban en la última estable: Gradle 9.9.4, AGP 9.5.3, Kotlin 2.5.0, Compose 1.13.1, TV Material 1.1.0, Core 1.20.0, Activity 1.13.1, Lifecycle 2.11.1, DataStore 1.3.0, ExifInterface 1.4.2, ProfileInstaller 1.4.1, Media3 1.11.2, Benchmark 1.5.0, UiAutomator 2.4.1, Coroutines 1.11.0, SMBJ 0.15.0, smbj-rpc 0.12.13, MBassador 1.3.2, Guava 33.8.0, commons-io 2.22.0, commons-lang3 3.22.0, JUnit 4.13.2 y el resto de acciones de CI.
+- Excluidas por no ser estables: Lifecycle 2.12.0-rc01, Media3 1.12.0-rc02, Coroutines 1.12.0-rc01, Kotlin 2.5.20-Beta1, ExifInterface 1.5.0-beta03, SLF4J 2.1.0-alpha1 y las alfas de Compose, Activity, DataStore y Benchmark.

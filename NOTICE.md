@@ -2,11 +2,11 @@
 
 The contributor skill `.agents/skills/no-ai-slop/` is an unmodified copy by Peter Yang, MIT licensed. Source: https://github.com/petergyang/no-ai-slop/tree/000650b156983f5159695b441477f4e63b25dc85/skills/no-ai-slop . License retained alongside the skill. It is not application code.
 
-SMBJ 0.15.0 — Apache License 2.0, https://github.com/hierynomus/smbj . Resolved runtime transitives packaged with SMBJ 0.15.0:
-- `com.hierynomus:asn-one:0.6.0` — Apache License 2.0, https://github.com/hierynomus/asn-one
+SMBJ 0.15.0 — Apache License 2.0, https://github.com/hierynomus/smbj . Runtime transitives packaged with SMBJ 0.15.0, at the versions resolved by the application:
+- `com.hierynomus:asn-one:0.8.0` — Apache License 2.0, https://github.com/hierynomus/asn-one
 - `net.engio:mbassy:1.3.2` — MIT License, https://github.com/bennidi/mbassador
-- `org.bouncycastle:bcprov-jdk18on:1.85.2` — Bouncy Castle MIT-style License, https://www.bouncycastle.org/licence.html
-- `org.slf4j:slf4j-api:2.0.18` — MIT License, https://www.slf4j.org/license.html
+- `org.bouncycastle:bcprov-jdk18on:1.87` — Bouncy Castle MIT-style License, https://www.bouncycastle.org/licence.html
+- `org.slf4j:slf4j-api:2.0.20` — MIT License, https://www.slf4j.org/license.html
 
 smbj-rpc 0.12.13 (`com.rapid7.client:dcerpc`) — BSD 3-Clause License, https://github.com/rapid7/smbj-rpc . Resolved runtime transitives it adds:
 - `com.google.guava:guava:33.8.0-android` — Apache License 2.0, https://github.com/google/guava

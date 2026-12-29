@@ -29,6 +29,12 @@ dependencies {
         // smbj-rpc asks for commons-io 2.7 and commons-lang3 3.4, which have published vulnerabilities.
         implementation(libs.commons.io)
         implementation(libs.commons.lang3)
+        // smbj 0.15.0 asks for asn-one 0.6.0, which allocates any length a server declares in its login
+        // reply: a few bytes exhaust memory. 0.8.0 rejects the reply with ASN1ParseException.
+        implementation(libs.asn.one)
+        // smbj 0.15.0 asks for 1.85.2 and 2.0.18; these are the current stable releases.
+        implementation(libs.bouncycastle)
+        implementation(libs.slf4j.api)
     }
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.ui)
@@ -38,4 +44,5 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.coroutines)
     testImplementation(libs.junit)
+    testImplementation(libs.asn.one)
 }
