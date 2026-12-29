@@ -44,6 +44,26 @@ class ReleaseApkTest {
             digest.removePrefix("sha256:")), selected)
     }
 
+    @Test fun readsTheTagOnlyFromThisRepository() {
+        val page = "https://github.com/ReinierTutoriales/VireoExplorerTV/releases/tag/"
+        assertEquals("0.1.10", releaseTagFromRedirect(page + "0.1.10"))
+        for (location in listOf(null, "", page, page + "../../x", "https://github.com/login", page + "latest",
+            "https://example.com/ReinierTutoriales/VireoExplorerTV/releases/tag/0.1.10",
+            "https://github.com/other/VireoExplorerTV/releases/tag/0.1.10")) {
+            assertNull(releaseTagFromRedirect(location))
+        }
+    }
+
+    @Test fun readsTheApkDigestFromTheChecksumFile() {
+        val sha256 = digest.removePrefix("sha256:")
+        val expected = ReleaseApk("VireoExplorerTV-0.1.7.apk", base + "VireoExplorerTV-0.1.7.apk", null, sha256)
+        assertEquals(expected, releaseApkFromChecksums("0.1.7", "$sha256  VireoExplorerTV-0.1.7.apk\n"))
+        assertEquals(expected, releaseApkFromChecksums("0.1.7", "$sha256 *VireoExplorerTV-0.1.7.apk"))
+        assertNull(releaseApkFromChecksums("0.1.8", "$sha256  VireoExplorerTV-0.1.7.apk\n"))
+        assertNull(releaseApkFromChecksums("0.1.7", "abc  VireoExplorerTV-0.1.7.apk\n"))
+        assertNull(releaseApkFromChecksums("0.1.7", "<html>"))
+    }
+
     @Test fun rejectsAssetsThatCannotBeVerified() {
         assertNull(releaseApk("0.1.7", listOf(apk(name = "VireoExplorerTV-0.1.6.apk"))))
         assertNull(releaseApk("0.1.7", listOf(apk(url = "https://example.com/VireoExplorerTV-0.1.7.apk"))))

@@ -380,6 +380,11 @@ def check_for_update(tv, expected):
             print("SKIP update check: GitHub rate limit on this runner", flush=True)
             return False
         time.sleep(3 * (attempt + 1))
+    print(tv.adb("logcat", "-d", "-s", "VireoUpdate:W"), flush=True)
+    # Older Android versions trust fewer certificate authorities, so show the chain GitHub serves.
+    chain = subprocess.run(["openssl", "s_client", "-connect", "api.github.com:443", "-servername", "api.github.com"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, check=False).stdout
+    print(chain[:chain.find("-----BEGIN")], flush=True)
     raise AssertionError("The update check failed three times")
 
 

@@ -567,4 +567,6 @@ Every screen, dialog and Settings option was read against its consumers, and the
 
 Published releases 0.1.9 (12) and 0.1.10 (13) were downloaded: sizes and SHA-256 match the GitHub digests and both carry the same signing certificate, so one can update the other.
 
+When the GitHub API refuses a query because the public address used up its 60 anonymous requests an hour, the app reads the version from the releases/latest redirect and the digest from the published SHA256SUMS. Both follow the [documented release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) and have no API quota. A shared address is common in homes, and it blocked the check in CI run 52516344729.
+
 New emulator checks: `settings options` (each option with the D-pad, focus, restart and effect on a real folder), `update check` (latest release) and `update install` (a build marked 0.0.1 finds, downloads and verifies the published release, opens the system installer, handles its cancellation and explains a refused signature). The refusal is expected there because CI signs with a debug key. A successful update with the production key was not run. Their results are those of the pull request run. Known limits: other internal technical errors remain in English, and no physical TV was available.

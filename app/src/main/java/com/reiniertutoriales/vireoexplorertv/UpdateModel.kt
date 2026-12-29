@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +17,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
 
+private const val TAG = "VireoUpdate"
 private const val UPDATE_STALE_MS = 5 * 60 * 1000L
 
 internal sealed interface UpdateState {
@@ -102,7 +104,8 @@ internal class UpdateModel(application: Application) : AndroidViewModel(applicat
                 throw e
             } catch (_: GitHubRateLimitException) {
                 update = UpdateState.RateLimited
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Update check failed", e)
                 update = UpdateState.Failed
             }
         }
@@ -129,8 +132,9 @@ internal class UpdateModel(application: Application) : AndroidViewModel(applicat
                 install = InstallState.Downloading(0)
                 val file = try {
                     downloadUpdate(getApplication(), apk) { install = InstallState.Downloading(it) }
-                } catch (_: IOException) {
+                } catch (e: IOException) {
                     ensureActive()
+                    Log.w(TAG, "Update download failed", e)
                     install = InstallState.Failed(R.string.support_download_failed)
                     return@launch
                 }
@@ -139,7 +143,8 @@ internal class UpdateModel(application: Application) : AndroidViewModel(applicat
             } catch (e: CancellationException) {
                 install = InstallState.Idle
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Update installation failed", e)
                 install = if (isActive) InstallState.Failed(R.string.support_install_failed) else InstallState.Idle
             }
         }
