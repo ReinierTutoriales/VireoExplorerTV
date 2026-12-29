@@ -541,3 +541,34 @@ El informe 50836798741 mostró que no apareció «Applications». La ejecución 
 - Menú de acciones de un archivo: era una fila de hasta nueve botones que se partía en dos líneas, con el foco inicial en «Atrás», Abrir sin icono y Borrar con el mismo estilo que Abrir. Ahora es una lista vertical de `DenseListItem` de TV Material: foco inicial en Abrir, arriba/abajo recorre las acciones en orden, Atrás del mando cierra, iconos Material Symbols ya incluidos y Borrar al final con el par de color de error. Mismas etiquetas, así que el ensayo de emulador no cambia. Capturas Robolectric 1080p antes y después (no se suben al repositorio).
 - Perfiles de arranque y base regenerados con el job baseline-profile de la ejecución 51300870733 (código final de esta rama, 19.818 reglas). Esa ejecución: tv-runtime 35/34/38/33 PASS en API 30/24/36/28; arranque con perfil mediana 1.023,5 ms frente a 1.043,8 ms sin él (el emulador oscila más que esa diferencia, no es una medida de mejora).
 - Pendiente: TV física.
+
+## 2026-12-29 · File transfers and deletion review
+
+Based on 1ead636. Single and batch deletion now share a cancellable review. The app refuses incomplete scans and checks each folder against the reviewed entries before removing its children. The review keeps a digest per folder instead of every entry, so it has no limit on files or folders. It stops at depth 32 or at a folder it cannot read, and then nothing is deleted. Android providers do not offer atomic compare-and-delete. Another process can still change an item between verification and removal, and a stopped operation may leave earlier deletions in effect.
+
+Browsing shows the rows a provider has loaded so far with a loading notice, and reloads when the provider announces more. Deleting, copying, archiving and name checks still refuse incomplete SAF listings. Transfer progress uses reported bytes for completed items, removes skipped or failed items from known totals and leaves incomplete estimates indeterminate.
+
+Checked the [DocumentsContract source](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/provider/DocumentsContract.java), SDK 37.2 API surface, [Gradle release](https://services.gradle.org/versions/current), [Google Maven](https://dl.google.com/dl/android/maven2/) and [Maven Central](https://repo.maven.apache.org/maven2/) metadata. The catalog already matched the stable versions found, including AGP 9.5.3, Kotlin 2.5.0, Compose 1.13.1 and Media3 1.11.2. No new dependencies or permissions.
+
+Cleanup now preserves thread interruption, propagates VM errors and records installer cleanup failures as suppressed exceptions. Local Gradle 9.9.4 with JDK 21 passed :app:testDebugUnitTest (166 tests), :app:assembleDebug and :app:lintDebug (0 errors, 25 warnings and 1 hint). Python discovery passed 14 tests. Verified the debug APK signature using apksigner. No connected TV or emulator was available for runtime, D-pad, USB, provider, SMB or visual checks. Production signing and release validation remain separate.
+
+Follow-up on the same branch: a verified move deletes the source using the metadata read at the start of the transfer, so a file changed after it was cut no longer ends up duplicated. A guest session that smbj rejects for signing no longer discards the server name. Recursive SAF deletion checks the tree grant once instead of once per file. The test counts above predate this follow-up; its validation is the CI run of the pull request. Slow providers, SMB guest servers and deletion speed were not tested on a device.
+
+## 2026-12-29 · Options and update audit
+
+Every screen, dialog and Settings option was read against its consumers, and these faults were fixed:
+
+- Updates: `UpdateModel` owns the check, the download and the hand-off to `PackageInstaller`. Leaving the screen no longer cancels a download. The installation continues by itself after the install permission is granted, also when Android 11 ends the app for that change and the user opens it again. "Check for updates" always asks GitHub again. A download can be cancelled and shows a progress bar, a verified file is not downloaded twice, and failures say what to do (space, incompatible copy, connection).
+- Notices and errors are drawn above the lists. As the first list row they could be off screen, and in Settings they moved the rows and dropped the focus.
+- Back from the update screen opened in Settings returns to the row that opened it.
+- The image slideshow counts its interval from the moment the image is shown, so slow network images are not skipped, and it keeps the screen on.
+- A failure while deleting one saved SMB connection no longer ends the app.
+- Name conflicts, the conflict selector and the failures of ZIP contents, text preview, SHA-256 and storage analysis are localized. Focus moves to Back when the SHA-256 button disappears.
+
+Published releases 0.1.9 (12) and 0.1.10 (13) were downloaded: sizes and SHA-256 match the GitHub digests and both carry the same signing certificate, so one can update the other.
+
+When the GitHub API refuses a query because the public address used up its 60 anonymous requests an hour, the app reads the version from the releases/latest redirect and the digest from the published SHA256SUMS. Both follow the [documented release links](https://docs.github.com/en/repositories/releasing-projects-on-github/linking-to-releases) and have no API quota. A shared address is common in homes, and it blocked the check in CI run 52516344729.
+
+On Android 7.0 the update check always failed with "Trust anchor for certification path not found" (CI run 52520197582): GitHub now serves Let's Encrypt certificates and that version lacks the ISRG roots. `network_security_config.xml` adds ISRG Root X1 and X2 for github.com and githubusercontent.com only, as the [network security configuration guide](https://developer.android.com/privacy-and-security/security-config) describes. SHA-256 fingerprints: X1 `96bcec06…08c6`, X2 `69729b8e…1470`.
+
+New emulator checks: `settings options` (each option with the D-pad, focus, restart and effect on a real folder), `update check` (latest release) and `update install` (a build marked 0.0.1 finds, downloads and verifies the published release, opens the system installer, handles its cancellation and explains a refused signature). The refusal is expected there because CI signs with a debug key. A successful update with the production key was not run. Their results are those of the pull request run. Known limits: other internal technical errors remain in English, and no physical TV was available.

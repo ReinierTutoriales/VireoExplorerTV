@@ -213,10 +213,10 @@ internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
     }
 
     private fun closeResourcesLocked() {
-        runCatching { share?.close() }
-        runCatching { session?.close() }
-        runCatching { connection?.close() }
-        runCatching { client?.close() }
+        releaseQuietly { share?.close() }
+        releaseQuietly { session?.close() }
+        releaseQuietly { connection?.close() }
+        releaseQuietly { client?.close() }
         share = null
         session = null
         connection = null
@@ -233,7 +233,7 @@ internal class SmbShareSession(endpoint: SmbEndpoint) : Closeable {
     }
 
     fun closeAsync() {
-        Thread { runCatching { close() } }.apply {
+        Thread { releaseQuietly { close() } }.apply {
             name = "vireo-smb-close"
             isDaemon = true
             start()

@@ -2,9 +2,15 @@ package com.reiniertutoriales.vireoexplorertv
 
 import java.util.Locale
 
-internal enum class ConflictPolicy(val label: String) {
-    STOP("Conflict: stop"), SKIP("Conflict: skip"), KEEP_BOTH("Conflict: keep both")
+internal enum class ConflictPolicy(val label: Int) {
+    STOP(R.string.explorer_conflict_stop),
+    SKIP(R.string.explorer_conflict_skip),
+    KEEP_BOTH(R.string.explorer_conflict_keep_both)
 }
+
+/** The destination already holds [itemName]; the UI turns this into a message in the user's language. */
+internal class NameConflictException(val itemName: String) :
+    IllegalStateException("Destination already exists: $itemName")
 
 internal fun resolveConflict(name: String, directory: Boolean, existing: List<String>, policy: ConflictPolicy): String? {
     val occupied = existing.mapTo(HashSet(existing.size)) { it.lowercase(Locale.ROOT) }
@@ -20,7 +26,7 @@ internal fun resolveConflictInSet(
     fun free(value: String) = value.lowercase(Locale.ROOT) !in occupiedLowercase
     if (free(name)) return name
     if (policy == ConflictPolicy.SKIP) return null
-    check(policy == ConflictPolicy.KEEP_BOTH) { "Destination already exists: $name" }
+    if (policy != ConflictPolicy.KEEP_BOTH) throw NameConflictException(name)
     val dot = if (directory) -1 else name.lastIndexOf('.')
     val stem = if (dot > 0) name.substring(0, dot) else name
     val extension = if (dot > 0) name.substring(dot) else ""

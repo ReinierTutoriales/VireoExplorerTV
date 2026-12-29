@@ -4,7 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.core.net.toUri
 import android.os.Build
-import android.os.SystemClock
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -25,35 +24,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.tv.material3.*
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 
 private const val RELEASES_URL = "https://github.com/$UPDATE_REPO/releases/latest"
-private const val UPDATE_CACHE_MS = 5 * 60 * 1000L
-
-internal sealed interface UpdateState {
-    data object Idle : UpdateState
-    data object Checking : UpdateState
-    data class UpToDate(val tag: String) : UpdateState
-    data class Available(val release: LatestRelease) : UpdateState
-    data object RateLimited : UpdateState
-    data object Failed : UpdateState
-}
-
-/** Progress of downloading and installing an available release. */
-internal sealed interface InstallState {
-    data object Idle : InstallState
-    data class Downloading(val percent: Int) : InstallState
-    data object Installing : InstallState
-    data object NeedsPermission : InstallState
-    data object Failed : InstallState
-}
-
-private var cachedUpdateState: UpdateState? = null
-private var cachedUpdateAtMs: Long = 0L
 
 internal enum class SupportLink(val label: Int, val icon: Int, val qr: Int, val url: String) {
     RELEASES(R.string.support_releases, R.drawable.symbol_download, R.drawable.qr_releases, RELEASES_URL),
@@ -63,119 +38,38 @@ internal enum class SupportLink(val label: Int, val icon: Int, val qr: Int, val 
         "https://www.paypal.com/paypalme/ReinierTutoriales")
 }
 
-internal fun newerRelease(installed: String, tag: String): Boolean {
-    fun parts(value: String): List<Int> {
-        val numbers = value.removePrefix("v").split('.')
-        require(numbers.size == 3)
-        return numbers.map { part ->
-            require(part.isNotEmpty() && part.all { it in '0'..'9' })
-            part.toInt()
-        }
-    }
-    val current = parts(installed)
-    val latest = parts(tag)
-    val index = current.indices.firstOrNull { current[it] != latest[it] } ?: return false
-    return latest[index] > current[index]
-}
-
 @Composable
-internal fun SupportScreen(initialFocus: FocusRequester) {
+internal fun SupportScreen(model: UpdateModel, initialFocus: FocusRequester) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var updateState by remember {
-        mutableStateOf(
-            cachedUpdateState?.takeIf { SystemClock.elapsedRealtime() - cachedUpdateAtMs < UPDATE_CACHE_MS }
-                ?: UpdateState.Idle
-        )
-    }
-    var installState by remember { mutableStateOf<InstallState>(InstallState.Idle) }
-    var installJob by remember { mutableStateOf<Job?>(null) }
     var browserMissing by remember { mutableStateOf(false) }
-    val installResult by UpdateInstallEvents.latest.collectAsStateWithLifecycle()
-    LaunchedEffect(installResult) {
-        // Consume each result once so a past failure does not reappear when the screen opens again.
-        when (installResult) {
-            is InstallResult.Failed -> installState = InstallState.Failed
-            InstallResult.Cancelled -> installState = InstallState.Idle
-            else -> return@LaunchedEffect
-        }
-        UpdateInstallEvents.publish(null)
-    }
+    LaunchedEffect(model) { model.onOpen() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.continueAfterPermission() }
 
-    fun checkVersion() {
-        if (updateState is UpdateState.Checking) return
-        val cached = cachedUpdateState
-        if ((cached is UpdateState.UpToDate || cached is UpdateState.Available) &&
-            SystemClock.elapsedRealtime() - cachedUpdateAtMs < UPDATE_CACHE_MS
-        ) {
-            updateState = cached
+    fun installRelease() {
+        if (model.canInstall()) {
+            model.installLatest()
             return
         }
-        updateState = UpdateState.Checking
-        scope.launch {
-            try {
-                val release = fetchLatestRelease()
-                val next = if (newerRelease(BuildConfig.VERSION_NAME, release.tag)) {
-                    UpdateState.Available(release)
-                } else {
-                    clearDownloadedUpdates(context)
-                    UpdateState.UpToDate(release.tag)
-                }
-                cachedUpdateState = next
-                cachedUpdateAtMs = SystemClock.elapsedRealtime()
-                updateState = next
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: GitHubRateLimitException) {
-                updateState = UpdateState.RateLimited
-            } catch (_: Exception) {
-                updateState = UpdateState.Failed
-            }
-        }
-    }
-
-    fun installRelease(release: LatestRelease) {
-        if (installJob?.isActive == true) return
-        val apk = release.apk
-        if (apk == null) {
-            installState = InstallState.Failed
-            return
-        }
-        if (Build.VERSION.SDK_INT >= 26 && !context.packageManager.canRequestPackageInstalls()) {
-            installState = InstallState.NeedsPermission
-            try {
-                context.startActivity(
-                    Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
-                )
-            } catch (_: RuntimeException) {
-                installState = InstallState.Failed
-            }
-            return
-        }
-        installState = InstallState.Downloading(0)
-        installJob = scope.launch {
-            try {
-                val file = downloadUpdate(context, apk) { installState = InstallState.Downloading(it) }
-                installState = InstallState.Installing
-                installUpdate(context, file)
-            } catch (e: CancellationException) {
-                installState = InstallState.Idle
-                throw e
-            } catch (_: Exception) {
-                installState = InstallState.Failed
-            }
+        model.permissionRequested()
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
+            )
+        } catch (_: RuntimeException) {
+            model.permissionUnavailable()
         }
     }
 
     SupportContent(
-        updateState = updateState,
-        installState = installState,
+        updateState = model.update,
+        installState = model.install,
         browserMissing = browserMissing,
         initialFocus = initialFocus,
         onUpdate = {
-            when (val state = updateState) {
-                is UpdateState.Available -> installRelease(state.release)
-                else -> checkVersion()
+            when {
+                model.update !is UpdateState.Available -> model.check()
+                model.install is InstallState.Downloading -> model.cancelDownload()
+                else -> installRelease()
             }
         },
         onFocusLink = { browserMissing = false },
@@ -245,6 +139,7 @@ internal fun SupportContent(
             ) {
                 item(key = "update", contentType = "update") {
                     val available = updateState is UpdateState.Available
+                    val downloading = if (available) installState as? InstallState.Downloading else null
                     ListItem(
                         selected = available,
                         onClick = onUpdate,
@@ -256,22 +151,28 @@ internal fun SupportContent(
                         },
                         headlineContent = {
                             Text(
-                                if (updateState is UpdateState.Available) {
-                                    stringResource(R.string.support_install_update, updateState.release.tag)
-                                } else {
-                                    stringResource(R.string.support_check)
+                                when {
+                                    downloading != null -> stringResource(R.string.support_cancel_download)
+                                    updateState is UpdateState.Available ->
+                                        stringResource(R.string.support_install_update, updateState.release.tag)
+                                    else -> stringResource(R.string.support_check)
                                 },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         },
                         supportingContent = {
-                            Text(
-                                updateStatusText(updateState, installState),
-                                color = vireoMutedContent(),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column {
+                                Text(
+                                    updateStatusText(updateState, installState),
+                                    color = vireoMutedContent(),
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (downloading != null) {
+                                    VireoProgressBar(downloading.percent / 100f, Modifier.padding(top = 6.dp))
+                                }
+                            }
                         },
                         shape = itemShape,
                         colors = itemColors,
@@ -307,7 +208,7 @@ private fun updateStatusText(update: UpdateState, install: InstallState): String
         is InstallState.Downloading -> stringResource(R.string.support_downloading, install.percent)
         InstallState.Installing -> stringResource(R.string.support_installing)
         InstallState.NeedsPermission -> stringResource(R.string.support_install_permission)
-        InstallState.Failed -> stringResource(R.string.support_install_failed)
+        is InstallState.Failed -> stringResource(install.message)
     }
     UpdateState.Idle -> stringResource(R.string.support_check_hint)
     UpdateState.Checking -> stringResource(R.string.support_checking)

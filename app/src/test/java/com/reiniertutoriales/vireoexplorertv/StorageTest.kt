@@ -146,7 +146,7 @@ class StorageTest {
                 externalTarget.toPath()
             )
 
-            deleteFileTreeBounded(victimDir, depth = 0)
+            deleteFileTreeBounded(victimDir, depth = 0, verify = { folder, _ -> assertFalse(isSymbolicLinkFile(folder)) })
             assertFalse(victimDir.exists())
             assertTrue(externalTarget.exists())
             assertTrue(protectedFile.exists())

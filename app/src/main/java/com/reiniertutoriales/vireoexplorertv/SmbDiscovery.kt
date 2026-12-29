@@ -79,7 +79,7 @@ internal fun discoverSmb(context: Context) = callbackFlow<List<SmbService>> {
         }
     }
     manager.discoverServices("_smb._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
-    awaitClose { runCatching { manager.stopServiceDiscovery(listener) } }
+    awaitClose { releaseQuietly { manager.stopServiceDiscovery(listener) } }
 }
 
 /** Servers found so far, scan progress in percent, and whether every search method failed. */
@@ -223,11 +223,11 @@ internal suspend fun awaitSmbRoute(
             // onServiceUpdated repeats "until NsdManager.unregisterServiceInfoCallback is called".
             // Automatic removal after a picker selection appears only in sample comments, and
             // unregistering again is documented as safe on SDK extension 22+.
-            if (finish(result)) runCatching { unregister(this) }
+            if (finish(result)) releaseQuietly { unregister(this) }
         }
         override fun onServiceLost() {
             if (finish(Result.failure(IllegalStateException("Service lost")))) {
-                runCatching { unregister(this) }
+                releaseQuietly { unregister(this) }
             }
         }
         override fun onServiceInfoCallbackUnregistered() {
@@ -237,7 +237,7 @@ internal suspend fun awaitSmbRoute(
     }
     register(callback)
     continuation.invokeOnCancellation {
-        if (finished.compareAndSet(false, true)) runCatching { unregister(callback) }
+        if (finished.compareAndSet(false, true)) releaseQuietly { unregister(callback) }
     }
 }
 
@@ -285,7 +285,7 @@ private fun resolveModern(manager: NsdManager, info: NsdServiceInfo, continuatio
                 ?: serviceInfo.hostAddresses.firstOrNull()?.hostAddress
             if (host != null && serviceInfo.port == 445) {
                 if (finished.compareAndSet(false, true)) {
-                    runCatching { manager.unregisterServiceInfoCallback(this) }
+                    releaseQuietly { manager.unregisterServiceInfoCallback(this) }
                     continuation.resumeWith(Result.success(host))
                 }
             }
@@ -294,10 +294,10 @@ private fun resolveModern(manager: NsdManager, info: NsdServiceInfo, continuatio
             if (finished.compareAndSet(false, true)) {
                 continuation.resumeWith(Result.failure(IllegalStateException("Service lost")))
             }
-            runCatching { manager.unregisterServiceInfoCallback(this) }
+            releaseQuietly { manager.unregisterServiceInfoCallback(this) }
         }
         override fun onServiceInfoCallbackUnregistered() {}
     }
     manager.registerServiceInfoCallback(info, Executor { it.run() }, callback)
-    continuation.invokeOnCancellation { finished.set(true); runCatching { manager.unregisterServiceInfoCallback(callback) } }
+    continuation.invokeOnCancellation { finished.set(true); releaseQuietly { manager.unregisterServiceInfoCallback(callback) } }
 }

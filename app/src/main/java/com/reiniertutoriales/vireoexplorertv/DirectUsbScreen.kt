@@ -65,7 +65,7 @@ internal fun DirectUsbScreen(device: UsbDevice, onPicker: () -> Unit, onClose: (
             }
         }
         ContextCompat.registerReceiver(context, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
-        onDispose { runCatching { context.unregisterReceiver(receiver) } }
+        onDispose { releaseQuietly { context.unregisterReceiver(receiver) } }
     }
 
     fun request() {

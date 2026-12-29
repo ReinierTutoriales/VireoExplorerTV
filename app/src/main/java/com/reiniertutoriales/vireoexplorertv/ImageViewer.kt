@@ -31,6 +31,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -201,6 +202,13 @@ internal fun ImageViewer(
     var panX by remember(current.uri) { mutableFloatStateOf(0f) }
     var panY by remember(current.uri) { mutableFloatStateOf(0f) }
     var slideshow by remember { mutableStateOf(false) }
+    // True once the current image is shown or has failed; a slow network image must not be skipped.
+    var ready by remember(current.uri) { mutableStateOf(false) }
+    val view = LocalView.current
+    DisposableEffect(view, slideshow) {
+        view.keepScreenOn = slideshow
+        onDispose { view.keepScreenOn = false }
+    }
 
     LaunchedEffect(zoom) {
         if (zoom <= 1f && viewportFocused) backFocus.requestFocus()
@@ -217,8 +225,8 @@ internal fun ImageViewer(
         if (!hudVisible) hiddenSurfaceFocus.requestFocus() else if (!viewportFocused) backFocus.requestFocus()
     }
 
-    LaunchedEffect(slideshow, currentIndex, images.size, slideshowSeconds) {
-        if (slideshow && images.size > 1) {
+    LaunchedEffect(slideshow, ready, currentIndex, images.size, slideshowSeconds) {
+        if (slideshow && ready && images.size > 1) {
             delay(slideshowSeconds.coerceIn(2, 30) * 1000L)
             currentIndex = (currentIndex + 1) % images.size
         }
@@ -274,6 +282,7 @@ internal fun ImageViewer(
             visual = null
             error = null
             remoteProgress = 0
+            ready = false
             try {
                 visual = decode(context, resolver, current, width, height, openStream) { progress ->
                     if (remoteProgress != progress) remoteProgress = progress
@@ -285,6 +294,7 @@ internal fun ImageViewer(
             } catch (_: Exception) {
                 error = if (openStream != null && remoteProgress < 100) networkFailedMessage else openFailedMessage
             }
+            ready = true
         }
         LifecycleStartEffect(visual) {
             val anim = (visual as? DecodedVisual.Animated)?.drawable

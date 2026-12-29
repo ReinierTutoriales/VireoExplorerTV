@@ -442,6 +442,9 @@
     <string name="explorer_saved_folder_unavailable">La carpeta guardada no está disponible</string>
     <string name="explorer_folder_access_revoked">Acceso a la carpeta revocado</string>
     <string name="explorer_read_folder_failed">No se puede leer la carpeta</string>
+    <string name="explorer_loading_more">Cargando más elementos…</string>
+    <string name="explorer_listing_incomplete">El proveedor aún no ha terminado de listar esta carpeta. Inténtalo de nuevo en un momento.</string>
+    <string name="explorer_delete_review_incomplete">No se borró nada. No se pudo revisar todo el contenido de %1$s.</string>
     <string name="explorer_operation_failed">La operación falló</string>
     <string name="explorer_archive_cancelled">Operación de archivo comprimido cancelada; puede quedar salida parcial</string>
     <string name="explorer_archive_failed">Error en la operación de archivo comprimido</string>
@@ -484,8 +487,8 @@
     <string name="support_install_update">Instalar versión %1$s</string>
     <string name="support_install_hint">Descárgala de GitHub e instálala en este televisor.</string>
     <string name="support_downloading">Descargando actualización… %1$d %%</string>
-    <string name="support_installing">Confirma la instalación en el diálogo del sistema.</string>
-    <string name="support_install_permission">Permite que VireoExplorerTV instale apps y vuelve a pulsar.</string>
+    <string name="support_installing">Confirma la instalación en el diálogo del sistema. La app se cierra mientras se actualiza.</string>
+    <string name="support_install_permission">Permite que VireoExplorerTV instale apps. La instalación sigue al volver o al abrir la app de nuevo.</string>
     <string name="support_install_failed">No se pudo instalar la actualización. Inténtalo de nuevo o escanea el código QR.</string>
     <string name="support_rate_limited">Se alcanzó el límite de consultas de GitHub. Inténtalo en unos minutos.</string>
     <string name="settings_about_details">Versión %1$s (%2$d) · Android %3$s (API %4$d) · %5$s</string>
@@ -557,4 +560,16 @@
     </plurals>
     <string name="smb_delete_folder_hint">Solo se pueden eliminar carpetas vacías.</string>
     <string name="smb_delete_file_hint">Esta acción no se puede deshacer.</string>
+    <string name="explorer_conflict_stop">Si ya existe: detener</string>
+    <string name="explorer_conflict_skip">Si ya existe: omitir</string>
+    <string name="explorer_conflict_keep_both">Si ya existe: conservar ambos</string>
+    <string name="explorer_destination_exists">Ya existe un elemento llamado «%1$s» en el destino.</string>
+    <string name="support_cancel_download">Cancelar descarga</string>
+    <string name="support_download_failed">La descarga falló. Comprueba la conexión y el espacio libre, e inténtalo de nuevo.</string>
+    <string name="support_install_no_space">No hay espacio libre suficiente para instalar la actualización.</string>
+    <string name="support_install_conflict">Esta actualización no puede reemplazar la copia instalada. Desinstala VireoExplorerTV e instálala de nuevo desde GitHub.</string>
+    <string name="properties_sha256_failed">No se pudo calcular el SHA-256.</string>
+    <string name="zip_browser_failed">No se pudo leer este archivo ZIP. Puede estar dañado o no ser compatible.</string>
+    <string name="text_viewer_failed">No se pudo leer este archivo de texto.</string>
+    <string name="analysis_item_changed">No se pudo eliminar. Cambió o ya no es accesible; revísalo de nuevo.</string>
 </resources>

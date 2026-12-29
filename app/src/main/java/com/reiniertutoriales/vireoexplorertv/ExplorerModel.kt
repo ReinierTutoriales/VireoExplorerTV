@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -108,6 +109,34 @@ internal fun filterAndSortEntries(
 /** Sort orders offered by the explorer, persisted by index. */
 internal const val EXPLORER_SORT_COUNT = 6
 
+private val LISTING_RECHECK_MS = longArrayOf(1_000L, 2_000L, 4_000L)
+
+internal fun transferTotal(sizes: List<Long>): Long {
+    var total = 0L
+    for (size in sizes) {
+        if (size < 0 || size > Long.MAX_VALUE - total) return -1L
+        total += size
+    }
+    return total
+}
+
+/** Only completed items contribute to the next item's starting byte count. */
+internal class TransferTotals(sizes: List<Long>) {
+    var total = transferTotal(sizes)
+        private set
+    var completed = 0L
+        private set
+
+    fun finish(planned: Long, written: Long?) {
+        if (written == null) {
+            if (total >= 0) total -= planned
+        } else {
+            completed = Math.addExact(completed, written)
+            if (written != planned) total = -1L
+        }
+    }
+}
+
 /** Progress of the running long operation. Unknown totals are negative. */
 internal data class TransferProgress(
     val bytes: Long = 0L,
@@ -116,7 +145,7 @@ internal data class TransferProgress(
     val itemCount: Int = 0
 ) {
     val percent: Int?
-        get() = if (totalBytes > 0) ((bytes.coerceIn(0L, totalBytes) * 100L) / totalBytes).toInt() else null
+        get() = if (totalBytes > 0) (bytes.coerceIn(0L, totalBytes) * 100.0 / totalBytes).toInt() else null
 }
 
 /** The key that should take focus once [removed] disappear: the next survivor, else the previous one. */
@@ -198,6 +227,9 @@ internal class ExplorerModel(application: Application, private val savedState: S
     var entries by mutableStateOf<List<Entry>>(emptyList())
     var error by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
+    /** The open folder is listed with the rows its provider has loaded so far. */
+    var loadingMore by mutableStateOf(false)
+        private set
     var revision by mutableIntStateOf(0)
     // External changes in the open folder reload its listing only; [revision] also invalidates
     // thumbnails, capacity and search, which an unrelated writer must not churn.
@@ -231,6 +263,8 @@ internal class ExplorerModel(application: Application, private val savedState: S
     private var loadedFolderChanges = -1
     private var loadGeneration = 0L
     private var loadJob: Job? = null
+    /** The last message in [error] that came from listing a folder; a later successful listing clears it. */
+    private var listingError: String? = null
 
     private var visibleParent by mutableStateOf<Uri?>(null)
     var visibleEntries by mutableStateOf<List<Entry>>(emptyList())
@@ -339,6 +373,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
         loadedFolderChanges = folderChanges
         if (changed) {
             freeBytes = null
+            loadingMore = false
             search = ""
             multi = false
             marked = emptySet()
@@ -356,14 +391,20 @@ internal class ExplorerModel(application: Application, private val savedState: S
         if (parent == null) return
         loadJob = viewModelScope.launch {
             try {
-                val result = storage.children(parent)
+                var listing = storage.browse(parent)
                 if (generation != loadGeneration) return@launch
-                entries = result
-                focusRequest?.let { wanted -> if (result.none { it.uri == wanted }) focusRequest = null }
-                if (marked.isNotEmpty()) {
-                    marked = result.mapNotNullTo(mutableSetOf()) { if (it.uri in marked) it.uri else null }
+                show(listing)
+                // The provider normally announces the rest through the folder observer, which starts a new load.
+                // These few checks cover an announcement sent before that observer was registered.
+                for (wait in LISTING_RECHECK_MS) {
+                    if (!listing.loading) break
+                    busy = false
+                    delay(wait)
+                    if (mutating) break
+                    listing = storage.browse(parent)
+                    if (generation != loadGeneration) return@launch
+                    show(listing)
                 }
-                selected = selected?.let { saved -> result.firstOrNull { it.uri == saved.uri } }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (generation == loadGeneration) {
@@ -379,10 +420,37 @@ internal class ExplorerModel(application: Application, private val savedState: S
                     multi = false
                     selected = null
                     freeBytes = null
-                    error = e.localizedMessage ?: getApplication<Application>().getString(R.string.explorer_read_folder_failed)
+                    loadingMore = false
+                    listingError = failureMessage(e, R.string.explorer_read_folder_failed)
+                    error = listingError
                 }
             }
             finally { if (generation == loadGeneration) busy = false }
+        }
+    }
+
+    private fun show(listing: FolderListing) {
+        val result = listing.entries
+        entries = result
+        loadingMore = listing.loading
+        if (listingError != null && error == listingError) error = null
+        listingError = listing.error
+        listing.error?.let { error = it }
+        // Items missing from a partial listing may still arrive.
+        if (listing.loading) return
+        focusRequest?.let { wanted -> if (result.none { it.uri == wanted }) focusRequest = null }
+        if (marked.isNotEmpty()) {
+            marked = result.mapNotNullTo(mutableSetOf()) { if (it.uri in marked) it.uri else null }
+        }
+        selected = selected?.let { saved -> result.firstOrNull { it.uri == saved.uri } }
+    }
+
+    private fun failureMessage(e: Exception, fallback: Int): String {
+        val app = getApplication<Application>()
+        return when (e) {
+            is IncompleteListingException -> app.getString(R.string.explorer_listing_incomplete)
+            is NameConflictException -> app.getString(R.string.explorer_destination_exists, e.itemName)
+            else -> e.localizedMessage ?: app.getString(fallback)
         }
     }
 
@@ -405,7 +473,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
         viewModelScope.launch {
             try { action(); selected = null; revision++ }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.localizedMessage ?: getApplication<Application>().getString(R.string.explorer_operation_failed) }
+            catch (e: Exception) { error = failureMessage(e, R.string.explorer_operation_failed) }
             finally { mutating = false }
         }
     }
@@ -422,7 +490,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                 error = getApplication<Application>().getString(R.string.explorer_archive_cancelled)
                 throw e
             }
-            catch (e: Exception) { error = e.localizedMessage ?: getApplication<Application>().getString(R.string.explorer_archive_failed) }
+            catch (e: Exception) { error = failureMessage(e, R.string.explorer_archive_failed) }
             finally { keepAlive.stop(); mutating = false; transferJob = null; revision++ }
         }
         transferJob?.start()
@@ -432,7 +500,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
      * Deletes [items] one by one so a failure does not stop the rest. The job is cancellable between items and
      * reports how many were processed.
      */
-    fun delete(items: List<Entry>, recursive: (Entry) -> Boolean, focusAfter: Uri?) {
+    fun delete(items: List<Entry>, reviews: Map<Uri, TreeSummary>, focusAfter: Uri?) {
         if (mutating || items.isEmpty()) return
         val app = getApplication<Application>()
         mutating = true
@@ -445,7 +513,9 @@ internal class ExplorerModel(application: Application, private val savedState: S
                 items.forEachIndexed { index, item ->
                     mutableProgress.value = TransferProgress(item = index + 1, itemCount = items.size)
                     try {
-                        storage.delete(item, recursive = recursive(item))
+                        val review = if (item.directory) reviews.getValue(item.uri) else null
+                        val recursive = review != null && review.files + review.folders > 0
+                        storage.delete(item, recursive, review)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -492,7 +562,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                         !entry.directory -> entry.size
                         move -> 0L
                         else -> try {
-                            storage.inspectTree(entry).totalBytes
+                            storage.inspectTree(entry).transferBytes
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -500,34 +570,39 @@ internal class ExplorerModel(application: Application, private val savedState: S
                         }
                     }
                 }
-                val totalBytes = if (sizes.any { it < 0 }) -1L else sizes.sum()
-                var doneBytes = 0L
+                val totals = TransferTotals(sizes)
                 var skipped = 0
                 val occupied = storage.childNames(destination).mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
                 for ((index, entry) in items.withIndex()) {
                     nextIndex = index
-                    val base = doneBytes
-                    mutableProgress.value = TransferProgress(base, totalBytes, index + 1, items.size)
+                    val base = totals.completed
+                    mutableProgress.value = TransferProgress(base, totals.total, index + 1, items.size)
+                    var completed = false
+                    var written = 0L
                     val report: (Long) -> Unit = { bytes ->
-                        mutableProgress.value = TransferProgress(base + bytes, totalBytes, index + 1, items.size)
+                        written = bytes
+                        mutableProgress.value = TransferProgress(Math.addExact(base, bytes), totals.total, index + 1, items.size)
                     }
                     try {
                         val name = resolveConflictInSet(entry.name, entry.directory, occupied, policy)
-                        if (name == null) skipped++
-                        else {
+                        if (name == null) {
+                            skipped++
+                        } else {
                             if (entry.directory && move) {
                                 check(name == entry.name) { app.getString(R.string.explorer_move_folder_conflict) }
                                 storage.moveDirectory(entry, checkNotNull(sourceParent), destination)
                             } else if (entry.directory) storage.copyDirectory(entry, destination, name, report)
                             else storage.transfer(entry, destination, move, name, sourceParent = sourceParent.takeIf { move }, progress = report)
+                            completed = true
                             occupied.add(name.lowercase(Locale.ROOT))
                         }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        failed += entry to (e.localizedMessage ?: app.getString(R.string.explorer_transfer_failed))
+                        failed += entry to failureMessage(e, R.string.explorer_transfer_failed)
                     }
-                    doneBytes += sizes[index].coerceAtLeast(0L)
+                    totals.finish(sizes[index], written.takeIf { completed })
+                    mutableProgress.value = TransferProgress(totals.completed, totals.total, index + 1, items.size)
                     nextIndex = index + 1
                     clipboard = (failed.map { it.first } + items.drop(index + 1)).takeIf { it.isNotEmpty() }?.let { it to move }
                 }
@@ -546,7 +621,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                 clipboard = (failed.map { it.first } + items.drop(nextIndex)).takeIf { it.isNotEmpty() }?.let { it to move }
                 throw e
             } catch (e: Exception) {
-                error = e.localizedMessage ?: app.getString(R.string.explorer_transfer_failed)
+                error = failureMessage(e, R.string.explorer_transfer_failed)
             } finally {
                 keepAlive.stop()
                 mutating = false

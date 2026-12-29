@@ -23,6 +23,20 @@ class SetupTests(unittest.TestCase):
             self.assertEqual(tv.tree()[0].get("text"), "ConfigUpdater has stopped")
             key.assert_called_once_with("BACK")
 
+    def test_launcher_promotion_is_dismissed_once(self):
+        def hierarchy(*labels):
+            xml = "<root>" + "".join(f'<node text="{label}"/>' for label in labels) + "</root>"
+            return "INSTRUMENTATION_RESULT: hierarchy=" + base64.b64encode(xml.encode()).decode() + "\nINSTRUMENTATION_CODE: -1"
+
+        tv = Tv("emulator-5554")
+        promotion = hierarchy("Buy and rent movies on your TV", "Go to Shop", "Dismiss")
+        with patch.object(tv, "adb", side_effect=[promotion, hierarchy("Internal"), promotion, promotion]), \
+                patch.object(tv, "key") as key, patch("tv_runtime.time.sleep"):
+            self.assertEqual(tv.tree()[0].get("text"), "Internal")
+            key.assert_called_once_with("BACK")
+            self.assertEqual(len(tv.tree()), 3)
+            self.assertEqual(key.call_count, 2)
+
     def test_readiness_requires_package_manager_and_two_good_probes(self):
         tv = Tv("emulator-5554")
         responses = ["device", "1", "", "device", "1", "package:/system/framework/framework-res.apk",

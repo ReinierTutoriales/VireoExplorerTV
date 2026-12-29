@@ -9,13 +9,18 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
 import androidx.tv.material3.ColorScheme
 
-/** Settings rows of the explorer home. */
+/** Position of the version row, the last one of [settingsPage]. */
+internal const val SETTINGS_ABOUT_INDEX = 9
+
+/** Settings rows of the explorer home. [focusAbout] returns focus to the version row after the support screen. */
 internal fun LazyListScope.settingsPage(
     settings: ExplorerSettings,
     preferences: ExplorerPreferences,
@@ -25,7 +30,9 @@ internal fun LazyListScope.settingsPage(
     focusBorder: Border,
     updateSettings: (suspend () -> Unit) -> Unit,
     onClearResume: () -> Unit,
-    onOpenSupport: () -> Unit
+    onOpenSupport: () -> Unit,
+    focusAbout: Boolean,
+    onAboutFocused: () -> Unit
 ) {
     item {
         ListItem(
@@ -108,6 +115,13 @@ internal fun LazyListScope.settingsPage(
     }
     item {
         val abi = remember { Build.SUPPORTED_ABIS.firstOrNull().orEmpty().ifBlank { "unknown" } }
+        val aboutFocus = remember { FocusRequester() }
+        LaunchedEffect(focusAbout) {
+            if (focusAbout) {
+                aboutFocus.requestFocus()
+                onAboutFocused()
+            }
+        }
         ListItem(
             selected = false,
             onClick = onOpenSupport,
@@ -144,7 +158,7 @@ internal fun LazyListScope.settingsPage(
                     )
                 }
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().focusRequester(aboutFocus),
             shape = ListItemDefaults.shape(VireoCardShape),
             colors = ListItemDefaults.colors(
                 containerColor = colors.surface,

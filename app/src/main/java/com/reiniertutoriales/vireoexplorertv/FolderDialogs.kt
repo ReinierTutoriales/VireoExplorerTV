@@ -5,6 +5,7 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.tv.material3.*
@@ -15,8 +16,7 @@ internal class FolderDialogState {
     var search by mutableStateOf(false)
     var newFolder by mutableStateOf(false)
     var rename by mutableStateOf<Entry?>(null)
-    var delete by mutableStateOf<Pair<Entry, TreeSummary?>?>(null)
-    var batchDelete by mutableStateOf<List<Entry>?>(null)
+    var delete by mutableStateOf<List<Entry>?>(null)
     var createZip by mutableStateOf<Entry?>(null)
     var createZipBatch by mutableStateOf<List<Entry>?>(null)
     var extractZip by mutableStateOf<Entry?>(null)
@@ -29,7 +29,6 @@ internal class FolderDialogState {
         newFolder = false
         rename = null
         delete = null
-        batchDelete = null
         createZip = null
         createZipBatch = null
         extractZip = null
@@ -45,6 +44,7 @@ internal fun FolderDialogs(
     returnEntries: MutableMap<Uri, Uri>
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val storage = model.storage
     val invalidNameMsg = stringResource(R.string.explorer_invalid_name)
     if (dialogs.search) {
@@ -83,57 +83,67 @@ internal fun FolderDialogs(
         )
     }
 
-    val deletingPair = dialogs.delete
-    if (deletingPair != null) {
-        val (deleting, tree) = deletingPair
-        val nonEmptyDir = deleting.directory && tree != null && (tree.files + tree.folders) > 0
+    val deleting = dialogs.delete
+    if (deleting != null && deleting.isNotEmpty()) {
+        var reviews by remember(deleting, parent) { mutableStateOf<Map<Uri, TreeSummary>?>(null) }
+        LaunchedEffect(deleting, parent) {
+            try {
+                val snapshots = mutableMapOf<Uri, TreeSummary>()
+                for (entry in deleting) {
+                    if (!entry.directory) continue
+                    val tree = storage.inspectTree(entry, reviewDelete = true)
+                    if (tree.limited) {
+                        dialogs.delete = null
+                        model.error = resources.getString(R.string.explorer_delete_review_incomplete, entry.name)
+                        return@LaunchedEffect
+                    }
+                    snapshots[entry.uri] = tree
+                }
+                reviews = snapshots
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                dialogs.delete = null
+                model.error = resources.getString(R.string.explorer_read_folder_failed)
+            }
+        }
+        val confirmedReviews = reviews
+        val single = deleting.singleOrNull()
+        val tree = single?.let { confirmedReviews?.get(it.uri) }
+        val count = if (tree == null) 0 else tree.files + tree.folders
         val title = when {
-            !deleting.directory -> stringResource(R.string.explorer_confirm_delete_file)
-            nonEmptyDir -> stringResource(R.string.explorer_confirm_delete_folder_recursive)
+            confirmedReviews == null -> stringResource(R.string.explorer_action_delete)
+            single == null -> pluralStringResource(R.plurals.explorer_confirm_delete_batch, deleting.size, deleting.size)
+            !single.directory -> stringResource(R.string.explorer_confirm_delete_file)
+            count > 0 -> stringResource(R.string.explorer_confirm_delete_folder_recursive)
             else -> stringResource(R.string.explorer_confirm_delete_empty_folder)
         }
-        val message = if (nonEmptyDir) {
-            pluralStringResource(
+        val message = when {
+            confirmedReviews == null -> stringResource(R.string.explorer_reading_storage)
+            single == null -> stringResource(R.string.explorer_confirm_delete_batch_msg)
+            tree != null && count > 0 -> pluralStringResource(
                 R.plurals.explorer_confirm_delete_folder_recursive_msg,
-                tree.files + tree.folders,
-                deleting.name,
-                tree.files + tree.folders,
-                Formatter.formatFileSize(context, tree.totalBytes)
+                count, single.name, count, Formatter.formatFileSize(context, tree.totalBytes)
             )
-        } else deleting.name
+            else -> single.name
+        }
         TvConfirmDialog(
             title = title,
             message = message,
-            confirmLabel = stringResource(R.string.explorer_action_delete),
+            confirmLabel = if (confirmedReviews == null) null else stringResource(R.string.explorer_action_delete),
             onConfirm = {
-                returnEntries.remove(parent)
-                model.delete(
-                    listOf(deleting),
-                    recursive = { nonEmptyDir },
-                    focusAfter = focusAfterRemoval(visible, setOf(deleting.uri), Entry::uri)
-                )
+                if (confirmedReviews != null) {
+                    returnEntries.remove(parent)
+                    model.multi = false
+                    model.marked = emptySet()
+                    model.delete(
+                        deleting,
+                        reviews = confirmedReviews,
+                        focusAfter = focusAfterRemoval(visible, deleting.mapTo(HashSet()) { it.uri }, Entry::uri)
+                    )
+                }
             },
             onDismiss = { dialogs.delete = null }
-        )
-    }
-
-    val batchDeleting = dialogs.batchDelete
-    if (batchDeleting != null && batchDeleting.isNotEmpty()) {
-        TvConfirmDialog(
-            title = pluralStringResource(R.plurals.explorer_confirm_delete_batch, batchDeleting.size, batchDeleting.size),
-            message = stringResource(R.string.explorer_confirm_delete_batch_msg),
-            confirmLabel = stringResource(R.string.explorer_action_delete),
-            onConfirm = {
-                returnEntries.remove(parent)
-                model.multi = false
-                model.marked = emptySet()
-                model.delete(
-                    batchDeleting,
-                    recursive = { it.directory },
-                    focusAfter = focusAfterRemoval(visible, batchDeleting.mapTo(HashSet()) { it.uri }, Entry::uri)
-                )
-            },
-            onDismiss = { dialogs.batchDelete = null }
         )
     }
 

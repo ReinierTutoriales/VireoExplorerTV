@@ -1331,6 +1331,10 @@ internal fun SmbBrowser(
                                         credentialBusy = true
                                         scope.launch {
                                             try { smbModel.credentials.remove(item.id); smbModel.refreshSavedShares() }
+                                            catch (e: CancellationException) { throw e }
+                                            catch (_: Exception) {
+                                                smbModel.status = resources.getString(R.string.smb_saved_remove_failed)
+                                            }
                                             finally { credentialBusy = false }
                                         }
                                     },

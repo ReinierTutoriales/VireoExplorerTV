@@ -48,6 +48,7 @@ import java.io.File
 class MainActivity : ComponentActivity() {
     private val model by lazy { ViewModelProvider(this)[ExplorerModel::class.java] }
     private val smbModel by lazy { ViewModelProvider(this)[SmbModel::class.java] }
+    private val updateModel by lazy { ViewModelProvider(this)[UpdateModel::class.java] }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,7 +76,12 @@ class MainActivity : ComponentActivity() {
         }
 
         val sortLabels = explorerSortLabels()
-        var page by rememberSaveable { mutableStateOf(ExplorerPage.HOME) }
+        var page by rememberSaveable {
+            mutableStateOf(if (updateModel.hasGrantedRequest()) ExplorerPage.SUPPORT else ExplorerPage.HOME)
+        }
+        // Support opened from Settings goes back there, to the row that opened it.
+        var supportFromSettings by rememberSaveable { mutableStateOf(false) }
+        var returnToAbout by rememberSaveable { mutableStateOf(false) }
         var category by rememberSaveable { mutableStateOf<FileCategory?>(null) }
         var homeSearch by rememberSaveable { mutableStateOf("") }
         var usbOnly by rememberSaveable { mutableStateOf(false) }
@@ -476,6 +482,8 @@ class MainActivity : ComponentActivity() {
 
         fun navigate(destination: ExplorerPage) {
             if (model.mutating || openingExternalFile) return
+            supportFromSettings = false
+            returnToAbout = false
             category = null
             homeSearch = ""
             usbOnly = false
@@ -662,33 +670,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        var inspectDeleteJob by remember { mutableStateOf<Job?>(null) }
-        fun requestDeleteEntry(target: Entry) {
-            if (!target.directory) {
-                dialogs.delete = target to null
-            } else {
-                if (inspectDeleteJob?.isActive == true) return
-                val requestParent = parent
-                inspectDeleteJob = settingsScope.launch {
-                    try {
-                        // A failed measurement still offers the delete; cancellation must not.
-                        val tree = try {
-                            storage.inspectTree(target)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
-                        }
-                        if (model.path.lastOrNull()?.first == requestParent) {
-                            dialogs.delete = target to tree
-                        }
-                    } finally {
-                        inspectDeleteJob = null
-                    }
-                }
-            }
-        }
-
         dialogs.properties?.let { propEntry ->
             PropertiesDialog(
                 entry = propEntry,
@@ -767,7 +748,14 @@ class MainActivity : ComponentActivity() {
 
         if (parent == null) {
             BackHandler(openingExternalFile || (page != ExplorerPage.HOME && !model.mutating)) {
-                if (openingExternalFile) externalOpenJob?.cancel() else navigate(ExplorerPage.HOME)
+                when {
+                    openingExternalFile -> externalOpenJob?.cancel()
+                    page == ExplorerPage.SUPPORT && supportFromSettings -> {
+                        navigate(ExplorerPage.SETTINGS)
+                        returnToAbout = true
+                    }
+                    else -> navigate(ExplorerPage.HOME)
+                }
             }
             val devices = snapshot?.devices.orEmpty()
             var directDevice by remember(usbOnly) { mutableStateOf<android.hardware.usb.UsbDevice?>(null) }
@@ -930,7 +918,9 @@ class MainActivity : ComponentActivity() {
                 searchPage = search?.pageNumber,
                 searchHeader = search?.let { searchState ->
                     { ExplorerSearchHeader(searchState, enabled = !openingExternalFile) }
-                }
+                },
+                initialItem = if (returnToAbout) SETTINGS_ABOUT_INDEX else null,
+                support = { focus -> SupportScreen(updateModel, focus) }
             ) {
                 when (page) {
                     ExplorerPage.FILES -> filesPage(
@@ -992,7 +982,12 @@ class MainActivity : ComponentActivity() {
                             resumeRevision++
                             folderPickerNotice = resumeClearedMsg
                         },
-                        onOpenSupport = { navigateFromDrawer(ExplorerPage.SUPPORT) }
+                        onOpenSupport = {
+                            navigateFromDrawer(ExplorerPage.SUPPORT)
+                            supportFromSettings = page == ExplorerPage.SUPPORT
+                        },
+                        focusAbout = returnToAbout,
+                        onAboutFocused = { returnToAbout = false }
                     )
                     else -> Unit
                 }
@@ -1017,7 +1012,7 @@ class MainActivity : ComponentActivity() {
             returnEntries = returnEntries,
             updateSettings = ::updateSettings,
             openEntry = { openEntry(it) },
-            onRequestDelete = ::requestDeleteEntry,
+            onRequestDelete = { dialogs.delete = listOf(it) },
             onCancelExternalOpen = { externalOpenJob?.cancel() },
             onCategory = { category = it },
             onClearHomeSearch = { homeSearch = "" },

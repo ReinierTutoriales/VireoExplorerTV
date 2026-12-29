@@ -92,6 +92,8 @@ internal fun TextViewer(
     var fontScaleIndex by remember { mutableIntStateOf(1) }
     val fontSizes = listOf(14.sp, 17.sp, 21.sp)
 
+    val failedMessage = stringResource(R.string.text_viewer_failed)
+
     LaunchedEffect(Unit) { backFocus.requestFocus() }
     LaunchedEffect(entry.uri) {
         preview = null
@@ -102,8 +104,8 @@ internal fun TextViewer(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            error = e.localizedMessage ?: "Cannot read text file"
+        } catch (_: Exception) {
+            error = failedMessage
         }
     }
     BackHandler(onBack = onClose)

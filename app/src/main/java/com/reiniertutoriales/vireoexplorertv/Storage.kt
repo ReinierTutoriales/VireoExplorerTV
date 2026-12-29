@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.StatFs
 import android.system.Os
 import android.system.OsConstants
@@ -78,8 +79,42 @@ internal data class TreeSummary(
     val files: Int,
     val folders: Int,
     val totalBytes: Long,
-    val limited: Boolean
-)
+    val limited: Boolean,
+    val unknownSize: Boolean = false,
+    val reviewed: Map<Uri, FolderReview> = emptyMap()
+) {
+    val transferBytes get() = if (limited || unknownSize) -1L else totalBytes
+}
+
+/** Contents of one folder at review time. A digest keeps the memory cost per folder, not per file. */
+internal data class FolderReview(val count: Int, val digest: String)
+
+/** Order does not matter, because providers may list the same folder in a different order. */
+internal fun folderReview(rows: List<String>): FolderReview {
+    val sorted = rows.sorted()
+    val digest = MessageDigest.getInstance("SHA-256")
+    for ((index, row) in sorted.withIndex()) {
+        check(index == 0 || sorted[index - 1] != row) { "Folder lists the same item twice" }
+        val bytes = row.toByteArray()
+        digest.update("${bytes.size}:".toByteArray())
+        digest.update(bytes)
+    }
+    return FolderReview(rows.size, bytesToHex(digest.digest()))
+}
+
+private fun reviewEntries(entries: List<Entry>): FolderReview =
+    folderReview(entries.map { "${it.uri}\u0000${it.name}\u0000${it.mime}\u0000${it.size}\u0000${it.flags}\u0000${it.modified}" })
+
+/** A provider is still loading a folder, or failed to read all of it. */
+internal class IncompleteListingException : IllegalStateException("Folder listing incomplete. Try again.")
+
+/** What a folder shows while browsing. [loading] and [error] come from the document provider. */
+internal class FolderListing(val entries: List<Entry>, val loading: Boolean = false, val error: String? = null)
+
+private fun Cursor.requireCompleteListing() {
+    val status = extras
+    if (status.getBoolean(D.EXTRA_LOADING) || status.getString(D.EXTRA_ERROR) != null) throw IncompleteListingException()
+}
 
 internal data class ZipEntryItem(
     val path: String,
@@ -199,7 +234,7 @@ class Storage(private val resolver: ContentResolver) {
             val dir = toFile(parent)
             check(dir.isDirectory && dir.canWrite()) { "Parent directory is not writable" }
             val target = File(dir, name)
-            check(!target.exists()) { "Destination already exists" }
+            if (target.exists()) throw NameConflictException(target.name)
             if (mime == D.Document.MIME_TYPE_DIR) {
                 check(target.mkdir()) { "Could not create folder" }
             } else {
@@ -216,12 +251,24 @@ class Storage(private val resolver: ContentResolver) {
 
     suspend fun children(parent: Uri): List<Entry> = listChildren(parent, sorted = true)
 
+    /** Lists a folder for display. Unlike [children], it accepts the rows a provider has loaded so far. */
+    internal suspend fun browse(parent: Uri): FolderListing {
+        var loading = false
+        var error: String? = null
+        val entries = listChildren(parent, sorted = true, onStatus = { status ->
+            loading = status.getBoolean(D.EXTRA_LOADING)
+            error = status.getString(D.EXTRA_ERROR)
+        })
+        return FolderListing(entries, loading, error)
+    }
+
     private suspend fun listChildren(
         parent: Uri,
         sorted: Boolean,
         includeWriteFlags: Boolean = true,
         reviewCleanup: Boolean = false,
-        limit: Int = Int.MAX_VALUE
+        limit: Int = Int.MAX_VALUE,
+        onStatus: ((Bundle) -> Unit)? = null
     ): List<Entry> = withContext(Dispatchers.IO) {
         requireGrant(parent)
         if (isFileUri(parent)) {
@@ -259,6 +306,7 @@ class Storage(private val resolver: ContentResolver) {
         )
         val cursor = resolver.query(uri, columns, null, null, null) ?: error("Storage unavailable")
         cursor.use { c ->
+            if (onStatus != null) onStatus(c.extras) else c.requireCompleteListing()
             val modifiedColumn = c.getColumnIndex(D.Document.COLUMN_LAST_MODIFIED)
             buildList {
                 while (size < limit && c.moveToNext()) {
@@ -287,13 +335,16 @@ class Storage(private val resolver: ContentResolver) {
         val uri = D.buildChildDocumentsUriUsingTree(parent, D.getDocumentId(parent))
         val projection = arrayOf(D.Document.COLUMN_DISPLAY_NAME)
         val cursor = resolver.query(uri, projection, null, null, null) ?: error("Storage unavailable")
-        return cursor.use { read(it, it.getColumnIndexOrThrow(D.Document.COLUMN_DISPLAY_NAME)) }
+        return cursor.use {
+            it.requireCompleteListing()
+            read(it, it.getColumnIndexOrThrow(D.Document.COLUMN_DISPLAY_NAME))
+        }
     }
 
     internal suspend fun childNames(parent: Uri): List<String> = withContext(Dispatchers.IO) {
         if (isFileUri(parent)) {
             requireGrant(parent)
-            return@withContext toFile(parent).list()?.toList().orEmpty()
+            return@withContext toFile(parent).list()?.toList() ?: error("Cannot read folder")
         }
         queryChildNames(parent) { rows, displayName ->
             buildList {
@@ -361,7 +412,7 @@ class Storage(private val resolver: ContentResolver) {
         val base = archiveBaseName.removeSuffix(".zip").ifBlank { "Archive" }
         val name = "$base.zip"
         require(validName(name))
-        check(!hasChildNamed(parent, name)) { "Destination exists" }
+        if (hasChildNamed(parent, name)) throw NameConflictException(name)
         val plan = mutableListOf<Pair<Entry, String>>()
         val seen = HashSet<Uri>()
         val topNames = HashSet<String>()
@@ -426,7 +477,7 @@ class Storage(private val resolver: ContentResolver) {
         val rawStem = if (entry.name.endsWith(".zip", ignoreCase = true)) entry.name.dropLast(4) else entry.name
         val name = rawStem.ifBlank { "Extracted" }
         require(validName(name))
-        check(!hasChildNamed(parent, name)) { "Destination exists" }
+        if (hasChildNamed(parent, name)) throw NameConflictException(name)
         val root = createChildDocument(parent, D.Document.MIME_TYPE_DIR, name)
         val folders = mutableMapOf<List<String>, Uri>(emptyList<String>() to root)
         val paths = HashSet<List<String>>()
@@ -512,7 +563,7 @@ class Storage(private val resolver: ContentResolver) {
         )
     }
 
-    internal suspend fun inspectTree(entry: Entry): TreeSummary = withContext(Dispatchers.IO) {
+    internal suspend fun inspectTree(entry: Entry, reviewDelete: Boolean = false): TreeSummary = withContext(Dispatchers.IO) {
         require(entry.directory)
         requireGrant(entry.uri)
         val queue = ArrayDeque<Pair<Uri, Int>>()
@@ -520,23 +571,37 @@ class Storage(private val resolver: ContentResolver) {
         queue.add(entry.uri to 0)
         var filesCount = 0
         var foldersCount = 0
+        var unknownSize = false
+        val reviewed = mutableMapOf<Uri, FolderReview>()
         var totalBytes = 0L
         var limited = false
-        while (queue.isNotEmpty()) {
+        while (queue.isNotEmpty() && !(reviewDelete && limited)) {
             coroutineContext.ensureActive()
             val (folder, depth) = queue.removeFirst()
-            if (!seen.add(documentIdentity(folder))) continue
-            if (seen.size > 2000 || filesCount + foldersCount >= 20000) {
+            if (reviewDelete && isFileUri(folder) && isSymbolicLinkFile(toFile(folder))) continue
+            if (!seen.add(documentIdentity(folder))) {
+                limited = true
+                continue
+            }
+            // A delete review covers the whole tree: it stores one digest per folder and can be cancelled.
+            if (!reviewDelete && (seen.size > 2000 || filesCount + foldersCount >= 20000)) {
                 limited = true
                 break
             }
             val children = try {
-                listChildren(folder, sorted = false, includeWriteFlags = false)
+                val limit = if (reviewDelete) Int.MAX_VALUE else 20001 - filesCount - foldersCount
+                listChildren(folder, sorted = false, includeWriteFlags = false, limit = limit).also {
+                    if (reviewDelete) reviewed[folder] = reviewEntries(it)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 limited = true
                 continue
+            }
+            if (!reviewDelete && children.size > 20000 - filesCount - foldersCount) {
+                limited = true
+                break
             }
             for (child in children) {
                 coroutineContext.ensureActive()
@@ -545,11 +610,11 @@ class Storage(private val resolver: ContentResolver) {
                     if (depth < 32) queue.add(child.uri to depth + 1) else limited = true
                 } else {
                     filesCount++
-                    if (child.size > 0L) totalBytes += child.size
+                    if (child.size < 0L) unknownSize = true else totalBytes = Math.addExact(totalBytes, child.size)
                 }
             }
         }
-        TreeSummary(filesCount, foldersCount, totalBytes, limited)
+        TreeSummary(filesCount, foldersCount, totalBytes, limited, unknownSize, reviewed)
     }
 
     internal suspend fun computeSha256(entry: Entry): String = withContext(Dispatchers.IO) {
@@ -892,7 +957,7 @@ class Storage(private val resolver: ContentResolver) {
             check(srcFile.parentFile?.canonicalFile != dstDir.canonicalFile) { "Already in destination" }
             check(!isSameOrDescendantFile(srcFile, dstDir)) { "Cannot move into itself or descendant" }
             val target = File(dstDir, entry.name)
-            check(!target.exists()) { "Destination already exists" }
+            if (target.exists()) throw NameConflictException(target.name)
             coroutineContext.ensureActive()
             check(srcFile.renameTo(target)) {
                 "This folder cannot be moved directly. Copy it to the destination and review the copy before removing the original."
@@ -907,7 +972,7 @@ class Storage(private val resolver: ContentResolver) {
         check(!descendant) { "Cannot move into a descendant" }
         check(revalidate(entry).flags and D.Document.FLAG_SUPPORTS_MOVE != 0) { "Provider does not support folder move" }
         check(children(sourceParent).any { it.uri == entry.uri }) { "Source folder changed" }
-        check(!hasChildNamed(destination, entry.name)) { "Destination already exists" }
+        if (hasChildNamed(destination, entry.name)) throw NameConflictException(entry.name)
         coroutineContext.ensureActive()
         checkNotNull(D.moveDocument(resolver, entry.uri, sourceParent, destination)) { "Provider move failed" }
     }
@@ -936,7 +1001,7 @@ class Storage(private val resolver: ContentResolver) {
             items.filter { it.directory }.forEach { queue.add(it to depth + 1) }
             check(queue.size <= 10000 - count) { "Directory copy limit exceeded" }
         }
-        check(!hasChildNamed(parent, destinationName)) { "Destination already exists" }
+        if (hasChildNamed(parent, destinationName)) throw NameConflictException(destinationName)
         val target = create(parent, destinationName)
         val destinations = HashMap<Uri, Uri>()
         destinations[entry.uri] = target
@@ -950,13 +1015,17 @@ class Storage(private val resolver: ContentResolver) {
                 val occupied = HashSet<String>(items.size * 2)
                 for (item in items) {
                     coroutineContext.ensureActive()
-                    check(occupied.add(item.name.lowercase(Locale.ROOT))) { "Destination already exists: ${item.name}" }
+                    if (!occupied.add(item.name.lowercase(Locale.ROOT))) throw NameConflictException(item.name)
                     if (item.directory) {
                         revalidate(item)
                         destinations[item.uri] = create(destination, item.name)
                     } else {
-                        transfer(item, destination, false, checkDestination = false) { progress(Math.addExact(total, it)) }
-                        if (item.size >= 0) total = Math.addExact(total, item.size)
+                        var written = 0L
+                        transfer(item, destination, false, checkDestination = false) {
+                            written = it
+                            progress(Math.addExact(total, written))
+                        }
+                        total = Math.addExact(total, written)
                     }
                 }
             }
@@ -981,7 +1050,7 @@ class Storage(private val resolver: ContentResolver) {
         require(!entry.directory && validName(entry.name) && validName(destinationName))
         val current = revalidate(entry)
         if (move) check(current.flags and D.Document.FLAG_SUPPORTS_DELETE != 0)
-        if (checkDestination) check(!hasChildNamed(parent, destinationName)) { "Destination already exists" }
+        if (checkDestination && hasChildNamed(parent, destinationName)) throw NameConflictException(destinationName)
         coroutineContext.ensureActive()
         if (destinationName == entry.name) {
             nativeDocumentTransfer(entry, current, sourceParent, parent, move, destinationName)?.let { moved ->
@@ -992,7 +1061,7 @@ class Storage(private val resolver: ContentResolver) {
         if (move && isFileUri(entry.uri) && isFileUri(parent)) {
             val src = toFile(entry.uri)
             val dst = File(toFile(parent), destinationName)
-            check(!dst.exists()) { "Destination already exists" }
+            if (dst.exists()) throw NameConflictException(dst.name)
             if (src.renameTo(dst)) {
                 progress(dst.length())
                 return@withContext Uri.fromFile(dst)
@@ -1015,7 +1084,8 @@ class Storage(private val resolver: ContentResolver) {
             if (move) check(revalidate(entry).modified == current.modified) { "Source changed during transfer" }
             coroutineContext.ensureActive()
             verified = true
-            if (move) delete(entry)
+            // [current] carries the date checked above. [entry] may predate a change made after it was cut.
+            if (move) delete(current)
             target
         } finally {
             if (!verified && target != entry.uri) withContext(NonCancellable) {
@@ -1101,41 +1171,64 @@ class Storage(private val resolver: ContentResolver) {
             val src = toFile(entry.uri)
             val parent = checkNotNull(src.parentFile) { "Cannot rename root directory" }
             val dst = File(parent, name)
-            check(!dst.exists()) { "Destination already exists" }
+            if (dst.exists()) throw NameConflictException(dst.name)
             check(src.renameTo(dst)) { "Rename failed" }
             return@withContext Uri.fromFile(dst)
         }
         checkNotNull(D.renameDocument(resolver, entry.uri, name))
     }
 
-    suspend fun delete(entry: Entry, recursive: Boolean = false) = withContext(Dispatchers.IO) {
+    internal suspend fun delete(entry: Entry, recursive: Boolean = false, review: TreeSummary? = null): Unit = withContext(Dispatchers.IO) {
         requireGrant(entry.uri, true)
         val current = revalidate(entry)
         check(current.flags and D.Document.FLAG_SUPPORTS_DELETE != 0)
-        if (current.directory && !recursive) {
+        check(current.modified == entry.modified) { "Item changed since review" }
+        val link = isFileUri(entry.uri) && isSymbolicLinkFile(toFile(entry.uri))
+        if (current.directory && !recursive && !link) {
             check(children(current.uri).isEmpty()) { "Only empty folders can be deleted" }
         }
         coroutineContext.ensureActive()
-        if (current.directory && recursive && isFileUri(entry.uri)) {
-            val rootFile = toFile(entry.uri)
-            deleteFileTreeBounded(rootFile, depth = 0) { this@withContext.ensureActive() }
-            return@withContext
-        }
         if (current.directory && recursive) {
-            deleteSafTreeBounded(current.uri, depth = 0)
+            val snapshot = checkNotNull(review)
+            check(!snapshot.limited)
+            if (isFileUri(entry.uri)) {
+                deleteFileTreeBounded(toFile(entry.uri), depth = 0, verify = { folder, children ->
+                    val expected = snapshot.reviewed.getValue(Uri.fromFile(folder))
+                    val actual = children.map {
+                        this@withContext.ensureActive()
+                        entryFromFile(it, parentWritable = false, includeWriteFlags = false)
+                    }
+                    check(reviewEntries(actual) == expected) { "Folder changed since review" }
+                }) { this@withContext.ensureActive() }
+            } else {
+                deleteSafTreeBounded(current.uri, snapshot.reviewed, depth = 0)
+            }
             return@withContext
         }
         check(deleteDocumentRaw(entry.uri))
     }
 
-    private suspend fun deleteSafTreeBounded(folderUri: Uri, depth: Int) {
+    private suspend fun deleteSafTreeBounded(folderUri: Uri, reviewed: Map<Uri, FolderReview>, depth: Int) {
         check(depth <= 32) { "Folder depth limit exceeded" }
         coroutineContext.ensureActive()
-        for (child in listChildren(folderUri, sorted = false)) {
+        val expected = reviewed.getValue(folderUri)
+        val current = listChildren(folderUri, sorted = false, limit = expected.count + 1)
+        check(reviewEntries(current) == expected) { "Folder changed since review" }
+        for (child in current) {
             coroutineContext.ensureActive()
-            if (child.directory) deleteSafTreeBounded(child.uri, depth + 1)
-            else check(deleteDocumentRaw(child.uri)) { "Could not delete ${child.name}" }
+            if (child.directory) {
+                deleteSafTreeBounded(child.uri, reviewed, depth + 1)
+                continue
+            }
+            // The tree grant was checked once by the caller; a revoked grant makes the provider refuse.
+            val latest = revalidate(child)
+            check(latest.modified == child.modified) { "Item changed since review" }
+            check(latest.flags and D.Document.FLAG_SUPPORTS_DELETE != 0) { "Could not delete ${child.name}" }
+            check(deleteDocumentRaw(child.uri)) { "Could not delete ${child.name}" }
         }
+        // Providers may recursively remove a non-empty directory in a single call.
+        check(listChildren(folderUri, sorted = false, limit = 1).isEmpty()) { "Folder changed since review" }
+        coroutineContext.ensureActive()
         check(deleteDocumentRaw(folderUri)) { "Could not delete folder" }
     }
 }
@@ -1176,14 +1269,20 @@ internal fun isSymbolicLinkFile(target: File): Boolean {
     return fileInCanonicalParent.canonicalFile != fileInCanonicalParent.absoluteFile
 }
 
-internal fun deleteFileTreeBounded(target: File, depth: Int, checkCancellation: () -> Unit = {}) {
+internal fun deleteFileTreeBounded(
+    target: File,
+    depth: Int,
+    verify: (File, Array<File>) -> Unit,
+    checkCancellation: () -> Unit = {}
+) {
     check(depth <= 32) { "Folder depth limit exceeded" }
     checkCancellation()
     val isSymlink = isSymbolicLinkFile(target)
     if (target.isDirectory && !isSymlink) {
         val children = target.listFiles() ?: error("Cannot read folder ${target.name}")
+        verify(target, children)
         for (child in children) {
-            deleteFileTreeBounded(child, depth + 1, checkCancellation)
+            deleteFileTreeBounded(child, depth + 1, verify, checkCancellation)
         }
     }
     check(target.delete()) { "Could not delete ${target.name}" }

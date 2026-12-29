@@ -10,23 +10,42 @@ import android.os.Build
 import android.util.JsonReader
 import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 internal const val UPDATE_REPO = "ReinierTutoriales/VireoExplorerTV"
 private const val MAX_UPDATE_BYTES = 64L * 1024 * 1024
+private const val RELEASE_DOWNLOADS = "https://github.com/$UPDATE_REPO/releases/download"
 private const val UPDATE_DIR = "updates"
 
 internal data class ReleaseAsset(val name: String, val url: String, val size: Long, val digest: String?)
-internal data class ReleaseApk(val name: String, val url: String, val size: Long, val sha256: String)
+/** [size] is null when only the release page answered; the download response provides it then. */
+internal data class ReleaseApk(val name: String, val url: String, val size: Long?, val sha256: String)
 internal data class LatestRelease(val tag: String, val apk: ReleaseApk?)
+
+internal fun newerRelease(installed: String, tag: String): Boolean {
+    fun parts(value: String): List<Int> {
+        val numbers = value.removePrefix("v").split('.')
+        require(numbers.size == 3)
+        return numbers.map { part ->
+            require(part.isNotEmpty() && part.all { it in '0'..'9' })
+            part.toInt()
+        }
+    }
+    val current = parts(installed)
+    val latest = parts(tag)
+    val index = current.indices.firstOrNull { current[it] != latest[it] } ?: return false
+    return latest[index] > current[index]
+}
 
 internal class GitHubRateLimitException : Exception()
 
@@ -35,16 +54,87 @@ internal class GitHubRateLimitException : Exception()
  * served from this repository's release downloads with a GitHub SHA-256 digest is accepted.
  */
 internal fun releaseApk(tag: String, assets: List<ReleaseAsset>): ReleaseApk? {
-    val name = "VireoExplorerTV-$tag.apk"
+    val name = releaseApkName(tag)
     val asset = assets.firstOrNull { it.name == name } ?: return null
-    if (!asset.url.startsWith("https://github.com/$UPDATE_REPO/releases/download/")) return null
+    if (!asset.url.startsWith("$RELEASE_DOWNLOADS/")) return null
     if (asset.size <= 0 || asset.size > MAX_UPDATE_BYTES) return null
     val sha256 = asset.digest?.removePrefix("sha256:")?.lowercase()
-        ?.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } } ?: return null
+        ?.takeIf(::isSha256) ?: return null
     return ReleaseApk(asset.name, asset.url, asset.size, sha256)
 }
 
-internal suspend fun fetchLatestRelease(): LatestRelease = withContext(Dispatchers.IO) {
+private fun releaseApkName(tag: String) = "VireoExplorerTV-$tag.apk"
+
+private fun isSha256(value: String) = value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
+
+/** Tag named by the redirect of the releases/latest page, or null when it does not point to this repository. */
+internal fun releaseTagFromRedirect(location: String?): String? =
+    location?.removePrefix("https://github.com")?.takeIf { it.startsWith("/$UPDATE_REPO/releases/tag/") }
+        ?.substringAfterLast('/')
+        ?.takeIf { tag -> tag.isNotEmpty() && tag.all { it in '0'..'9' || it == '.' } }
+
+/** Finds the APK of [tag] in the SHA256SUMS file that the release workflow publishes next to it. */
+internal fun releaseApkFromChecksums(tag: String, checksums: String): ReleaseApk? {
+    val name = releaseApkName(tag)
+    val sha256 = checksums.lineSequence().map { it.trim().split(Regex("\\s+\\*?"), limit = 2) }
+        .firstOrNull { it.size == 2 && it[1] == name }?.first()?.lowercase()?.takeIf(::isSha256) ?: return null
+    return ReleaseApk(name, "$RELEASE_DOWNLOADS/$tag/$name", null, sha256)
+}
+
+/**
+ * Asks the GitHub API, which allows 60 anonymous queries an hour for each public address. TVs behind a shared
+ * address can find it exhausted by others; the release page has no such quota and answers the same question.
+ * It is another host, so it also covers a network that cannot reach the API.
+ */
+internal suspend fun fetchLatestRelease(): LatestRelease = try {
+    fetchReleaseFromApi()
+} catch (_: GitHubRateLimitException) {
+    fetchReleaseFromPage()
+} catch (e: IOException) {
+    currentCoroutineContext().ensureActive()
+    try {
+        fetchReleaseFromPage()
+    } catch (page: IOException) {
+        page.addSuppressed(e)
+        throw page
+    }
+}
+
+private suspend fun fetchReleaseFromPage(): LatestRelease = withContext(Dispatchers.IO) {
+    fun <T> get(url: String, followRedirects: Boolean, read: (HttpsURLConnection) -> T): T {
+        val connection = URL(url).openConnection() as HttpsURLConnection
+        try {
+            connection.connectTimeout = 5000
+            connection.readTimeout = 7000
+            connection.instanceFollowRedirects = followRedirects
+            connection.setRequestProperty("User-Agent", "VireoExplorerTV/" + BuildConfig.VERSION_NAME)
+            if (connection.responseCode == 429) throw GitHubRateLimitException()
+            return read(connection)
+        } finally {
+            connection.disconnect()
+        }
+    }
+    val tag = checkNotNull(get("https://github.com/$UPDATE_REPO/releases/latest", followRedirects = false) {
+        releaseTagFromRedirect(it.getHeaderField("Location"))
+    }) { "Missing release tag" }
+    ensureActive()
+    val checksums = get("$RELEASE_DOWNLOADS/$tag/SHA256SUMS", followRedirects = true) { connection ->
+        check(connection.responseCode == 200)
+        val buffer = CharArray(4096)
+        connection.inputStream.reader(Charsets.UTF_8).use { reader ->
+            buildString {
+                while (length < buffer.size) {
+                    val count = reader.read(buffer, 0, buffer.size - length)
+                    if (count == -1) break
+                    append(buffer, 0, count)
+                }
+            }
+        }
+    }
+    LatestRelease(tag, releaseApkFromChecksums(tag, checksums))
+}
+
+private suspend fun fetchReleaseFromApi(): LatestRelease = withContext(Dispatchers.IO) {
     val connection = URL("https://api.github.com/repos/$UPDATE_REPO/releases/latest").openConnection() as HttpsURLConnection
     try {
         connection.connectTimeout = 5000
@@ -112,6 +202,13 @@ internal suspend fun clearDownloadedUpdates(context: Context) = withContext(Disp
 internal suspend fun downloadUpdate(context: Context, apk: ReleaseApk, onProgress: (Int) -> Unit): File =
     withContext(Dispatchers.IO) {
         val folder = File(context.cacheDir, UPDATE_DIR)
+        // Closing the system dialog must not cost a second download of the same verified file.
+        val ready = File(folder, apk.name)
+        if (ready.isFile && (apk.size == null || ready.length() == apk.size) && sha256(ready) == apk.sha256) {
+            checkUpdateArchive(context, ready)
+            onProgress(100)
+            return@withContext ready
+        }
         folder.deleteRecursively()
         check(folder.mkdirs()) { "Could not create the update folder" }
         val target = File(folder, apk.name)
@@ -123,6 +220,8 @@ internal suspend fun downloadUpdate(context: Context, apk: ReleaseApk, onProgres
                 connection.readTimeout = 20_000
                 connection.setRequestProperty("User-Agent", "VireoExplorerTV/" + BuildConfig.VERSION_NAME)
                 check(connection.responseCode == 200) { "Download failed" }
+                val size = apk.size ?: connection.contentLengthLong
+                check(size in 1..MAX_UPDATE_BYTES) { "Unexpected update size" }
                 val digest = MessageDigest.getInstance("SHA-256")
                 var total = 0L
                 var reported = -1
@@ -132,19 +231,20 @@ internal suspend fun downloadUpdate(context: Context, apk: ReleaseApk, onProgres
                         while (true) {
                             coroutineContext.ensureActive()
                             val count = input.read(buffer)
+                            // Cancelled during the read: stop before reporting progress again.
+                            coroutineContext.ensureActive()
                             if (count == -1) break
                             total += count
-                            check(total <= apk.size) { "Unexpected update size" }
+                            check(total <= size) { "Unexpected update size" }
                             digest.update(buffer, 0, count)
                             output.write(buffer, 0, count)
-                            val percent = (total * 100 / apk.size).toInt()
+                            val percent = (total * 100 / size).toInt()
                             if (percent != reported) { reported = percent; onProgress(percent) }
                         }
                     }
                 }
-                check(total == apk.size) { "Incomplete download" }
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                check(actual == apk.sha256) { "Update checksum mismatch" }
+                check(total == size) { "Incomplete download" }
+                check(digest.digest().hex() == apk.sha256) { "Update checksum mismatch" }
             } finally {
                 connection.disconnect()
             }
@@ -155,6 +255,22 @@ internal suspend fun downloadUpdate(context: Context, apk: ReleaseApk, onProgres
             throw e
         }
     }
+
+private suspend fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(128 * 1024)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val count = input.read(buffer)
+            if (count == -1) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    return digest.digest().hex()
+}
+
+private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 
 private fun checkUpdateArchive(context: Context, file: File) {
     val pm = context.packageManager
@@ -217,7 +333,11 @@ internal suspend fun installUpdate(context: Context, file: File) = withContext(D
             session.commit(pending.intentSender)
         }
     } catch (e: Throwable) {
-        runCatching { installer.abandonSession(sessionId) }
+        try {
+            installer.abandonSession(sessionId)
+        } catch (cleanup: Exception) {
+            e.addSuppressed(cleanup)
+        }
         throw e
     }
 }
