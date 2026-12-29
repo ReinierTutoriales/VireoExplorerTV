@@ -234,7 +234,7 @@ class Storage(private val resolver: ContentResolver) {
             val dir = toFile(parent)
             check(dir.isDirectory && dir.canWrite()) { "Parent directory is not writable" }
             val target = File(dir, name)
-            check(!target.exists()) { "Destination already exists" }
+            if (target.exists()) throw NameConflictException(target.name)
             if (mime == D.Document.MIME_TYPE_DIR) {
                 check(target.mkdir()) { "Could not create folder" }
             } else {
@@ -412,7 +412,7 @@ class Storage(private val resolver: ContentResolver) {
         val base = archiveBaseName.removeSuffix(".zip").ifBlank { "Archive" }
         val name = "$base.zip"
         require(validName(name))
-        check(!hasChildNamed(parent, name)) { "Destination exists" }
+        if (hasChildNamed(parent, name)) throw NameConflictException(name)
         val plan = mutableListOf<Pair<Entry, String>>()
         val seen = HashSet<Uri>()
         val topNames = HashSet<String>()
@@ -477,7 +477,7 @@ class Storage(private val resolver: ContentResolver) {
         val rawStem = if (entry.name.endsWith(".zip", ignoreCase = true)) entry.name.dropLast(4) else entry.name
         val name = rawStem.ifBlank { "Extracted" }
         require(validName(name))
-        check(!hasChildNamed(parent, name)) { "Destination exists" }
+        if (hasChildNamed(parent, name)) throw NameConflictException(name)
         val root = createChildDocument(parent, D.Document.MIME_TYPE_DIR, name)
         val folders = mutableMapOf<List<String>, Uri>(emptyList<String>() to root)
         val paths = HashSet<List<String>>()
@@ -957,7 +957,7 @@ class Storage(private val resolver: ContentResolver) {
             check(srcFile.parentFile?.canonicalFile != dstDir.canonicalFile) { "Already in destination" }
             check(!isSameOrDescendantFile(srcFile, dstDir)) { "Cannot move into itself or descendant" }
             val target = File(dstDir, entry.name)
-            check(!target.exists()) { "Destination already exists" }
+            if (target.exists()) throw NameConflictException(target.name)
             coroutineContext.ensureActive()
             check(srcFile.renameTo(target)) {
                 "This folder cannot be moved directly. Copy it to the destination and review the copy before removing the original."
@@ -972,7 +972,7 @@ class Storage(private val resolver: ContentResolver) {
         check(!descendant) { "Cannot move into a descendant" }
         check(revalidate(entry).flags and D.Document.FLAG_SUPPORTS_MOVE != 0) { "Provider does not support folder move" }
         check(children(sourceParent).any { it.uri == entry.uri }) { "Source folder changed" }
-        check(!hasChildNamed(destination, entry.name)) { "Destination already exists" }
+        if (hasChildNamed(destination, entry.name)) throw NameConflictException(entry.name)
         coroutineContext.ensureActive()
         checkNotNull(D.moveDocument(resolver, entry.uri, sourceParent, destination)) { "Provider move failed" }
     }
@@ -1001,7 +1001,7 @@ class Storage(private val resolver: ContentResolver) {
             items.filter { it.directory }.forEach { queue.add(it to depth + 1) }
             check(queue.size <= 10000 - count) { "Directory copy limit exceeded" }
         }
-        check(!hasChildNamed(parent, destinationName)) { "Destination already exists" }
+        if (hasChildNamed(parent, destinationName)) throw NameConflictException(destinationName)
         val target = create(parent, destinationName)
         val destinations = HashMap<Uri, Uri>()
         destinations[entry.uri] = target
@@ -1015,7 +1015,7 @@ class Storage(private val resolver: ContentResolver) {
                 val occupied = HashSet<String>(items.size * 2)
                 for (item in items) {
                     coroutineContext.ensureActive()
-                    check(occupied.add(item.name.lowercase(Locale.ROOT))) { "Destination already exists: ${item.name}" }
+                    if (!occupied.add(item.name.lowercase(Locale.ROOT))) throw NameConflictException(item.name)
                     if (item.directory) {
                         revalidate(item)
                         destinations[item.uri] = create(destination, item.name)
@@ -1050,7 +1050,7 @@ class Storage(private val resolver: ContentResolver) {
         require(!entry.directory && validName(entry.name) && validName(destinationName))
         val current = revalidate(entry)
         if (move) check(current.flags and D.Document.FLAG_SUPPORTS_DELETE != 0)
-        if (checkDestination) check(!hasChildNamed(parent, destinationName)) { "Destination already exists" }
+        if (checkDestination && hasChildNamed(parent, destinationName)) throw NameConflictException(destinationName)
         coroutineContext.ensureActive()
         if (destinationName == entry.name) {
             nativeDocumentTransfer(entry, current, sourceParent, parent, move, destinationName)?.let { moved ->
@@ -1061,7 +1061,7 @@ class Storage(private val resolver: ContentResolver) {
         if (move && isFileUri(entry.uri) && isFileUri(parent)) {
             val src = toFile(entry.uri)
             val dst = File(toFile(parent), destinationName)
-            check(!dst.exists()) { "Destination already exists" }
+            if (dst.exists()) throw NameConflictException(dst.name)
             if (src.renameTo(dst)) {
                 progress(dst.length())
                 return@withContext Uri.fromFile(dst)
@@ -1171,7 +1171,7 @@ class Storage(private val resolver: ContentResolver) {
             val src = toFile(entry.uri)
             val parent = checkNotNull(src.parentFile) { "Cannot rename root directory" }
             val dst = File(parent, name)
-            check(!dst.exists()) { "Destination already exists" }
+            if (dst.exists()) throw NameConflictException(dst.name)
             check(src.renameTo(dst)) { "Rename failed" }
             return@withContext Uri.fromFile(dst)
         }

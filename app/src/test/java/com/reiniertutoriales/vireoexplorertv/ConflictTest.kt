@@ -10,6 +10,12 @@ class ConflictTest {
     @Test fun skipConflict() {
         assertNull(resolveConflict("folder", true, listOf("folder"), ConflictPolicy.SKIP))
     }
+    @Test fun stopNamesTheConflictingItem() {
+        val conflict = assertThrows(NameConflictException::class.java) {
+            resolveConflict("Movie.mkv", false, listOf("movie.mkv"), ConflictPolicy.STOP)
+        }
+        assertEquals("Movie.mkv", conflict.itemName)
+    }
     @Test fun directoryNameKeepsDots() {
         assertEquals("a.b (1)", resolveConflict("a.b", true, listOf("a.b"), ConflictPolicy.KEEP_BOTH))
     }

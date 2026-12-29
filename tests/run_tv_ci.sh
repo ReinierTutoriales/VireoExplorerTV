@@ -45,7 +45,8 @@ for attempt in 1 2; do
   status=0
   python3 tests/tv_runtime.py \
     --release artifacts/release/app-release.apk --debug artifacts/debug/app-debug.apk \
-    --hierarchy artifacts/hierarchy/tv-test-debug.apk --media-fixture /tmp/vireo-ci-smb/vireo-playback.wav \
+    --hierarchy artifacts/hierarchy/tv-test-debug.apk \
+    --update-fixture artifacts/update/app-debug.apk --media-fixture /tmp/vireo-ci-smb/vireo-playback.wav \
     --output "$evidence" --smb-user "$(id -un)" || status=$?
   if [[ "$status" -ne 75 || "$attempt" -eq 2 ]]; then
     exit "$status"

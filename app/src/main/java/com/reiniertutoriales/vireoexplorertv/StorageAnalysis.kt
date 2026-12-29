@@ -83,8 +83,8 @@ internal fun StorageAnalysis(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            error = e.localizedMessage ?: "Analysis failed"
+        } catch (_: Exception) {
+            error = resources.getString(R.string.app_manager_storage_unavailable)
         }
     }
 
@@ -143,9 +143,9 @@ internal fun StorageAnalysis(
                                 recordRemoval(entry)
                             } catch (e: CancellationException) {
                                 throw e
-                            } catch (e: Exception) {
+                            } catch (_: Exception) {
                                 failed++
-                                reviewErrors[entry.uri] = e.localizedMessage ?: "Review the file again"
+                                reviewErrors[entry.uri] = resources.getString(R.string.analysis_item_changed)
                             }
                             processed.add(entry.uri)
                         }
@@ -181,9 +181,9 @@ internal fun StorageAnalysis(
                         error = null
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         failed++
-                        error = e.localizedMessage ?: "Duplicate deletion failed"
+                        error = resources.getString(R.string.analysis_item_changed)
                     } finally {
                         finishRemoval()
                     }
@@ -208,9 +208,9 @@ internal fun StorageAnalysis(
                         error = null
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         failed++
-                        error = e.localizedMessage ?: "Delete failed"
+                        error = resources.getString(R.string.analysis_item_changed)
                     } finally {
                         finishRemoval()
                     }

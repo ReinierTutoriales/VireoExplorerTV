@@ -407,7 +407,7 @@ internal fun FolderScreen(
                         onClick = {
                             model.conflictPolicy = ConflictPolicy.entries[(model.conflictPolicy.ordinal + 1) % ConflictPolicy.entries.size]
                         }
-                    ) { Text(model.conflictPolicy.label) }
+                    ) { Text(stringResource(model.conflictPolicy.label)) }
                     ExplorerOption(
                         selected = false,
                         enabled = !model.mutating,

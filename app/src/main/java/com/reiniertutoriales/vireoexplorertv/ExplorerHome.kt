@@ -17,6 +17,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.*
@@ -94,15 +97,18 @@ internal fun ExplorerHome(
     enabled: Boolean = true,
     searchPage: Int? = null,
     searchHeader: (@Composable () -> Unit)? = null,
+    // Row that takes focus by itself when the page opens, instead of the page's first control.
+    initialItem: Int? = null,
+    support: @Composable (FocusRequester) -> Unit = {},
     content: LazyListScope.() -> Unit
 ) {
     val initialFocus = remember { FocusRequester() }
-    LaunchedEffect(page, searchPage) { initialFocus.requestFocus() }
+    LaunchedEffect(page, searchPage) { if (initialItem == null) initialFocus.requestFocus() }
     val colors = MaterialTheme.colorScheme
 
     ExplorerNavigation(page = page, onNavigate = onPage) {
         if (page == ExplorerPage.SUPPORT) {
-            SupportScreen(initialFocus)
+            support(initialFocus)
             return@ExplorerNavigation
         }
         Column(
@@ -133,6 +139,19 @@ internal fun ExplorerHome(
                 }
             }
             searchHeader?.invoke()
+            // Outside the lists: a notice must be visible at any scroll position and must not move focused rows.
+            if (notice != null) {
+                Text(
+                    notice,
+                    Modifier
+                        .padding(start = HomeRowInset, bottom = 8.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+                    color = colors.primary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             androidx.compose.animation.Crossfade(
                 targetState = page to searchPage,
                 animationSpec = androidx.compose.animation.core.tween(durationMillis = 160),
@@ -146,16 +165,6 @@ internal fun ExplorerHome(
                         contentPadding = PaddingValues(bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        if (notice != null) {
-                            item(key = "notice") {
-                                Text(
-                                    notice,
-                                    Modifier.padding(horizontal = HomeRowInset),
-                                    color = colors.primary,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
                         homeSection("storage", R.string.explorer_storage) {
                             HomeRow(drives, columns = 4, key = { it.key }) { index, drive, size ->
                                 DriveCard(
@@ -198,11 +207,10 @@ internal fun ExplorerHome(
                 } else {
                     LazyColumn(
                         Modifier.fillMaxSize(),
-                        state = rememberLazyListState(),
+                        state = rememberLazyListState(initialItem ?: 0),
                         contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 8.dp, bottom = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        if (notice != null) item { Text(notice, color = colors.primary, style = MaterialTheme.typography.bodyMedium) }
                         content()
                     }
                 }

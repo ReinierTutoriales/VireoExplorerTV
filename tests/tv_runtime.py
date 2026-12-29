@@ -245,19 +245,204 @@ def usb_navigation(tv, output):
     print("PASS USB screen, refresh and Back without all-files access", flush=True)
 
 
-def support_navigation(tv, output):
+def open_drawer_page(tv, label):
+    """Opens a drawer page from a clean start using only the remote."""
     tv.launch()
     tv.text("Internal", focused=True)
     tv.key("DPAD_LEFT")
     # The drawer can initially focus the row nearest to the storage tile.
     for _ in range(7):
         if any(node.get("focused") == "true" and
-               any(child.get("text") == "Support" for child in node.iter("node"))
+               any(child.get("text") == label for child in node.iter("node"))
                for node in tv.tree().iter("node")):
             break
         tv.key("DPAD_DOWN")
-    tv.text("Support", focused=True)
+    tv.text(label, focused=True)
     tv.key("DPAD_CENTER")
+
+
+def reach_row(tv, label):
+    """Focuses an entry of a vertical page, scrolling to it first, and returns the focused node."""
+    for _ in range(24):
+        tree = tv.tree()
+        focused = next((node for node in tree.iter("node") if node.get("focused") == "true"), None)
+        if focused is None:
+            time.sleep(0.25)
+            continue
+        target = next((node for node in tree.iter("node") if node.get("text") == label), None)
+        if target is None:
+            tv.key("DPAD_DOWN")
+            continue
+        if target in list(focused.iter("node")):
+            return focused
+        x, y = tv.center(focused)
+        tx, ty = tv.center(target)
+        # Vertical first: Left from a full-width row would open the navigation drawer.
+        if abs(ty - y) > 12:
+            tv.key("DPAD_DOWN" if ty > y else "DPAD_UP")
+        else:
+            tv.key("DPAD_RIGHT" if tx > x else "DPAD_LEFT")
+    raise AssertionError(f"Cannot focus {label!r} with the D-pad")
+
+
+def choose_option(tv, label):
+    reach_row(tv, label)
+    tv.key("DPAD_CENTER")
+    tv.find(lambda node: node.get("selected") == "true", f"{label} selected", focused=True, whole_tree=True)
+    tv.text(label, focused=True)
+
+
+def settings_options(tv, release, output):
+    """Every Settings option must respond to the remote, keep focus, survive a restart and take effect."""
+    folder = "000-Vireo-00-Options"
+    tv.install(release)
+    tv.adb("shell", "pm", "clear", PACKAGE)
+    tv.storage_access(True)
+    tv.adb("shell", f"mkdir -p /sdcard/{folder}; printf 1 > /sdcard/{folder}/a-small.txt; "
+           f"printf 12345678901234567890 > /sdcard/{folder}/b-large.txt; touch /sdcard/{folder}/.vireo-hidden.txt")
+
+    def listing():
+        # Reading order: rows first, then columns.
+        names = {"a-small.txt", "b-large.txt", ".vireo-hidden.txt"}
+        found = [(tv.center(node)[1] // 20, tv.center(node)[0], node.get("text"))
+                 for node in tv.tree().iter("node") if node.get("text") in names]
+        return [name for _, _, name in sorted(found)]
+
+    def open_folder():
+        tv.launch()
+        tv.text("Internal", focused=True)
+        tv.key("DPAD_CENTER")
+        tv.text(folder)
+        tv.select(folder, strict=True)
+        tv.text("a-small.txt")
+
+    open_folder()
+    if listing() != ["a-small.txt", "b-large.txt"]:
+        raise AssertionError(f"Unexpected default listing: {listing()}")
+    open_drawer_page(tv, "Settings")
+    reach_row(tv, "Grid view")
+    tv.text("Files are shown as cards", focused=True)
+    tv.screenshot(output / "settings-top.png")
+    tv.key("DPAD_CENTER")
+    tv.text("Files are shown as rows", focused=True)
+    reach_row(tv, "Hidden files")
+    tv.key("DPAD_CENTER")
+    tv.find(lambda node: node.get("selected") == "true", "Hidden files enabled", focused=True)
+    for label in ("Name Z–A", "Smallest first", "Newest first", "Oldest first", "Name A–Z", "Largest first",
+                  "CC S", "CC L", "3s", "10s"):
+        choose_option(tv, label)
+    print("PASS settings toggles, sort, subtitle size and slideshow with the remote", flush=True)
+    reach_row(tv, "Clear playback resume history")
+    tv.key("DPAD_CENTER")
+    tv.text("Playback history cleared")
+    tv.text("Clear playback resume history", focused=True)
+    tv.screenshot(output / "settings-history-cleared.png")
+    print("PASS clearing history confirms on screen and keeps focus", flush=True)
+
+    reach_row(tv, "About VireoExplorerTV")
+    tv.screenshot(output / "settings-about.png")
+    tv.key("DPAD_CENTER")
+    tv.text("Check for updates", focused=True)
+    tv.key("BACK")
+    tv.text("About VireoExplorerTV", focused=True)
+    tv.key("DPAD_UP")
+    tv.text("Clear playback resume history", focused=True)
+    tv.key("BACK")
+    tv.text("Internal", focused=True)
+    print("PASS Back from updates returns to the Settings row that opened it", flush=True)
+
+    open_drawer_page(tv, "Settings")
+    tv.text("Files are shown as rows")
+    for label in ("Largest first", "CC L", "10s"):
+        node = reach_row(tv, label)
+        if node.get("selected") != "true":
+            raise AssertionError(f"{label!r} was not kept after a restart")
+    open_folder()
+    tv.text(".vireo-hidden.txt")
+    if listing() != ["b-large.txt", "a-small.txt", ".vireo-hidden.txt"]:
+        raise AssertionError(f"Settings did not reach the file list: {listing()}")
+    tv.screenshot(output / "settings-applied.png")
+    print("PASS settings survive a restart and change the file list", flush=True)
+
+
+def check_for_update(tv, expected):
+    """Runs the update check; returns False when GitHub refuses it for the runner's shared address."""
+    limited = "GitHub rate limit reached. Try again in a few minutes."
+    failed = "Could not check for updates. Try again later."
+    for attempt in range(3):
+        tv.text("Check for updates", focused=True)
+        tv.key("DPAD_CENTER")
+        answer = tv.find(lambda node: (node.get("text") or "").startswith((expected, limited, failed)),
+                         "update check answer", timeout=30).get("text")
+        if answer.startswith(expected):
+            return True
+        if answer == limited:
+            print("SKIP update check: GitHub rate limit on this runner", flush=True)
+            return False
+        time.sleep(3 * (attempt + 1))
+    raise AssertionError("The update check failed three times")
+
+
+def update_check(tv, release, output):
+    tv.install(release)
+    open_drawer_page(tv, "Support")
+    # The build under test is the latest release or newer.
+    if check_for_update(tv, "You have the latest version."):
+        tv.screenshot(output / "support-up-to-date.png")
+        print("PASS update check against the published release", flush=True)
+
+
+def update_install(tv, fixture, output):
+    """An old build must find, download, verify and hand the published release to the system installer."""
+    api = int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip())
+    tv.adb("uninstall", PACKAGE)
+    tv.install(fixture)
+    if api < 26:
+        tv.adb("shell", "settings", "put", "secure", "install_non_market_apps", "1")
+    open_drawer_page(tv, "Support")
+    if not check_for_update(tv, "Install version "):
+        return
+    tv.screenshot(output / "update-available.png")
+    tv.key("DPAD_CENTER")
+    if api >= 26:
+        # Without the permission the app opens Android's own page and continues by itself afterwards.
+        deadline = time.monotonic() + 15
+        while any(PACKAGE + "/" in line for line in
+                  tv.adb("shell", "dumpsys", "activity", "activities").splitlines()
+                  if "topResumedActivity=" in line or "mResumedActivity" in line):
+            if time.monotonic() >= deadline:
+                raise AssertionError("Android's install permission page did not open")
+            time.sleep(0.5)
+        tv.screenshot(output / "update-permission.png")
+        tv.adb("shell", "appops", "set", PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow")
+        tv.key("BACK")
+
+    def dialog_button(names):
+        return tv.find(lambda node: (node.get("text") or "").lower() in names,
+                       "system installer dialog", timeout=120).get("text")
+
+    cancel = dialog_button({"cancel"})
+    tv.screenshot(output / "update-installer.png")
+    print("PASS update downloaded, verified and handed to the system installer", flush=True)
+    tv.select(cancel)
+    hint = "Download it from GitHub and install it on this TV."
+    tv.find(lambda node: node.get("text") == hint, "update offered again after cancelling", timeout=20)
+    tv.find(lambda node: (node.get("text") or "").startswith("Install version "), "install action", focused=True)
+    print("PASS cancelling the installer returns to the update", flush=True)
+    if api < 26:
+        return
+    tv.key("DPAD_CENTER")
+    tv.select(dialog_button({"install", "update"}))
+    # The fixture is signed with the runner's debug key, so Android must refuse the published release.
+    answer = tv.find(lambda node: (node.get("text") or "").startswith(
+        ("This update cannot replace", "The update could not be installed")),
+        "explained installation failure", timeout=90).get("text")
+    tv.screenshot(output / "update-refused.png")
+    print(f"PASS refused installation is explained: {answer}", flush=True)
+
+
+def support_navigation(tv, output):
+    open_drawer_page(tv, "Support")
     tv.text("Check for updates", focused=True)
     tv.text("github.com/ReinierTutoriales/VireoExplorerTV/releases/latest")
     tv.screenshot(output / "support-updates.png")
@@ -1136,6 +1321,7 @@ if __name__ == "__main__":
     parser.add_argument("--release", required=True)
     parser.add_argument("--debug", required=True)
     parser.add_argument("--hierarchy", required=True)
+    parser.add_argument("--update-fixture", required=True)
     parser.add_argument("--media-fixture", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--smb-user", required=True)
@@ -1196,6 +1382,10 @@ if __name__ == "__main__":
             tv, args.release, args.smb_user, password, Path(server_dir))))
     if int(tv.adb("shell", "getprop", "ro.build.version.sdk").strip()) == 36:
         checks.append(("native PNG decoders", lambda: probe_native_png_decoders(tv, args.media_fixture)))
+    checks.append(("settings options", lambda: settings_options(tv, args.release, args.output)))
+    checks.append(("update check", lambda: update_check(tv, args.release, args.output)))
+    # Last: it replaces the application with an older build.
+    checks.append(("update install", lambda: update_install(tv, args.update_fixture, args.output)))
     for label, check in checks:
         try:
             check()

@@ -1,5 +1,6 @@
 package com.reiniertutoriales.vireoexplorertv
 
+import android.content.pm.PackageInstaller
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,6 +19,16 @@ class SupportScreenTest {
         for (tag in listOf("", "latest", "1.2", "1.2.3-beta", "1.2.-1", "1.2.999999999999")) {
             assertTrue(runCatching { newerRelease("0.1.2", tag) }.isFailure)
         }
+    }
+}
+
+class InstallFailureMessageTest {
+    @Test fun explainsWhatTheUserCanFix() {
+        assertEquals(R.string.support_install_no_space, installFailureMessage(PackageInstaller.STATUS_FAILURE_STORAGE))
+        assertEquals(R.string.support_install_conflict, installFailureMessage(PackageInstaller.STATUS_FAILURE_CONFLICT))
+        assertEquals(R.string.support_install_conflict, installFailureMessage(PackageInstaller.STATUS_FAILURE_INCOMPATIBLE))
+        assertEquals(R.string.support_install_failed, installFailureMessage(PackageInstaller.STATUS_FAILURE_BLOCKED))
+        assertEquals(R.string.support_install_failed, installFailureMessage(PackageInstaller.STATUS_FAILURE))
     }
 }
 

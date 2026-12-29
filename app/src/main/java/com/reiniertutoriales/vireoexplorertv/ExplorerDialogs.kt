@@ -38,6 +38,7 @@ internal fun PropertiesDialog(
     var treeSummary by remember(entry.uri) { mutableStateOf<TreeSummary?>(null) }
     var sha256 by remember(entry.uri) { mutableStateOf<String?>(null) }
     var hashing by remember(entry.uri) { mutableStateOf(false) }
+    var hashFailed by remember(entry.uri) { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { closeFocus.requestFocus() }
     LaunchedEffect(entry.uri) {
@@ -120,6 +121,7 @@ internal fun PropertiesDialog(
                         color = vireoMutedContent()
                     )
                 }
+                if (hashFailed) Text(stringResource(R.string.properties_sha256_failed), color = colors.error)
                 sha256?.let { digest ->
                     Text(
                         stringResource(R.string.properties_sha256_value, digest),
@@ -137,10 +139,16 @@ internal fun PropertiesDialog(
                             enabled = !hashing,
                             onClick = {
                                 hashing = true
+                                hashFailed = false
                                 scope.launch {
-                                    try { sha256 = storage.computeSha256(entry) }
+                                    try {
+                                        val digest = storage.computeSha256(entry)
+                                        // This button goes away with the result, so focus moves first.
+                                        closeFocus.requestFocus()
+                                        sha256 = digest
+                                    }
                                     catch (e: CancellationException) { throw e }
-                                    catch (_: Exception) { sha256 = "Unavailable" }
+                                    catch (_: Exception) { hashFailed = true }
                                     finally { hashing = false }
                                 }
                             }
@@ -180,8 +188,8 @@ internal fun ZipBrowserDialog(
             summary = storage.inspectZip(entry)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            error = e.localizedMessage ?: "Invalid ZIP archive"
+        } catch (_: Exception) {
+            error = context.getString(R.string.zip_browser_failed)
         }
     }
 

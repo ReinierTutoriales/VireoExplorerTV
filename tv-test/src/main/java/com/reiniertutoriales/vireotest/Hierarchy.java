@@ -54,6 +54,8 @@ public final class Hierarchy extends Instrumentation {
         xml.attribute(null, "content-desc", clean(node.getContentDescription()));
         xml.attribute(null, "class", clean(node.getClassName()));
         xml.attribute(null, "focused", Boolean.toString(node.isFocused()));
+        // Compose reports a selectable TV Surface as either selected or checked, depending on its role.
+        xml.attribute(null, "selected", Boolean.toString(node.isSelected() || node.isChecked()));
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
         xml.attribute(null, "bounds", "[" + bounds.left + "," + bounds.top + "][" + bounds.right + "," + bounds.bottom + "]");

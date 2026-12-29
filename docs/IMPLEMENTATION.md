@@ -553,3 +553,18 @@ Checked the [DocumentsContract source](https://android.googlesource.com/platform
 Cleanup now preserves thread interruption, propagates VM errors and records installer cleanup failures as suppressed exceptions. Local Gradle 9.9.4 with JDK 21 passed :app:testDebugUnitTest (166 tests), :app:assembleDebug and :app:lintDebug (0 errors, 25 warnings and 1 hint). Python discovery passed 14 tests. Verified the debug APK signature using apksigner. No connected TV or emulator was available for runtime, D-pad, USB, provider, SMB or visual checks. Production signing and release validation remain separate.
 
 Follow-up on the same branch: a verified move deletes the source using the metadata read at the start of the transfer, so a file changed after it was cut no longer ends up duplicated. A guest session that smbj rejects for signing no longer discards the server name. Recursive SAF deletion checks the tree grant once instead of once per file. The test counts above predate this follow-up; its validation is the CI run of the pull request. Slow providers, SMB guest servers and deletion speed were not tested on a device.
+
+## 2026-12-29 · Options and update audit
+
+Every screen, dialog and Settings option was read against its consumers, and these faults were fixed:
+
+- Updates: `UpdateModel` owns the check, the download and the hand-off to `PackageInstaller`. Leaving the screen no longer cancels a download. The installation continues by itself after the install permission is granted, also when Android ends the process for that change. "Check for updates" always asks GitHub again. A download can be cancelled and shows a progress bar, a verified file is not downloaded twice, and failures say what to do (space, incompatible copy, connection).
+- Notices and errors are drawn above the lists. As the first list row they could be off screen, and in Settings they moved the rows and dropped the focus.
+- Back from the update screen opened in Settings returns to the row that opened it.
+- The image slideshow counts its interval from the moment the image is shown, so slow network images are not skipped, and it keeps the screen on.
+- A failure while deleting one saved SMB connection no longer ends the app.
+- Name conflicts, the conflict selector and the failures of ZIP contents, text preview, SHA-256 and storage analysis are localized. Focus moves to Back when the SHA-256 button disappears.
+
+Published releases 0.1.9 (12) and 0.1.10 (13) were downloaded: sizes and SHA-256 match the GitHub digests and both carry the same signing certificate, so one can update the other.
+
+New emulator checks: `settings options` (each option with the D-pad, focus, restart and effect on a real folder), `update check` (latest release) and `update install` (a build marked 0.0.1 finds, downloads and verifies the published release, opens the system installer, handles its cancellation and explains a refused signature). The refusal is expected there because CI signs with a debug key. A successful update with the production key was not run. Their results are those of the pull request run. Known limits: other internal technical errors remain in English, and no physical TV was available.

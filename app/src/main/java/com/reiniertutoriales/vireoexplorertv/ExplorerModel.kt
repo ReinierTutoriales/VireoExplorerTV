@@ -447,8 +447,11 @@ internal class ExplorerModel(application: Application, private val savedState: S
 
     private fun failureMessage(e: Exception, fallback: Int): String {
         val app = getApplication<Application>()
-        return if (e is IncompleteListingException) app.getString(R.string.explorer_listing_incomplete)
-        else e.localizedMessage ?: app.getString(fallback)
+        return when (e) {
+            is IncompleteListingException -> app.getString(R.string.explorer_listing_incomplete)
+            is NameConflictException -> app.getString(R.string.explorer_destination_exists, e.itemName)
+            else -> e.localizedMessage ?: app.getString(fallback)
+        }
     }
 
     suspend fun loadAvailableSpace(parent: Uri) {

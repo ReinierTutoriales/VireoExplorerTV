@@ -10,6 +10,7 @@ import android.os.Build
 import android.util.JsonReader
 import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +28,21 @@ private const val UPDATE_DIR = "updates"
 internal data class ReleaseAsset(val name: String, val url: String, val size: Long, val digest: String?)
 internal data class ReleaseApk(val name: String, val url: String, val size: Long, val sha256: String)
 internal data class LatestRelease(val tag: String, val apk: ReleaseApk?)
+
+internal fun newerRelease(installed: String, tag: String): Boolean {
+    fun parts(value: String): List<Int> {
+        val numbers = value.removePrefix("v").split('.')
+        require(numbers.size == 3)
+        return numbers.map { part ->
+            require(part.isNotEmpty() && part.all { it in '0'..'9' })
+            part.toInt()
+        }
+    }
+    val current = parts(installed)
+    val latest = parts(tag)
+    val index = current.indices.firstOrNull { current[it] != latest[it] } ?: return false
+    return latest[index] > current[index]
+}
 
 internal class GitHubRateLimitException : Exception()
 
@@ -112,6 +128,13 @@ internal suspend fun clearDownloadedUpdates(context: Context) = withContext(Disp
 internal suspend fun downloadUpdate(context: Context, apk: ReleaseApk, onProgress: (Int) -> Unit): File =
     withContext(Dispatchers.IO) {
         val folder = File(context.cacheDir, UPDATE_DIR)
+        // Closing the system dialog must not cost a second download of the same verified file.
+        val ready = File(folder, apk.name)
+        if (ready.length() == apk.size && sha256(ready) == apk.sha256) {
+            checkUpdateArchive(context, ready)
+            onProgress(100)
+            return@withContext ready
+        }
         folder.deleteRecursively()
         check(folder.mkdirs()) { "Could not create the update folder" }
         val target = File(folder, apk.name)
@@ -132,6 +155,8 @@ internal suspend fun downloadUpdate(context: Context, apk: ReleaseApk, onProgres
                         while (true) {
                             coroutineContext.ensureActive()
                             val count = input.read(buffer)
+                            // Cancelled during the read: stop before reporting progress again.
+                            coroutineContext.ensureActive()
                             if (count == -1) break
                             total += count
                             check(total <= apk.size) { "Unexpected update size" }
@@ -143,8 +168,7 @@ internal suspend fun downloadUpdate(context: Context, apk: ReleaseApk, onProgres
                     }
                 }
                 check(total == apk.size) { "Incomplete download" }
-                val actual = digest.digest().joinToString("") { "%02x".format(it) }
-                check(actual == apk.sha256) { "Update checksum mismatch" }
+                check(digest.digest().hex() == apk.sha256) { "Update checksum mismatch" }
             } finally {
                 connection.disconnect()
             }
@@ -155,6 +179,22 @@ internal suspend fun downloadUpdate(context: Context, apk: ReleaseApk, onProgres
             throw e
         }
     }
+
+private suspend fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+        val buffer = ByteArray(128 * 1024)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val count = input.read(buffer)
+            if (count == -1) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    return digest.digest().hex()
+}
+
+private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
 
 private fun checkUpdateArchive(context: Context, file: File) {
     val pm = context.packageManager
