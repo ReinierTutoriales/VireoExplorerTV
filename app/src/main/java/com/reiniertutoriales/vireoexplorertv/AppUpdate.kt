@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import java.net.URL
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
@@ -83,11 +84,20 @@ internal fun releaseApkFromChecksums(tag: String, checksums: String): ReleaseApk
 /**
  * Asks the GitHub API, which allows 60 anonymous queries an hour for each public address. TVs behind a shared
  * address can find it exhausted by others; the release page has no such quota and answers the same question.
+ * It is another host, so it also covers a network that cannot reach the API.
  */
 internal suspend fun fetchLatestRelease(): LatestRelease = try {
     fetchReleaseFromApi()
 } catch (_: GitHubRateLimitException) {
     fetchReleaseFromPage()
+} catch (e: IOException) {
+    currentCoroutineContext().ensureActive()
+    try {
+        fetchReleaseFromPage()
+    } catch (page: IOException) {
+        page.addSuppressed(e)
+        throw page
+    }
 }
 
 private suspend fun fetchReleaseFromPage(): LatestRelease = withContext(Dispatchers.IO) {

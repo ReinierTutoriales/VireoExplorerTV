@@ -558,7 +558,7 @@ Follow-up on the same branch: a verified move deletes the source using the metad
 
 Every screen, dialog and Settings option was read against its consumers, and these faults were fixed:
 
-- Updates: `UpdateModel` owns the check, the download and the hand-off to `PackageInstaller`. Leaving the screen no longer cancels a download. The installation continues by itself after the install permission is granted, also when Android ends the process for that change. "Check for updates" always asks GitHub again. A download can be cancelled and shows a progress bar, a verified file is not downloaded twice, and failures say what to do (space, incompatible copy, connection).
+- Updates: `UpdateModel` owns the check, the download and the hand-off to `PackageInstaller`. Leaving the screen no longer cancels a download. The installation continues by itself after the install permission is granted, also when Android 11 ends the app for that change and the user opens it again. "Check for updates" always asks GitHub again. A download can be cancelled and shows a progress bar, a verified file is not downloaded twice, and failures say what to do (space, incompatible copy, connection).
 - Notices and errors are drawn above the lists. As the first list row they could be off screen, and in Settings they moved the rows and dropped the focus.
 - Back from the update screen opened in Settings returns to the row that opened it.
 - The image slideshow counts its interval from the moment the image is shown, so slow network images are not skipped, and it keeps the screen on.

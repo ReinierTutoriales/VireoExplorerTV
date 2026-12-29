@@ -1,6 +1,7 @@
 package com.reiniertutoriales.vireoexplorertv
 
 import android.app.Application
+import android.content.Context
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.os.SystemClock
@@ -8,6 +9,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
@@ -19,6 +21,8 @@ import java.io.IOException
 
 private const val TAG = "VireoUpdate"
 private const val UPDATE_STALE_MS = 5 * 60 * 1000L
+private const val PERMISSION_REQUEST_MS = 10 * 60 * 1000L
+private const val KEY_REQUESTED_AT = "install_permission_requested_at"
 
 internal sealed interface UpdateState {
     data object Idle : UpdateState
@@ -55,6 +59,7 @@ internal class UpdateModel(application: Application) : AndroidViewModel(applicat
         private set
     var install by mutableStateOf<InstallState>(InstallState.Idle)
         private set
+    private val preferences = application.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private var checkedAtMs: Long? = null
     private var checkJob: Job? = null
     private var installJob: Job? = null
@@ -111,9 +116,34 @@ internal class UpdateModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun permissionRequested() { install = InstallState.NeedsPermission }
+    /**
+     * Android 11 ends the app when this permission changes, and removes its screen if it was still visible
+     * behind the settings panel. The request is therefore stored, so opening the app again continues it.
+     */
+    fun permissionRequested() {
+        install = InstallState.NeedsPermission
+        preferences.edit(commit = true) { putLong(KEY_REQUESTED_AT, System.currentTimeMillis()) }
+    }
 
-    fun permissionUnavailable() { install = InstallState.Failed(R.string.explorer_apk_settings_unavailable) }
+    fun permissionUnavailable() {
+        clearPermissionRequest()
+        install = InstallState.Failed(R.string.explorer_apk_settings_unavailable)
+    }
+
+    /** True when the user granted the permission a moment ago and the update still has to continue. */
+    fun hasGrantedRequest(): Boolean =
+        System.currentTimeMillis() - preferences.getLong(KEY_REQUESTED_AT, 0L) in 0..PERMISSION_REQUEST_MS && canInstall()
+
+    fun continueAfterPermission() {
+        val granted = hasGrantedRequest()
+        clearPermissionRequest()
+        if (!granted) return
+        if (update is UpdateState.Available) installLatest() else check(thenInstall = true)
+    }
+
+    private fun clearPermissionRequest() {
+        if (preferences.contains(KEY_REQUESTED_AT)) preferences.edit { remove(KEY_REQUESTED_AT) }
+    }
 
     fun installLatest() {
         val release = (update as? UpdateState.Available)?.release ?: return

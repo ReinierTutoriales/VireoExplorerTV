@@ -76,7 +76,9 @@ class MainActivity : ComponentActivity() {
         }
 
         val sortLabels = explorerSortLabels()
-        var page by rememberSaveable { mutableStateOf(ExplorerPage.HOME) }
+        var page by rememberSaveable {
+            mutableStateOf(if (updateModel.hasGrantedRequest()) ExplorerPage.SUPPORT else ExplorerPage.HOME)
+        }
         // Support opened from Settings goes back there, to the row that opened it.
         var supportFromSettings by rememberSaveable { mutableStateOf(false) }
         var returnToAbout by rememberSaveable { mutableStateOf(false) }

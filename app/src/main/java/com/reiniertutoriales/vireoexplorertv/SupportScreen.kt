@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -43,15 +42,8 @@ internal enum class SupportLink(val label: Int, val icon: Int, val qr: Int, val 
 internal fun SupportScreen(model: UpdateModel, initialFocus: FocusRequester) {
     val context = LocalContext.current
     var browserMissing by remember { mutableStateOf(false) }
-    // Android may end the app when the install permission changes, so the pending step must survive that.
-    var awaitingPermission by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(model) { model.onOpen() }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        if (!awaitingPermission) return@LifecycleEventEffect
-        awaitingPermission = false
-        if (!model.canInstall()) return@LifecycleEventEffect
-        if (model.update is UpdateState.Available) model.installLatest() else model.check(thenInstall = true)
-    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.continueAfterPermission() }
 
     fun installRelease() {
         if (model.canInstall()) {
@@ -60,12 +52,10 @@ internal fun SupportScreen(model: UpdateModel, initialFocus: FocusRequester) {
         }
         model.permissionRequested()
         try {
-            awaitingPermission = true
             context.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${context.packageName}".toUri())
             )
         } catch (_: RuntimeException) {
-            awaitingPermission = false
             model.permissionUnavailable()
         }
     }

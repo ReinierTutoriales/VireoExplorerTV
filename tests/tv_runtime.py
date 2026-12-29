@@ -99,6 +99,7 @@ class Tv:
         # Instrumentation runs in a separate package; no fixed idle wait or stale XML.
         last = ""
         dismissed_updater = False
+        dismissed_promotion = False
         for _ in range(5):
             last = self.adb("shell", "am", "instrument", "-w",
                             "com.reiniertutoriales.vireotest/.Hierarchy")
@@ -111,6 +112,12 @@ class Tv:
                         and self.adb("shell", "getprop", "ro.build.version.sdk").strip() == "24"):
                     print("API 24 emulator: dismissing ConfigUpdater crash dialog once", flush=True)
                     dismissed_updater = True
+                    self.key("BACK")
+                    time.sleep(0.25)
+                    continue
+                if not dismissed_promotion and {"Go to Shop", "Dismiss"} <= labels and len(labels) <= 4:
+                    print("Emulator launcher: dismissing its Shop promotion once", flush=True)
+                    dismissed_promotion = True
                     self.key("BACK")
                     time.sleep(0.25)
                     continue
@@ -385,6 +392,12 @@ def check_for_update(tv, expected):
     chain = subprocess.run(["openssl", "s_client", "-connect", "api.github.com:443", "-servername", "api.github.com"],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20, check=False).stdout
     print(chain[:chain.find("-----BEGIN")], flush=True)
+    # Tell a refused connection of the emulator's network apart from a fault in the app.
+    for host in ("api.github.com", "github.com"):
+        print(tv.adb("shell", f"ping -c 1 -W 3 {host} 2>&1; true"), flush=True)
+        resolved = subprocess.run(["getent", "ahostsv4", host], capture_output=True, text=True, timeout=10, check=False)
+        print(f"Host resolves {host}: {resolved.stdout.split()[:1]}", flush=True)
+    print(tv.adb("shell", "getprop | grep -E 'dns|proxy'; ip route; settings get global http_proxy; true"), flush=True)
     raise AssertionError("The update check failed three times")
 
 
@@ -421,6 +434,14 @@ def update_install(tv, fixture, output):
         tv.screenshot(output / "update-permission.png")
         tv.adb("shell", "appops", "set", PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow")
         tv.key("BACK")
+        time.sleep(3)
+        if not any(PACKAGE + "/" in line for line in
+                   tv.adb("shell", "dumpsys", "activity", "activities").splitlines()
+                   if "topResumedActivity=" in line or "mResumedActivity" in line):
+            # Android 11 ends an app whose install permission changes. Opening it again must continue by itself.
+            print("App ended by Android after the permission change; opening it again", flush=True)
+            print(tv.adb("shell", f"dumpsys activity exit-info {PACKAGE} | head -20"), flush=True)
+            tv.adb("shell", "am", "start", "-W", "-n", f"{PACKAGE}/.MainActivity")
 
     def dialog_button(names):
         return tv.find(lambda node: (node.get("text") or "").lower() in names,
