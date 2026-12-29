@@ -182,6 +182,8 @@ internal fun ZipBrowserDialog(
     var summary by remember(entry.uri) { mutableStateOf<ZipSummary?>(null) }
     var error by remember(entry.uri) { mutableStateOf<String?>(null) }
 
+    val failedMessage = stringResource(R.string.zip_browser_failed)
+
     LaunchedEffect(Unit) { closeFocus.requestFocus() }
     LaunchedEffect(entry.uri) {
         try {
@@ -189,7 +191,7 @@ internal fun ZipBrowserDialog(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            error = context.getString(R.string.zip_browser_failed)
+            error = failedMessage
         }
     }
 
