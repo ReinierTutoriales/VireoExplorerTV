@@ -435,9 +435,8 @@ def update_install(tv, fixture, output):
         tv.adb("shell", "appops", "set", PACKAGE, "REQUEST_INSTALL_PACKAGES", "allow")
         tv.key("BACK")
         time.sleep(3)
-        if not any(PACKAGE + "/" in line for line in
-                   tv.adb("shell", "dumpsys", "activity", "activities").splitlines()
-                   if "topResumedActivity=" in line or "mResumedActivity" in line):
+        # The system installer can already cover the app here, so ask for the process, not for the visible screen.
+        if not tv.adb("shell", f"pidof {PACKAGE}; true").strip():
             # Android 11 ends an app whose install permission changes. Opening it again must continue by itself.
             print("App ended by Android after the permission change; opening it again", flush=True)
             print(tv.adb("shell", f"dumpsys activity exit-info {PACKAGE} | head -20"), flush=True)
