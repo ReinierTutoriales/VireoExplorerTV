@@ -78,8 +78,22 @@ internal data class TreeSummary(
     val files: Int,
     val folders: Int,
     val totalBytes: Long,
-    val limited: Boolean
-)
+    val limited: Boolean,
+    val unknownSize: Boolean = false,
+    val reviewed: Map<Uri, List<Entry>> = emptyMap()
+) {
+    val transferBytes get() = if (limited || unknownSize) -1L else totalBytes
+}
+
+internal fun <T> matchesReview(expected: List<T>, current: List<T>): Boolean =
+    expected.size == current.size && expected.toSet().let { it.size == expected.size && it == current.toSet() }
+
+private fun Cursor.requireCompleteListing() {
+    val status = extras
+    check(!status.getBoolean(D.EXTRA_LOADING) && status.getString(D.EXTRA_ERROR) == null) {
+        "Folder listing incomplete. Try again."
+    }
+}
 
 internal data class ZipEntryItem(
     val path: String,
@@ -259,6 +273,7 @@ class Storage(private val resolver: ContentResolver) {
         )
         val cursor = resolver.query(uri, columns, null, null, null) ?: error("Storage unavailable")
         cursor.use { c ->
+            c.requireCompleteListing()
             val modifiedColumn = c.getColumnIndex(D.Document.COLUMN_LAST_MODIFIED)
             buildList {
                 while (size < limit && c.moveToNext()) {
@@ -287,13 +302,16 @@ class Storage(private val resolver: ContentResolver) {
         val uri = D.buildChildDocumentsUriUsingTree(parent, D.getDocumentId(parent))
         val projection = arrayOf(D.Document.COLUMN_DISPLAY_NAME)
         val cursor = resolver.query(uri, projection, null, null, null) ?: error("Storage unavailable")
-        return cursor.use { read(it, it.getColumnIndexOrThrow(D.Document.COLUMN_DISPLAY_NAME)) }
+        return cursor.use {
+            it.requireCompleteListing()
+            read(it, it.getColumnIndexOrThrow(D.Document.COLUMN_DISPLAY_NAME))
+        }
     }
 
     internal suspend fun childNames(parent: Uri): List<String> = withContext(Dispatchers.IO) {
         if (isFileUri(parent)) {
             requireGrant(parent)
-            return@withContext toFile(parent).list()?.toList().orEmpty()
+            return@withContext toFile(parent).list()?.toList() ?: error("Cannot read folder")
         }
         queryChildNames(parent) { rows, displayName ->
             buildList {
@@ -512,7 +530,7 @@ class Storage(private val resolver: ContentResolver) {
         )
     }
 
-    internal suspend fun inspectTree(entry: Entry): TreeSummary = withContext(Dispatchers.IO) {
+    internal suspend fun inspectTree(entry: Entry, reviewDelete: Boolean = false): TreeSummary = withContext(Dispatchers.IO) {
         require(entry.directory)
         requireGrant(entry.uri)
         val queue = ArrayDeque<Pair<Uri, Int>>()
@@ -520,24 +538,35 @@ class Storage(private val resolver: ContentResolver) {
         queue.add(entry.uri to 0)
         var filesCount = 0
         var foldersCount = 0
+        var unknownSize = false
+        val reviewed = mutableMapOf<Uri, List<Entry>>()
         var totalBytes = 0L
         var limited = false
         while (queue.isNotEmpty()) {
             coroutineContext.ensureActive()
             val (folder, depth) = queue.removeFirst()
-            if (!seen.add(documentIdentity(folder))) continue
+            if (reviewDelete && isFileUri(folder) && isSymbolicLinkFile(toFile(folder))) continue
+            if (!seen.add(documentIdentity(folder))) {
+                limited = true
+                continue
+            }
             if (seen.size > 2000 || filesCount + foldersCount >= 20000) {
                 limited = true
                 break
             }
             val children = try {
-                listChildren(folder, sorted = false, includeWriteFlags = false)
+                listChildren(folder, sorted = false, includeWriteFlags = false, limit = 20001 - filesCount - foldersCount)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 limited = true
                 continue
             }
+            if (children.size > 20000 - filesCount - foldersCount) {
+                limited = true
+                break
+            }
+            if (reviewDelete) reviewed[folder] = children
             for (child in children) {
                 coroutineContext.ensureActive()
                 if (child.directory) {
@@ -545,11 +574,11 @@ class Storage(private val resolver: ContentResolver) {
                     if (depth < 32) queue.add(child.uri to depth + 1) else limited = true
                 } else {
                     filesCount++
-                    if (child.size > 0L) totalBytes += child.size
+                    if (child.size < 0L) unknownSize = true else totalBytes = Math.addExact(totalBytes, child.size)
                 }
             }
         }
-        TreeSummary(filesCount, foldersCount, totalBytes, limited)
+        TreeSummary(filesCount, foldersCount, totalBytes, limited, unknownSize, reviewed)
     }
 
     internal suspend fun computeSha256(entry: Entry): String = withContext(Dispatchers.IO) {
@@ -955,8 +984,12 @@ class Storage(private val resolver: ContentResolver) {
                         revalidate(item)
                         destinations[item.uri] = create(destination, item.name)
                     } else {
-                        transfer(item, destination, false, checkDestination = false) { progress(Math.addExact(total, it)) }
-                        if (item.size >= 0) total = Math.addExact(total, item.size)
+                        var written = 0L
+                        transfer(item, destination, false, checkDestination = false) {
+                            written = it
+                            progress(Math.addExact(total, written))
+                        }
+                        total = Math.addExact(total, written)
                     }
                 }
             }
@@ -1108,34 +1141,49 @@ class Storage(private val resolver: ContentResolver) {
         checkNotNull(D.renameDocument(resolver, entry.uri, name))
     }
 
-    suspend fun delete(entry: Entry, recursive: Boolean = false) = withContext(Dispatchers.IO) {
+    internal suspend fun delete(entry: Entry, recursive: Boolean = false, review: TreeSummary? = null): Unit = withContext(Dispatchers.IO) {
         requireGrant(entry.uri, true)
         val current = revalidate(entry)
         check(current.flags and D.Document.FLAG_SUPPORTS_DELETE != 0)
+        check(current.modified == entry.modified) { "Item changed since review" }
         if (current.directory && !recursive) {
             check(children(current.uri).isEmpty()) { "Only empty folders can be deleted" }
         }
         coroutineContext.ensureActive()
-        if (current.directory && recursive && isFileUri(entry.uri)) {
-            val rootFile = toFile(entry.uri)
-            deleteFileTreeBounded(rootFile, depth = 0) { this@withContext.ensureActive() }
-            return@withContext
-        }
         if (current.directory && recursive) {
-            deleteSafTreeBounded(current.uri, depth = 0)
+            val snapshot = checkNotNull(review)
+            check(!snapshot.limited)
+            if (isFileUri(entry.uri)) {
+                deleteFileTreeBounded(toFile(entry.uri), depth = 0, verify = { folder, children ->
+                    val expected = snapshot.reviewed.getValue(Uri.fromFile(folder))
+                    val actual = children.map {
+                        this@withContext.ensureActive()
+                        entryFromFile(it, parentWritable = false, includeWriteFlags = false)
+                    }
+                    check(matchesReview(expected, actual)) { "Folder changed since review" }
+                }) { this@withContext.ensureActive() }
+            } else {
+                deleteSafTreeBounded(current.uri, snapshot.reviewed, depth = 0)
+            }
             return@withContext
         }
         check(deleteDocumentRaw(entry.uri))
     }
 
-    private suspend fun deleteSafTreeBounded(folderUri: Uri, depth: Int) {
+    private suspend fun deleteSafTreeBounded(folderUri: Uri, reviewed: Map<Uri, List<Entry>>, depth: Int) {
         check(depth <= 32) { "Folder depth limit exceeded" }
         coroutineContext.ensureActive()
-        for (child in listChildren(folderUri, sorted = false)) {
+        val expected = reviewed.getValue(folderUri)
+        val current = listChildren(folderUri, sorted = false, limit = expected.size + 1)
+        check(matchesReview(expected, current)) { "Folder changed since review" }
+        for (child in expected) {
             coroutineContext.ensureActive()
-            if (child.directory) deleteSafTreeBounded(child.uri, depth + 1)
-            else check(deleteDocumentRaw(child.uri)) { "Could not delete ${child.name}" }
+            if (child.directory) deleteSafTreeBounded(child.uri, reviewed, depth + 1)
+            else delete(child)
         }
+        // Providers may recursively remove a non-empty directory in a single call.
+        check(listChildren(folderUri, sorted = false, limit = 1).isEmpty()) { "Folder changed since review" }
+        coroutineContext.ensureActive()
         check(deleteDocumentRaw(folderUri)) { "Could not delete folder" }
     }
 }
@@ -1176,14 +1224,20 @@ internal fun isSymbolicLinkFile(target: File): Boolean {
     return fileInCanonicalParent.canonicalFile != fileInCanonicalParent.absoluteFile
 }
 
-internal fun deleteFileTreeBounded(target: File, depth: Int, checkCancellation: () -> Unit = {}) {
+internal fun deleteFileTreeBounded(
+    target: File,
+    depth: Int,
+    verify: (File, Array<File>) -> Unit,
+    checkCancellation: () -> Unit = {}
+) {
     check(depth <= 32) { "Folder depth limit exceeded" }
     checkCancellation()
     val isSymlink = isSymbolicLinkFile(target)
     if (target.isDirectory && !isSymlink) {
         val children = target.listFiles() ?: error("Cannot read folder ${target.name}")
+        verify(target, children)
         for (child in children) {
-            deleteFileTreeBounded(child, depth + 1, checkCancellation)
+            deleteFileTreeBounded(child, depth + 1, verify, checkCancellation)
         }
     }
     check(target.delete()) { "Could not delete ${target.name}" }

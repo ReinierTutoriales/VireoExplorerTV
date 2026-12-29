@@ -107,7 +107,7 @@ internal fun TvTextField(
 internal fun TvConfirmDialog(
     title: String,
     message: String,
-    confirmLabel: String,
+    confirmLabel: String?,
     cancelLabel: String = stringResource(R.string.explorer_cancel),
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
@@ -138,7 +138,9 @@ internal fun TvConfirmDialog(
                         modifier = Modifier.focusRequester(cancelFocus),
                         onClick = onDismiss
                     ) { Text(cancelLabel) }
-                    Button(onClick = { onDismiss(); onConfirm() }) { Text(confirmLabel) }
+                    if (confirmLabel != null) {
+                        Button(onClick = { onDismiss(); onConfirm() }) { Text(confirmLabel) }
+                    }
                 }
             }
         }

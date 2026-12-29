@@ -662,33 +662,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        var inspectDeleteJob by remember { mutableStateOf<Job?>(null) }
-        fun requestDeleteEntry(target: Entry) {
-            if (!target.directory) {
-                dialogs.delete = target to null
-            } else {
-                if (inspectDeleteJob?.isActive == true) return
-                val requestParent = parent
-                inspectDeleteJob = settingsScope.launch {
-                    try {
-                        // A failed measurement still offers the delete; cancellation must not.
-                        val tree = try {
-                            storage.inspectTree(target)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
-                        }
-                        if (model.path.lastOrNull()?.first == requestParent) {
-                            dialogs.delete = target to tree
-                        }
-                    } finally {
-                        inspectDeleteJob = null
-                    }
-                }
-            }
-        }
-
         dialogs.properties?.let { propEntry ->
             PropertiesDialog(
                 entry = propEntry,
@@ -1017,7 +990,7 @@ class MainActivity : ComponentActivity() {
             returnEntries = returnEntries,
             updateSettings = ::updateSettings,
             openEntry = { openEntry(it) },
-            onRequestDelete = ::requestDeleteEntry,
+            onRequestDelete = { dialogs.delete = listOf(it) },
             onCancelExternalOpen = { externalOpenJob?.cancel() },
             onCategory = { category = it },
             onClearHomeSearch = { homeSearch = "" },

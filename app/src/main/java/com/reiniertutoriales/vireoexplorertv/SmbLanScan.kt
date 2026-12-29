@@ -144,7 +144,11 @@ private fun smbHandshakeName(address: InetAddress): String? {
     val config = SmbConfig.builder().withTimeout(HANDSHAKE_TIMEOUT_S, TimeUnit.SECONDS).build()
     return SMBClient(config).use { client ->
         client.connect(address.hostAddress).use { connection ->
-            runCatching { connection.authenticate(AuthenticationContext.anonymous()).close() }
+            try {
+                connection.authenticate(AuthenticationContext.anonymous()).close()
+            } catch (_: com.hierynomus.mssmb2.SMBApiException) {
+                // A refused anonymous session can still supply the server name.
+            }
             connection.connectionContext.netBiosName?.trim()?.takeIf { it.isNotEmpty() }
         }
     }

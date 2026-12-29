@@ -108,6 +108,32 @@ internal fun filterAndSortEntries(
 /** Sort orders offered by the explorer, persisted by index. */
 internal const val EXPLORER_SORT_COUNT = 6
 
+internal fun transferTotal(sizes: List<Long>): Long {
+    var total = 0L
+    for (size in sizes) {
+        if (size < 0 || size > Long.MAX_VALUE - total) return -1L
+        total += size
+    }
+    return total
+}
+
+/** Only completed items contribute to the next item's starting byte count. */
+internal class TransferTotals(sizes: List<Long>) {
+    var total = transferTotal(sizes)
+        private set
+    var completed = 0L
+        private set
+
+    fun finish(planned: Long, written: Long?) {
+        if (written == null) {
+            if (total >= 0) total -= planned
+        } else {
+            completed = Math.addExact(completed, written)
+            if (written != planned) total = -1L
+        }
+    }
+}
+
 /** Progress of the running long operation. Unknown totals are negative. */
 internal data class TransferProgress(
     val bytes: Long = 0L,
@@ -116,7 +142,7 @@ internal data class TransferProgress(
     val itemCount: Int = 0
 ) {
     val percent: Int?
-        get() = if (totalBytes > 0) ((bytes.coerceIn(0L, totalBytes) * 100L) / totalBytes).toInt() else null
+        get() = if (totalBytes > 0) (bytes.coerceIn(0L, totalBytes) * 100.0 / totalBytes).toInt() else null
 }
 
 /** The key that should take focus once [removed] disappear: the next survivor, else the previous one. */
@@ -432,7 +458,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
      * Deletes [items] one by one so a failure does not stop the rest. The job is cancellable between items and
      * reports how many were processed.
      */
-    fun delete(items: List<Entry>, recursive: (Entry) -> Boolean, focusAfter: Uri?) {
+    fun delete(items: List<Entry>, reviews: Map<Uri, TreeSummary>, focusAfter: Uri?) {
         if (mutating || items.isEmpty()) return
         val app = getApplication<Application>()
         mutating = true
@@ -445,7 +471,9 @@ internal class ExplorerModel(application: Application, private val savedState: S
                 items.forEachIndexed { index, item ->
                     mutableProgress.value = TransferProgress(item = index + 1, itemCount = items.size)
                     try {
-                        storage.delete(item, recursive = recursive(item))
+                        val review = if (item.directory) reviews.getValue(item.uri) else null
+                        val recursive = review != null && review.files + review.folders > 0
+                        storage.delete(item, recursive, review)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -492,7 +520,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                         !entry.directory -> entry.size
                         move -> 0L
                         else -> try {
-                            storage.inspectTree(entry).totalBytes
+                            storage.inspectTree(entry).transferBytes
                         } catch (e: CancellationException) {
                             throw e
                         } catch (_: Exception) {
@@ -500,26 +528,30 @@ internal class ExplorerModel(application: Application, private val savedState: S
                         }
                     }
                 }
-                val totalBytes = if (sizes.any { it < 0 }) -1L else sizes.sum()
-                var doneBytes = 0L
+                val totals = TransferTotals(sizes)
                 var skipped = 0
                 val occupied = storage.childNames(destination).mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
                 for ((index, entry) in items.withIndex()) {
                     nextIndex = index
-                    val base = doneBytes
-                    mutableProgress.value = TransferProgress(base, totalBytes, index + 1, items.size)
+                    val base = totals.completed
+                    mutableProgress.value = TransferProgress(base, totals.total, index + 1, items.size)
+                    var completed = false
+                    var written = 0L
                     val report: (Long) -> Unit = { bytes ->
-                        mutableProgress.value = TransferProgress(base + bytes, totalBytes, index + 1, items.size)
+                        written = bytes
+                        mutableProgress.value = TransferProgress(Math.addExact(base, bytes), totals.total, index + 1, items.size)
                     }
                     try {
                         val name = resolveConflictInSet(entry.name, entry.directory, occupied, policy)
-                        if (name == null) skipped++
-                        else {
+                        if (name == null) {
+                            skipped++
+                        } else {
                             if (entry.directory && move) {
                                 check(name == entry.name) { app.getString(R.string.explorer_move_folder_conflict) }
                                 storage.moveDirectory(entry, checkNotNull(sourceParent), destination)
                             } else if (entry.directory) storage.copyDirectory(entry, destination, name, report)
                             else storage.transfer(entry, destination, move, name, sourceParent = sourceParent.takeIf { move }, progress = report)
+                            completed = true
                             occupied.add(name.lowercase(Locale.ROOT))
                         }
                     } catch (e: CancellationException) {
@@ -527,7 +559,8 @@ internal class ExplorerModel(application: Application, private val savedState: S
                     } catch (e: Exception) {
                         failed += entry to (e.localizedMessage ?: app.getString(R.string.explorer_transfer_failed))
                     }
-                    doneBytes += sizes[index].coerceAtLeast(0L)
+                    totals.finish(sizes[index], written.takeIf { completed })
+                    mutableProgress.value = TransferProgress(totals.completed, totals.total, index + 1, items.size)
                     nextIndex = index + 1
                     clipboard = (failed.map { it.first } + items.drop(index + 1)).takeIf { it.isNotEmpty() }?.let { it to move }
                 }

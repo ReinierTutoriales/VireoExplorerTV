@@ -217,7 +217,11 @@ internal suspend fun installUpdate(context: Context, file: File) = withContext(D
             session.commit(pending.intentSender)
         }
     } catch (e: Throwable) {
-        runCatching { installer.abandonSession(sessionId) }
+        try {
+            installer.abandonSession(sessionId)
+        } catch (cleanup: Exception) {
+            e.addSuppressed(cleanup)
+        }
         throw e
     }
 }

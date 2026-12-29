@@ -476,7 +476,7 @@ internal fun FolderScreen(
                             selected = false,
                             enabled = !model.mutating && batch.isNotEmpty() &&
                                 batch.all { it.flags and DocumentsContract.Document.FLAG_SUPPORTS_DELETE != 0 },
-                            onClick = { dialogs.batchDelete = batch },
+                            onClick = { dialogs.delete = batch },
                             leadingIcon = { ExplorerIcon(R.drawable.symbol_delete) }
                         ) { Text(stringResource(R.string.explorer_action_delete)) }
                     }

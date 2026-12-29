@@ -73,7 +73,12 @@ class UsbDiskTest {
         assertEquals("VIDEO.MP4", file.name)
         assertArrayEquals(ByteArray(512) + 17.toByte(), reader.open(file).readBytes())
         b.putInt(512 + 12, 120)
-        assertThrows(IllegalArgumentException::class.java) { UsbFatReader(img, part).open(file).readBytes() }
+        assertThrows(IllegalArgumentException::class.java) {
+            UsbFatReader(img, part).open(file).use { stream ->
+                val bytes = stream.readBytes()
+                fail("Invalid FAT chain returned ${bytes.size} bytes")
+            }
+        }
     }
 
     @Test fun exfatNeverExposesUninitializedBytes() {
