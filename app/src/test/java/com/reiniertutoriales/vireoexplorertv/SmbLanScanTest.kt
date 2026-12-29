@@ -1,5 +1,6 @@
 package com.reiniertutoriales.vireoexplorertv
 
+import com.hierynomus.smbj.session.SMB2GuestSigningRequiredException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -10,6 +11,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
@@ -130,5 +132,10 @@ class SmbLanScanTest {
         )
         assertEquals(listOf("MyNAS", "DESKTOP-1", "192.168.1.20"), merged.map { it.name })
         assertEquals(listOf(null, "192.168.1.9", "192.168.1.20"), merged.map { it.address })
+    }
+
+    @Test fun guestSessionRejectedForSigningStillAllowsReadingTheServerName() {
+        ignoreRefusedLogon { throw SMB2GuestSigningRequiredException() }
+        assertThrows(IllegalStateException::class.java) { ignoreRefusedLogon { throw IllegalStateException() } }
     }
 }

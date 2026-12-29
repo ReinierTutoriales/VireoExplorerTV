@@ -427,6 +427,9 @@
     <string name="explorer_saved_folder_unavailable">Saved folder unavailable</string>
     <string name="explorer_folder_access_revoked">Folder access revoked</string>
     <string name="explorer_read_folder_failed">Cannot read folder</string>
+    <string name="explorer_loading_more">Loading more items…</string>
+    <string name="explorer_listing_incomplete">The provider has not finished listing this folder. Try again in a moment.</string>
+    <string name="explorer_delete_review_incomplete">Nothing was deleted. The contents of %1$s could not be fully checked.</string>
     <string name="explorer_operation_failed">Operation failed</string>
     <string name="explorer_archive_cancelled">Archive operation cancelled; partial output may remain</string>
     <string name="explorer_archive_failed">Archive operation failed</string>

@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -107,6 +108,8 @@ internal fun filterAndSortEntries(
 
 /** Sort orders offered by the explorer, persisted by index. */
 internal const val EXPLORER_SORT_COUNT = 6
+
+private val LISTING_RECHECK_MS = longArrayOf(1_000L, 2_000L, 4_000L)
 
 internal fun transferTotal(sizes: List<Long>): Long {
     var total = 0L
@@ -224,6 +227,9 @@ internal class ExplorerModel(application: Application, private val savedState: S
     var entries by mutableStateOf<List<Entry>>(emptyList())
     var error by mutableStateOf<String?>(null)
     var busy by mutableStateOf(false)
+    /** The open folder is listed with the rows its provider has loaded so far. */
+    var loadingMore by mutableStateOf(false)
+        private set
     var revision by mutableIntStateOf(0)
     // External changes in the open folder reload its listing only; [revision] also invalidates
     // thumbnails, capacity and search, which an unrelated writer must not churn.
@@ -257,6 +263,8 @@ internal class ExplorerModel(application: Application, private val savedState: S
     private var loadedFolderChanges = -1
     private var loadGeneration = 0L
     private var loadJob: Job? = null
+    /** The last message in [error] that came from listing a folder; a later successful listing clears it. */
+    private var listingError: String? = null
 
     private var visibleParent by mutableStateOf<Uri?>(null)
     var visibleEntries by mutableStateOf<List<Entry>>(emptyList())
@@ -365,6 +373,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
         loadedFolderChanges = folderChanges
         if (changed) {
             freeBytes = null
+            loadingMore = false
             search = ""
             multi = false
             marked = emptySet()
@@ -382,14 +391,20 @@ internal class ExplorerModel(application: Application, private val savedState: S
         if (parent == null) return
         loadJob = viewModelScope.launch {
             try {
-                val result = storage.children(parent)
+                var listing = storage.browse(parent)
                 if (generation != loadGeneration) return@launch
-                entries = result
-                focusRequest?.let { wanted -> if (result.none { it.uri == wanted }) focusRequest = null }
-                if (marked.isNotEmpty()) {
-                    marked = result.mapNotNullTo(mutableSetOf()) { if (it.uri in marked) it.uri else null }
+                show(listing)
+                // The provider normally announces the rest through the folder observer, which starts a new load.
+                // These few checks cover an announcement sent before that observer was registered.
+                for (wait in LISTING_RECHECK_MS) {
+                    if (!listing.loading) break
+                    busy = false
+                    delay(wait)
+                    if (mutating) break
+                    listing = storage.browse(parent)
+                    if (generation != loadGeneration) return@launch
+                    show(listing)
                 }
-                selected = selected?.let { saved -> result.firstOrNull { it.uri == saved.uri } }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (generation == loadGeneration) {
@@ -405,11 +420,35 @@ internal class ExplorerModel(application: Application, private val savedState: S
                     multi = false
                     selected = null
                     freeBytes = null
-                    error = e.localizedMessage ?: getApplication<Application>().getString(R.string.explorer_read_folder_failed)
+                    loadingMore = false
+                    listingError = failureMessage(e, R.string.explorer_read_folder_failed)
+                    error = listingError
                 }
             }
             finally { if (generation == loadGeneration) busy = false }
         }
+    }
+
+    private fun show(listing: FolderListing) {
+        val result = listing.entries
+        entries = result
+        loadingMore = listing.loading
+        if (listingError != null && error == listingError) error = null
+        listingError = listing.error
+        listing.error?.let { error = it }
+        // Items missing from a partial listing may still arrive.
+        if (listing.loading) return
+        focusRequest?.let { wanted -> if (result.none { it.uri == wanted }) focusRequest = null }
+        if (marked.isNotEmpty()) {
+            marked = result.mapNotNullTo(mutableSetOf()) { if (it.uri in marked) it.uri else null }
+        }
+        selected = selected?.let { saved -> result.firstOrNull { it.uri == saved.uri } }
+    }
+
+    private fun failureMessage(e: Exception, fallback: Int): String {
+        val app = getApplication<Application>()
+        return if (e is IncompleteListingException) app.getString(R.string.explorer_listing_incomplete)
+        else e.localizedMessage ?: app.getString(fallback)
     }
 
     suspend fun loadAvailableSpace(parent: Uri) {
@@ -431,7 +470,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
         viewModelScope.launch {
             try { action(); selected = null; revision++ }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.localizedMessage ?: getApplication<Application>().getString(R.string.explorer_operation_failed) }
+            catch (e: Exception) { error = failureMessage(e, R.string.explorer_operation_failed) }
             finally { mutating = false }
         }
     }
@@ -448,7 +487,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                 error = getApplication<Application>().getString(R.string.explorer_archive_cancelled)
                 throw e
             }
-            catch (e: Exception) { error = e.localizedMessage ?: getApplication<Application>().getString(R.string.explorer_archive_failed) }
+            catch (e: Exception) { error = failureMessage(e, R.string.explorer_archive_failed) }
             finally { keepAlive.stop(); mutating = false; transferJob = null; revision++ }
         }
         transferJob?.start()
@@ -557,7 +596,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        failed += entry to (e.localizedMessage ?: app.getString(R.string.explorer_transfer_failed))
+                        failed += entry to failureMessage(e, R.string.explorer_transfer_failed)
                     }
                     totals.finish(sizes[index], written.takeIf { completed })
                     mutableProgress.value = TransferProgress(totals.completed, totals.total, index + 1, items.size)
@@ -579,7 +618,7 @@ internal class ExplorerModel(application: Application, private val savedState: S
                 clipboard = (failed.map { it.first } + items.drop(nextIndex)).takeIf { it.isNotEmpty() }?.let { it to move }
                 throw e
             } catch (e: Exception) {
-                error = e.localizedMessage ?: app.getString(R.string.explorer_transfer_failed)
+                error = failureMessage(e, R.string.explorer_transfer_failed)
             } finally {
                 keepAlive.stop()
                 mutating = false

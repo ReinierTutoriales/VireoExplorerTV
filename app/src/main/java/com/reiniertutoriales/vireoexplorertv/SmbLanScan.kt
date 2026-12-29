@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
+import com.hierynomus.smbj.common.SMBRuntimeException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.coroutineScope
@@ -137,6 +138,18 @@ private fun reverseDnsName(address: InetAddress): String? {
 }
 
 /**
+ * A refused logon can still supply the server name. smbj reports refusals by the server, and guest sessions it
+ * rejects itself because the server requires signing, as different subclasses of SMBRuntimeException.
+ */
+internal inline fun ignoreRefusedLogon(logon: () -> Unit) {
+    try {
+        logon()
+    } catch (_: SMBRuntimeException) {
+        // The caller reads the name from the connection.
+    }
+}
+
+/**
  * The computer name an SMB server gives in its NTLM challenge. Windows stopped answering NetBIOS by default in
  * many setups, so this is often its only name. The anonymous logon sends no user data and may be refused.
  */
@@ -144,10 +157,9 @@ private fun smbHandshakeName(address: InetAddress): String? {
     val config = SmbConfig.builder().withTimeout(HANDSHAKE_TIMEOUT_S, TimeUnit.SECONDS).build()
     return SMBClient(config).use { client ->
         client.connect(address.hostAddress).use { connection ->
-            try {
-                connection.authenticate(AuthenticationContext.anonymous()).close()
-            } catch (_: com.hierynomus.mssmb2.SMBApiException) {
-                // A refused anonymous session can still supply the server name.
+            ignoreRefusedLogon {
+                val session = connection.authenticate(AuthenticationContext.anonymous())
+                releaseQuietly { session.close() }
             }
             connection.connectionContext.netBiosName?.trim()?.takeIf { it.isNotEmpty() }
         }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.StatFs
 import android.system.Os
 import android.system.OsConstants
@@ -80,19 +81,39 @@ internal data class TreeSummary(
     val totalBytes: Long,
     val limited: Boolean,
     val unknownSize: Boolean = false,
-    val reviewed: Map<Uri, List<Entry>> = emptyMap()
+    val reviewed: Map<Uri, FolderReview> = emptyMap()
 ) {
     val transferBytes get() = if (limited || unknownSize) -1L else totalBytes
 }
 
-internal fun <T> matchesReview(expected: List<T>, current: List<T>): Boolean =
-    expected.size == current.size && expected.toSet().let { it.size == expected.size && it == current.toSet() }
+/** Contents of one folder at review time. A digest keeps the memory cost per folder, not per file. */
+internal data class FolderReview(val count: Int, val digest: String)
+
+/** Order does not matter, because providers may list the same folder in a different order. */
+internal fun folderReview(rows: List<String>): FolderReview {
+    val sorted = rows.sorted()
+    val digest = MessageDigest.getInstance("SHA-256")
+    for ((index, row) in sorted.withIndex()) {
+        check(index == 0 || sorted[index - 1] != row) { "Folder lists the same item twice" }
+        val bytes = row.toByteArray()
+        digest.update("${bytes.size}:".toByteArray())
+        digest.update(bytes)
+    }
+    return FolderReview(rows.size, bytesToHex(digest.digest()))
+}
+
+private fun reviewEntries(entries: List<Entry>): FolderReview =
+    folderReview(entries.map { "${it.uri}\u0000${it.name}\u0000${it.mime}\u0000${it.size}\u0000${it.flags}\u0000${it.modified}" })
+
+/** A provider is still loading a folder, or failed to read all of it. */
+internal class IncompleteListingException : IllegalStateException("Folder listing incomplete. Try again.")
+
+/** What a folder shows while browsing. [loading] and [error] come from the document provider. */
+internal class FolderListing(val entries: List<Entry>, val loading: Boolean = false, val error: String? = null)
 
 private fun Cursor.requireCompleteListing() {
     val status = extras
-    check(!status.getBoolean(D.EXTRA_LOADING) && status.getString(D.EXTRA_ERROR) == null) {
-        "Folder listing incomplete. Try again."
-    }
+    if (status.getBoolean(D.EXTRA_LOADING) || status.getString(D.EXTRA_ERROR) != null) throw IncompleteListingException()
 }
 
 internal data class ZipEntryItem(
@@ -230,12 +251,24 @@ class Storage(private val resolver: ContentResolver) {
 
     suspend fun children(parent: Uri): List<Entry> = listChildren(parent, sorted = true)
 
+    /** Lists a folder for display. Unlike [children], it accepts the rows a provider has loaded so far. */
+    internal suspend fun browse(parent: Uri): FolderListing {
+        var loading = false
+        var error: String? = null
+        val entries = listChildren(parent, sorted = true, onStatus = { status ->
+            loading = status.getBoolean(D.EXTRA_LOADING)
+            error = status.getString(D.EXTRA_ERROR)
+        })
+        return FolderListing(entries, loading, error)
+    }
+
     private suspend fun listChildren(
         parent: Uri,
         sorted: Boolean,
         includeWriteFlags: Boolean = true,
         reviewCleanup: Boolean = false,
-        limit: Int = Int.MAX_VALUE
+        limit: Int = Int.MAX_VALUE,
+        onStatus: ((Bundle) -> Unit)? = null
     ): List<Entry> = withContext(Dispatchers.IO) {
         requireGrant(parent)
         if (isFileUri(parent)) {
@@ -273,7 +306,7 @@ class Storage(private val resolver: ContentResolver) {
         )
         val cursor = resolver.query(uri, columns, null, null, null) ?: error("Storage unavailable")
         cursor.use { c ->
-            c.requireCompleteListing()
+            if (onStatus != null) onStatus(c.extras) else c.requireCompleteListing()
             val modifiedColumn = c.getColumnIndex(D.Document.COLUMN_LAST_MODIFIED)
             buildList {
                 while (size < limit && c.moveToNext()) {
@@ -539,10 +572,10 @@ class Storage(private val resolver: ContentResolver) {
         var filesCount = 0
         var foldersCount = 0
         var unknownSize = false
-        val reviewed = mutableMapOf<Uri, List<Entry>>()
+        val reviewed = mutableMapOf<Uri, FolderReview>()
         var totalBytes = 0L
         var limited = false
-        while (queue.isNotEmpty()) {
+        while (queue.isNotEmpty() && !(reviewDelete && limited)) {
             coroutineContext.ensureActive()
             val (folder, depth) = queue.removeFirst()
             if (reviewDelete && isFileUri(folder) && isSymbolicLinkFile(toFile(folder))) continue
@@ -550,23 +583,26 @@ class Storage(private val resolver: ContentResolver) {
                 limited = true
                 continue
             }
-            if (seen.size > 2000 || filesCount + foldersCount >= 20000) {
+            // A delete review covers the whole tree: it stores one digest per folder and can be cancelled.
+            if (!reviewDelete && (seen.size > 2000 || filesCount + foldersCount >= 20000)) {
                 limited = true
                 break
             }
             val children = try {
-                listChildren(folder, sorted = false, includeWriteFlags = false, limit = 20001 - filesCount - foldersCount)
+                val limit = if (reviewDelete) Int.MAX_VALUE else 20001 - filesCount - foldersCount
+                listChildren(folder, sorted = false, includeWriteFlags = false, limit = limit).also {
+                    if (reviewDelete) reviewed[folder] = reviewEntries(it)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 limited = true
                 continue
             }
-            if (children.size > 20000 - filesCount - foldersCount) {
+            if (!reviewDelete && children.size > 20000 - filesCount - foldersCount) {
                 limited = true
                 break
             }
-            if (reviewDelete) reviewed[folder] = children
             for (child in children) {
                 coroutineContext.ensureActive()
                 if (child.directory) {
@@ -1048,7 +1084,8 @@ class Storage(private val resolver: ContentResolver) {
             if (move) check(revalidate(entry).modified == current.modified) { "Source changed during transfer" }
             coroutineContext.ensureActive()
             verified = true
-            if (move) delete(entry)
+            // [current] carries the date checked above. [entry] may predate a change made after it was cut.
+            if (move) delete(current)
             target
         } finally {
             if (!verified && target != entry.uri) withContext(NonCancellable) {
@@ -1146,7 +1183,8 @@ class Storage(private val resolver: ContentResolver) {
         val current = revalidate(entry)
         check(current.flags and D.Document.FLAG_SUPPORTS_DELETE != 0)
         check(current.modified == entry.modified) { "Item changed since review" }
-        if (current.directory && !recursive) {
+        val link = isFileUri(entry.uri) && isSymbolicLinkFile(toFile(entry.uri))
+        if (current.directory && !recursive && !link) {
             check(children(current.uri).isEmpty()) { "Only empty folders can be deleted" }
         }
         coroutineContext.ensureActive()
@@ -1160,7 +1198,7 @@ class Storage(private val resolver: ContentResolver) {
                         this@withContext.ensureActive()
                         entryFromFile(it, parentWritable = false, includeWriteFlags = false)
                     }
-                    check(matchesReview(expected, actual)) { "Folder changed since review" }
+                    check(reviewEntries(actual) == expected) { "Folder changed since review" }
                 }) { this@withContext.ensureActive() }
             } else {
                 deleteSafTreeBounded(current.uri, snapshot.reviewed, depth = 0)
@@ -1170,16 +1208,23 @@ class Storage(private val resolver: ContentResolver) {
         check(deleteDocumentRaw(entry.uri))
     }
 
-    private suspend fun deleteSafTreeBounded(folderUri: Uri, reviewed: Map<Uri, List<Entry>>, depth: Int) {
+    private suspend fun deleteSafTreeBounded(folderUri: Uri, reviewed: Map<Uri, FolderReview>, depth: Int) {
         check(depth <= 32) { "Folder depth limit exceeded" }
         coroutineContext.ensureActive()
         val expected = reviewed.getValue(folderUri)
-        val current = listChildren(folderUri, sorted = false, limit = expected.size + 1)
-        check(matchesReview(expected, current)) { "Folder changed since review" }
-        for (child in expected) {
+        val current = listChildren(folderUri, sorted = false, limit = expected.count + 1)
+        check(reviewEntries(current) == expected) { "Folder changed since review" }
+        for (child in current) {
             coroutineContext.ensureActive()
-            if (child.directory) deleteSafTreeBounded(child.uri, reviewed, depth + 1)
-            else delete(child)
+            if (child.directory) {
+                deleteSafTreeBounded(child.uri, reviewed, depth + 1)
+                continue
+            }
+            // The tree grant was checked once by the caller; a revoked grant makes the provider refuse.
+            val latest = revalidate(child)
+            check(latest.modified == child.modified) { "Item changed since review" }
+            check(latest.flags and D.Document.FLAG_SUPPORTS_DELETE != 0) { "Could not delete ${child.name}" }
+            check(deleteDocumentRaw(child.uri)) { "Could not delete ${child.name}" }
         }
         // Providers may recursively remove a non-empty directory in a single call.
         check(listChildren(folderUri, sorted = false, limit = 1).isEmpty()) { "Folder changed since review" }

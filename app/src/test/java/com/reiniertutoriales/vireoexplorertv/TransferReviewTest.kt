@@ -6,13 +6,21 @@ import org.junit.Test
 
 class TransferReviewTest {
     @Test fun listingMustMatchRegardlessOfOrder() {
-        val reviewed = listOf("a", "b")
-        assertTrue(matchesReview(reviewed, reviewed.reversed()))
-        assertFalse(matchesReview(reviewed, listOf("a", "c")))
-        assertFalse(matchesReview(reviewed, listOf("a")))
-        assertFalse(matchesReview(reviewed, reviewed + "c"))
-        assertFalse(matchesReview(reviewed, listOf("a", "a")))
-        assertFalse(matchesReview(listOf("a", "a"), listOf("a", "a")))
+        val reviewed = folderReview(listOf("a", "b"))
+        assertEquals(reviewed, folderReview(listOf("b", "a")))
+        assertNotEquals(reviewed, folderReview(listOf("a", "c")))
+        assertNotEquals(reviewed, folderReview(listOf("a")))
+        assertNotEquals(reviewed, folderReview(listOf("a", "b", "c")))
+        assertNotEquals(folderReview(listOf("ab", "c")), folderReview(listOf("a", "bc")))
+        assertThrows(IllegalStateException::class.java) { folderReview(listOf("a", "a")) }
+    }
+
+    @Test fun foldersAboveTheOldReviewLimitAreStillCompared() {
+        val rows = List(25_000) { "file-$it" }
+        val reviewed = folderReview(rows)
+        assertEquals(25_000, reviewed.count)
+        assertEquals(reviewed, folderReview(rows.reversed()))
+        assertNotEquals(reviewed, folderReview(rows.dropLast(1) + "replaced"))
     }
 
     @Test fun changedNestedFolderStopsBeforeRemovingItsContents() {
@@ -20,11 +28,11 @@ class TransferReviewTest {
         try {
             val nested = root.resolve("nested").apply { mkdir() }
             val old = nested.resolve("old").apply { writeText("keep") }
-            val reviewed = mapOf(root to listOf(nested), nested to listOf(old))
+            val reviewed = mapOf(root to folderReview(listOf(nested.path)), nested to folderReview(listOf(old.path)))
             val added = nested.resolve("new").apply { writeText("new") }
             assertThrows(IllegalStateException::class.java) {
                 deleteFileTreeBounded(root, 0, verify = { folder, children ->
-                    check(matchesReview(reviewed.getValue(folder), children.toList()))
+                    check(folderReview(children.map { it.path }) == reviewed.getValue(folder))
                 })
             }
             assertTrue(old.exists())

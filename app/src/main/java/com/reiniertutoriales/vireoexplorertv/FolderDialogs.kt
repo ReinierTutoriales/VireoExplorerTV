@@ -5,6 +5,7 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.tv.material3.*
@@ -43,6 +44,7 @@ internal fun FolderDialogs(
     returnEntries: MutableMap<Uri, Uri>
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val storage = model.storage
     val invalidNameMsg = stringResource(R.string.explorer_invalid_name)
     if (dialogs.search) {
@@ -82,18 +84,19 @@ internal fun FolderDialogs(
     }
 
     val deleting = dialogs.delete
-    val readFailure by rememberUpdatedState(stringResource(R.string.explorer_read_folder_failed))
     if (deleting != null && deleting.isNotEmpty()) {
         var reviews by remember(deleting, parent) { mutableStateOf<Map<Uri, TreeSummary>?>(null) }
         LaunchedEffect(deleting, parent) {
             try {
                 val snapshots = mutableMapOf<Uri, TreeSummary>()
-                var remaining = 20000
                 for (entry in deleting) {
                     if (!entry.directory) continue
                     val tree = storage.inspectTree(entry, reviewDelete = true)
-                    remaining -= tree.files + tree.folders + 1
-                    check(!tree.limited && remaining >= 0)
+                    if (tree.limited) {
+                        dialogs.delete = null
+                        model.error = resources.getString(R.string.explorer_delete_review_incomplete, entry.name)
+                        return@LaunchedEffect
+                    }
                     snapshots[entry.uri] = tree
                 }
                 reviews = snapshots
@@ -101,7 +104,7 @@ internal fun FolderDialogs(
                 throw e
             } catch (_: Exception) {
                 dialogs.delete = null
-                model.error = readFailure
+                model.error = resources.getString(R.string.explorer_read_folder_failed)
             }
         }
         val confirmedReviews = reviews

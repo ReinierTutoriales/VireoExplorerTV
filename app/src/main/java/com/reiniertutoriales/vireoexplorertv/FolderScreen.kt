@@ -376,6 +376,7 @@ internal fun FolderScreen(
                 Text(stringResource(R.string.explorer_storage_read_only), color = colors.onSurfaceVariant)
             }
             if (model.busy) Text(stringResource(R.string.explorer_reading_storage), color = colors.onSurfaceVariant)
+            else if (model.loadingMore) Text(stringResource(R.string.explorer_loading_more), color = colors.onSurfaceVariant)
             if (model.mutating) Text(stringResource(R.string.explorer_working), color = colors.primary)
 
             val pending = model.clipboard
@@ -490,7 +491,7 @@ internal fun FolderScreen(
                     else openEntry(entry)
                 }
             }
-            if (!model.busy && !listingPending && visible.isEmpty() && model.error == null) {
+            if (!model.busy && !model.loadingMore && !listingPending && visible.isEmpty() && model.error == null) {
                 Text(
                     when {
                         model.search.isNotEmpty() || homeSearch.isNotEmpty() -> stringResource(R.string.explorer_no_search_results)

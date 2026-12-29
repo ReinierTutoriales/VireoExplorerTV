@@ -442,6 +442,9 @@
     <string name="explorer_saved_folder_unavailable">La carpeta guardada no está disponible</string>
     <string name="explorer_folder_access_revoked">Acceso a la carpeta revocado</string>
     <string name="explorer_read_folder_failed">No se puede leer la carpeta</string>
+    <string name="explorer_loading_more">Cargando más elementos…</string>
+    <string name="explorer_listing_incomplete">El proveedor aún no ha terminado de listar esta carpeta. Inténtalo de nuevo en un momento.</string>
+    <string name="explorer_delete_review_incomplete">No se borró nada. No se pudo revisar todo el contenido de %1$s.</string>
     <string name="explorer_operation_failed">La operación falló</string>
     <string name="explorer_archive_cancelled">Operación de archivo comprimido cancelada; puede quedar salida parcial</string>
     <string name="explorer_archive_failed">Error en la operación de archivo comprimido</string>
